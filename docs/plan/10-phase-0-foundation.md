@@ -75,7 +75,7 @@ where the next agent will find them.
     `node --test "web/test/*.test.js"` (if `node` is missing, print a clear warning and
     continue), `scripts/license-check.sh`. Print `check: all green` at the end.
 11. `scripts/dev.sh`: runs
-    `SYNCAIDYNC_WEB_DIR="$PWD/web" SYNCAIDYNC_DEV_SHELL=1 cargo run -- serve "$@"`.
+    `SYNCAIDYNC_WEB_DIR="$PWD/web" cargo run -- serve "$@"`.
 12. Make the scripts executable. Keep the existing `.gitignore`; do not remove its `.local/`
     line.
 

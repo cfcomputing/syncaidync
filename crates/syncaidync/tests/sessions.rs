@@ -241,7 +241,6 @@ async fn restart_keeps_ended_session() {
         web_dir: Some(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web")),
         no_open: true,
         parent_pid: None,
-        dev_shell: true,
     };
     let server = syncaidync::http::serve(config).await.unwrap();
     let port = server.addr.port();
@@ -287,7 +286,6 @@ async fn corrupt_sessions_json_starts() {
         web_dir: Some(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web")),
         no_open: true,
         parent_pid: None,
-        dev_shell: true,
     };
     let server = syncaidync::http::serve(config).await.unwrap();
     let (status, _, body) = request(

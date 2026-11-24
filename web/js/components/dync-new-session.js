@@ -28,6 +28,8 @@ export class DyncNewSession extends DyncElement {
   #movedForGoal = false;
   #comboIndex = -1;
   #folderParent = null;
+  /** The repository whose branches the base-branch list holds. */
+  #branchesFor = "";
   #folderLoad = 0;
 
   mount() {
@@ -69,20 +71,11 @@ export class DyncNewSession extends DyncElement {
               <input name="repo" autocomplete="off" spellcheck="false" placeholder="Filter or paste a path" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dync-repo-list" />
               <ul id="dync-repo-list" class="combo-list" role="listbox" hidden></ul>
             </label>
-            <label>
-              <span>Base branch</span>
-              <input name="base" list="dync-base-branches" autocomplete="off" />
-              <datalist id="dync-base-branches"></datalist>
-            </label>
-            <label>
-              <span>Branch</span>
-              <input name="branch" autocomplete="off" spellcheck="false" />
-            </label>
           </div>
 
           <div data-folder-fields hidden class="folder-fields">
             <label>
-              <span>Folder</span>
+              <span data-folder-label>Folder</span>
               <div class="folder-path-row">
                 <button type="button" class="ghost sm" data-folder-up title="Up one level" aria-label="Up one level">↑</button>
                 <input name="folder" placeholder="Pick below or type a path" autocomplete="off" spellcheck="false" />
@@ -93,6 +86,18 @@ export class DyncNewSession extends DyncElement {
               <div class="folder-picker-list" role="listbox" aria-label="Folders" data-folder-list></div>
               <p class="muted sm" data-folder-status></p>
             </div>
+          </div>
+
+          <div data-worktree-fields hidden>
+            <label>
+              <span>Base branch</span>
+              <input name="base" list="dync-base-branches" autocomplete="off" />
+              <datalist id="dync-base-branches"></datalist>
+            </label>
+            <label>
+              <span>Branch</span>
+              <input name="branch" autocomplete="off" spellcheck="false" />
+            </label>
           </div>
 
           <label>
@@ -223,6 +228,7 @@ export class DyncNewSession extends DyncElement {
   #hydrate() {
     const s = this.#saved();
     const form = this.querySelector("[data-form]");
+    this.#branchesFor = "";
     form.folder.value = s.folder || "";
     form.repo.value = s.repo || "";
     form.base.value = s.base || "";
@@ -380,12 +386,18 @@ export class DyncNewSession extends DyncElement {
       btn.classList.toggle("on", btn.getAttribute("data-kind") === kind);
     }
     const folderFields = this.querySelector("[data-folder-fields]");
-    const worktreeFields = this.querySelector("[data-worktree-fields]");
-    if (folderFields) folderFields.hidden = kind !== "folder";
-    if (worktreeFields) worktreeFields.hidden = kind !== "worktree";
+    if (folderFields) folderFields.hidden = kind !== "folder" && kind !== "worktree";
+    for (const el of this.querySelectorAll("[data-worktree-fields]")) {
+      el.hidden = kind !== "worktree";
+    }
+    const label = this.querySelector("[data-folder-label]");
+    if (label) label.textContent = kind === "worktree" ? "Browse for a repository" : "Folder";
+    const form = this.querySelector("[data-form]");
     if (kind === "folder") {
-      const form = this.querySelector("[data-form]");
       this.#browseFolder(form?.folder?.value?.trim() || "");
+    } else if (kind === "worktree") {
+      // The picker follows the repository, so browsing starts where the last one lives.
+      this.#browseFolder(form?.repo?.value?.trim() || form?.folder?.value?.trim() || "");
     }
   }
 
@@ -474,7 +486,7 @@ export class DyncNewSession extends DyncElement {
     const form = this.querySelector("[data-form]");
     form.repo.value = path;
     this.#hideRepoList();
-    await this.#loadBranches(path, { keepBase: false });
+    await this.#browseFolder(path);
   }
 
   async #browseFolder(path) {
@@ -503,7 +515,9 @@ export class DyncNewSession extends DyncElement {
         btn.querySelector(".folder-name").textContent = entry.name;
         list.appendChild(btn);
       }
-      if (status) {
+      if (this.#selectedKind() === "worktree") {
+        await this.#useBrowsedRepo(data.path || "", seq, status);
+      } else if (status) {
         if (!(data.entries || []).length) {
           status.textContent = data.path
             ? "No subfolders here. Start uses this folder."
@@ -533,6 +547,23 @@ export class DyncNewSession extends DyncElement {
     }
   }
 
+  /** In New worktree, a browsed folder that is a git repository becomes the repository. */
+  async #useBrowsedRepo(path, seq, status) {
+    const form = this.querySelector("[data-form]");
+    // A different repository gets its own default base; the first load keeps the saved one.
+    const keepBase = !this.#branchesFor || this.#branchesFor === path;
+    const isRepo = path ? await this.#loadBranches(path, { keepBase }) : false;
+    if (seq !== this.#folderLoad || !status) return;
+    if (isRepo) {
+      form.repo.value = path;
+      status.textContent = "Git repository. Start makes a new worktree of it.";
+    } else {
+      status.textContent = path
+        ? "Not a git repository. Open the folder that holds one."
+        : "Pick a root, then open a git repository.";
+    }
+  }
+
   #enterFolder(path) {
     const form = this.querySelector("[data-form]");
     if (form) form.folder.value = path;
@@ -550,11 +581,14 @@ export class DyncNewSession extends DyncElement {
     this.#browseFolder("");
   }
 
+  /** @returns {Promise<boolean>} whether `path` is a git repository */
   async #loadBranches(path, { keepBase }) {
     const form = this.querySelector("[data-form]");
     const dl = this.querySelector("#dync-base-branches");
     try {
       const data = await api.get(`/repos/branches?path=${encodeURIComponent(path)}`);
+      if (keepBase && this.#branchesFor === path) return true;
+      this.#branchesFor = path;
       dl.innerHTML = "";
       for (const name of data.branches || []) {
         const opt = document.createElement("option");
@@ -564,8 +598,10 @@ export class DyncNewSession extends DyncElement {
       if (!keepBase || !form.base.value) {
         form.base.value = data.default || data.current || "main";
       }
+      return true;
     } catch {
       /* typed path may still work at create time */
+      return false;
     }
   }
 

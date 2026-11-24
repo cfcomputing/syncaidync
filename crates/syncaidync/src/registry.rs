@@ -34,7 +34,6 @@ pub struct Registry {
     home: PathBuf,
     port: u16,
     saver: Saver<SessionsFile>,
-    dev_shell: bool,
 }
 
 struct Inner {
@@ -83,7 +82,7 @@ pub enum CreateWorkspace {
 }
 
 impl Registry {
-    pub async fn load(home: PathBuf, hub: Hub, port: u16, dev_shell: bool) -> Arc<Self> {
+    pub async fn load(home: PathBuf, hub: Hub, port: u16) -> Arc<Self> {
         let path = home.join("sessions.json");
         let mut sessions = HashMap::new();
         if let Ok(Some(file)) = store::load::<SessionsFile>(&path) {
@@ -114,7 +113,6 @@ impl Registry {
             home,
             port,
             saver,
-            dev_shell,
         });
         reg.persist().await;
         reg.spawn_goal_ticker();
@@ -330,11 +328,6 @@ impl Registry {
     }
 
     fn ensure_agent(&self, agent: AgentId) -> Result<(), CreateError> {
-        if agent == AgentId::Shell && !self.dev_shell {
-            return Err(CreateError::unprocessable(
-                "The shell agent is only available with SYNCAIDYNC_DEV_SHELL=1.",
-            ));
-        }
         if agent != AgentId::Shell && agents_discover::find_bin(agent).is_none() {
             return Err(CreateError::unprocessable(format!(
                 "The {} CLI is not installed on this machine.",

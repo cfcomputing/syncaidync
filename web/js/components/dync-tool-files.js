@@ -146,6 +146,8 @@ export class DyncToolFiles extends DyncElement {
   #stale = false;
   #openError = null;
   #filter = "";
+  #treeError = null;
+  #refreshing = false;
   #findPaths = [];
   #findTimer = null;
   #selected = "";
@@ -173,6 +175,7 @@ export class DyncToolFiles extends DyncElement {
         <div class="files-tree-pane" data-tree-pane>
           <div class="files-filter">
             <input type="search" placeholder="Filter files…" data-filter aria-label="Filter files" />
+            <button type="button" class="ghost sm" data-refresh-tree title="Reload the file list" aria-label="Reload the file list">↻</button>
             <button type="button" class="ghost sm" data-new-file title="Create a new file in the workspace">New file</button>
           </div>
           <div class="files-tree" role="tree" tabindex="0" data-tree hidden></div>
@@ -241,6 +244,12 @@ export class DyncToolFiles extends DyncElement {
       this.#filter = ev.target.value.trim();
       this.#onFilter();
     });
+    this.on(this.querySelector("[data-refresh-tree]"), "click", () => void this.#refreshTree());
+    // Agents and terminals add files behind the tree's back; catch up when you come back to it.
+    this.on(window, "focus", () => void this.#refreshTree());
+    this.on(document, "visibilitychange", () => {
+      if (document.visibilityState === "visible") void this.#refreshTree();
+    });
     this.on(this.querySelector("[data-new-file]"), "click", (ev) => {
       void this.#newFile(ev.currentTarget);
     });
@@ -283,6 +292,7 @@ export class DyncToolFiles extends DyncElement {
       if (lastState === "working" && next === "ready") {
         this.#onTurnEnded();
       }
+      if (lastState && next && lastState !== next) void this.#refreshTree();
       lastState = next;
     });
     this.cleanup(unsub);
@@ -308,6 +318,7 @@ export class DyncToolFiles extends DyncElement {
     this.#dirty = false;
     this.#stale = false;
     this.#openError = null;
+    this.#treeError = null;
     this.#selected = "";
     this.#margins = [];
     this.#marginDraft = null;
@@ -326,11 +337,51 @@ export class DyncToolFiles extends DyncElement {
     if (!id) return;
     try {
       const data = await api.get(`/sessions/${id}/tree?path=`);
+      if (id !== this.#sessionId()) return;
       this.#tree.children.set("", data.entries || []);
-      this.#paintTree();
+      this.#treeError = null;
     } catch (err) {
-      this.#openError = err.message || "Could not load the tree.";
-      this.#paintChrome();
+      if (id !== this.#sessionId()) return;
+      this.#treeError = err.message || "Could not load the file list.";
+    }
+    this.#paintTree();
+  }
+
+  /** Re-read every folder the tree has loaded, keeping what is open and selected. */
+  async #refreshTree() {
+    const id = this.#sessionId();
+    if (!id || !this.isConnected || this.#refreshing) return;
+    this.#refreshing = true;
+    try {
+      const paths = [...this.#tree.children.keys()];
+      if (!paths.includes("")) paths.unshift("");
+      const results = await Promise.all(
+        paths.map((path) =>
+          api
+            .get(`/sessions/${id}/tree?path=${encodeURIComponent(path)}`)
+            .then((data) => ({ path, entries: data.entries || [] }))
+            .catch((err) => ({ path, err })),
+        ),
+      );
+      if (id !== this.#sessionId()) return;
+      for (const r of results) {
+        if (r.err) {
+          if (r.path === "") {
+            this.#treeError = r.err.message || "Could not load the file list.";
+          } else {
+            // The folder is gone or moved; forget it so its parent's listing shows the truth.
+            this.#tree.children.delete(r.path);
+            this.#tree.expanded.delete(r.path);
+          }
+        } else {
+          if (r.path === "") this.#treeError = null;
+          this.#tree.children.set(r.path, r.entries);
+        }
+      }
+      if (this.#filter) this.#onFilter();
+      else this.#paintTree();
+    } finally {
+      this.#refreshing = false;
     }
   }
 
@@ -436,6 +487,15 @@ export class DyncToolFiles extends DyncElement {
     findEl.hidden = true;
     treeEl.hidden = false;
     const rows = flatten(this.#tree);
+    if (!rows.length) {
+      const msg = this.#treeError
+        ? this.#treeError
+        : this.#tree.children.has("")
+          ? "No files yet."
+          : "Loading…";
+      treeEl.innerHTML = `<p class="files-tree-note muted sm">${escapeText(msg)}</p>`;
+      return;
+    }
     treeEl.innerHTML = rows
       .map((r) => {
         const pad = 0.55 + r.depth * 0.85;

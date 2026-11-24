@@ -29,13 +29,14 @@ dync-tool-files .files-tree-pane {
 
 dync-tool-files .files-filter {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 0.35rem;
   align-items: center;
   padding: 0.5rem 0.6rem;
   border-bottom: 1px solid var(--border);
 }
 dync-tool-files .files-filter input { width: 100%; font-size: 0.85rem; }
+dync-tool-files .files-tree-note { margin: 0; padding: 0.5rem 0.75rem; }
 
 dync-tool-files .files-tree,
 dync-tool-files .files-find {

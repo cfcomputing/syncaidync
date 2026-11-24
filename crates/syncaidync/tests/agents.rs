@@ -281,6 +281,6 @@ async fn meta_lists_installed_agents() {
     assert!(ids.contains(&"codex"));
     assert!(ids.contains(&"pi"));
     assert!(ids.contains(&"cursor"));
-    assert!(ids.contains(&"shell")); // dev_shell
+    assert!(ids.contains(&"shell"));
     ts.shutdown().await;
 }

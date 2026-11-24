@@ -303,7 +303,7 @@ async fn models_for_installed(
     by_agent
 }
 
-fn build_agents(dev_shell: bool, discovered: &HashMap<&'static str, Vec<String>>) -> Vec<Value> {
+fn build_agents(discovered: &HashMap<&'static str, Vec<String>>) -> Vec<Value> {
     let mut agents = Vec::new();
     for id in [
         AgentId::Claude,
@@ -320,23 +320,22 @@ fn build_agents(dev_shell: bool, discovered: &HashMap<&'static str, Vec<String>>
             agents.push(agent_json(id, adapter, bin, &models));
         }
     }
-    if dev_shell {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let adapter = ShellAdapter::new(shell.clone());
-        agents.push(json!({
-            "id": "shell",
-            "label": adapter.label(),
-            "installed": true,
-            "bin": shell,
-            "observes": "activity",
-            "models": [],
-            "history": false,
-        }));
-    }
+    // A plain terminal needs no install, so it is always there.
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+    let adapter = ShellAdapter::new(shell.clone());
+    agents.push(json!({
+        "id": "shell",
+        "label": adapter.label(),
+        "installed": true,
+        "bin": shell,
+        "observes": "activity",
+        "models": [],
+        "history": false,
+    }));
     agents
 }
 
-pub async fn list_agents(dev_shell: bool) -> Vec<Value> {
+pub async fn list_agents() -> Vec<Value> {
     if let Ok(guard) = CACHE.lock() {
         if let Some(c) = guard.as_ref() {
             if c.at.elapsed() < BIN_TTL {
@@ -356,7 +355,7 @@ pub async fn list_agents(dev_shell: bool) -> Vec<Value> {
     .collect();
 
     let discovered = models_for_installed(&installed).await;
-    let agents = build_agents(dev_shell, &discovered);
+    let agents = build_agents(&discovered);
 
     if let Ok(mut guard) = CACHE.lock() {
         *guard = Some(Cache {

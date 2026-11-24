@@ -151,7 +151,7 @@ this machine, stop and report; do not switch crates on your own.
 - `api/sessions.rs`: the session routes in the architecture doc, except `links` and `removal`
   (WO-18, WO-06). For now `POST /sessions` supports `workspace.kind = "folder"` (the path must
   exist and be a directory) and `"scratch"`; `"worktree"` returns 422 until WO-06. Only the
-  `shell` agent exists, and only with `SYNCAIDYNC_DEV_SHELL=1`.
+  `shell` agent exists.
 - `http/ws.rs` and the terminal route: upgrade, then the protocol in section 9.2, including
   replay, `mode=view`, several sockets per session, and staying open across a resume.
 - `send`: bracketed paste as in `04-agent-adapters.md` section 13.

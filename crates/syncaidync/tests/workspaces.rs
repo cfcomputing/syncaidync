@@ -399,7 +399,6 @@ async fn remove_refuses_outside_home() {
         web_dir: Some(web),
         no_open: true,
         parent_pid: None,
-        dev_shell: true,
     };
     let server = syncaidync::http::serve(config).await.expect("serve");
     let ts2 = common::TestServer { server, home };

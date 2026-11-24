@@ -623,7 +623,6 @@ async fn start_server_with_home(home: PathBuf) -> TestServer {
         web_dir: Some(web),
         no_open: true,
         parent_pid: None,
-        dev_shell: true,
     };
     let server = serve(config).await.expect("serve");
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;

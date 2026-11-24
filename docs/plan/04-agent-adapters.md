@@ -353,11 +353,11 @@ Do not write hook files into the user's project or home for this agent.
 **Usage:** none in interactive mode. Print-mode `stream-json` can include token counts, but
 there is no interactive hook to report them, so `usage` stays null.
 
-## 10. Shell (development only)
+## 10. Shell
 
-Present only with `SYNCAIDYNC_DEV_SHELL=1`. Runs `$SHELL -i` (fallback `/bin/sh -i`). Observes
-by activity. Lets you build and test the board without spending tokens, and is what the
-integration tests use. Never listed in Meta otherwise.
+Always present, since it needs nothing installed. Runs `$SHELL -i` (fallback `/bin/sh -i`).
+Observes by activity. Gives every machine a plain terminal in a session workspace, lets you build
+and test the board without spending tokens, and is what the integration tests use.
 
 ## 11. History import
 

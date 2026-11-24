@@ -151,7 +151,6 @@ syncaidync --version | --help
 | `SYNCAIDYNC_KEY` | Launch key to use instead of a random one (the mac app sets this). At least 32 characters. |
 | `SYNCAIDYNC_ROOTS` | Colon-separated folders to scan for repos, replacing the defaults. |
 | `SYNCAIDYNC_WEB_DIR` | Serve the UI from this folder on disk instead of the embedded copy. For development. |
-| `SYNCAIDYNC_DEV_SHELL` | `1` adds a `shell` agent that runs your login shell. For development and tests. |
 | `SYNCAIDYNC_DEBUG_SIGNALS` | `1` appends every raw signal payload to `logs/signals.jsonl`. |
 | `SYNCAIDYNC_NO_UPDATE_CHECK` | `1` turns off the daily check for a newer release. |
 | `SYNCAIDYNC_BIN_CLAUDE`, `_CODEX`, `_PI`, `_CURSOR` | Full path to an agent CLI, instead of searching `PATH`. |
@@ -948,8 +947,8 @@ dependency trees are not MIT-only; use attached SVG/PNG diagrams in margins inst
 ## 15. Tests
 
 - `syncaidync-core`: unit tests beside each module. This is where most logic is tested.
-- `syncaidync/tests`: start the real server on port 0 with a temp home and
-  `SYNCAIDYNC_DEV_SHELL=1`, talk to it over real sockets using a small test client written with
+- `syncaidync/tests`: start the real server on port 0 with a temp home, use the
+  `shell` agent, talk to it over real sockets using a small test client written with
   `tokio` (plain HTTP/1.1 requests; for WebSockets, do the handshake by hand and wrap the stream
   with `WebSocketStream::from_raw_socket(..., Role::Client, None)`).
 - `web/test`: `node --test "web/test/*.test.js"` on the pure modules in `web/js/lib`. Use the

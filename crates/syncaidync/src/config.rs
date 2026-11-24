@@ -16,7 +16,6 @@ pub struct Config {
     pub web_dir: Option<PathBuf>,
     pub no_open: bool,
     pub parent_pid: Option<u32>,
-    pub dev_shell: bool,
 }
 
 #[derive(Debug)]
@@ -86,7 +85,6 @@ impl Config {
         };
 
         let web_dir = std::env::var_os("SYNCAIDYNC_WEB_DIR").map(PathBuf::from);
-        let dev_shell = std::env::var_os("SYNCAIDYNC_DEV_SHELL").is_some_and(|v| v == "1");
 
         Ok(Self {
             home,
@@ -96,7 +94,6 @@ impl Config {
             web_dir,
             no_open,
             parent_pid,
-            dev_shell,
         })
     }
 

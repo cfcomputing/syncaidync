@@ -61,7 +61,6 @@ pub async fn start_server_with_roots(roots: Vec<PathBuf>) -> TestServer {
         web_dir: Some(web),
         no_open: true,
         parent_pid: None,
-        dev_shell: true,
     };
     let server = serve(config).await.expect("serve");
     tokio::time::sleep(Duration::from_millis(20)).await;

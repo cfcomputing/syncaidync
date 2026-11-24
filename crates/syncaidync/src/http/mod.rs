@@ -147,13 +147,7 @@ pub async fn serve(
     let addr = listener.local_addr()?;
     config.port = addr.port();
     let hub = Hub::new();
-    let registry = Registry::load(
-        config.home.clone(),
-        hub.clone(),
-        config.port,
-        config.dev_shell,
-    )
-    .await;
+    let registry = Registry::load(config.home.clone(), hub.clone(), config.port).await;
     let reviews = Arc::new(crate::reviews::Reviews::load(&config.home));
     let pulls = Arc::new(crate::pulls::Pulls::load(
         &config.home,

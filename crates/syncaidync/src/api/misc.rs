@@ -20,7 +20,7 @@ pub async fn meta(state: &AppState) -> ApiResult<hyper::Response<Body>> {
     } else {
         "other"
     };
-    let agents = agents_discover::list_agents(state.config.dev_shell).await;
+    let agents = agents_discover::list_agents().await;
     let body = json!({
         "name": "SyncAiDync",
         "version": env!("CARGO_PKG_VERSION"),

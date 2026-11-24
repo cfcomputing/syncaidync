@@ -86,7 +86,7 @@ ready before it finishes.
 | `SYNCAIDYNC_ROOTS` | Colon-separated directories to scan for Git repositories |
 | `SYNCAIDYNC_NO_UPDATE_CHECK=1` | Disable the once-daily release check |
 | `SYNCAIDYNC_BIN_CLAUDE`, `SYNCAIDYNC_BIN_CODEX`, `SYNCAIDYNC_BIN_PI`, `SYNCAIDYNC_BIN_CURSOR`, `SYNCAIDYNC_BIN_GH` | Optional overrides for installed CLI paths |
-| `SYNCAIDYNC_WEB_DIR`, `SYNCAIDYNC_DEV_SHELL=1` | Serve local UI files and enable the development shell agent |
+| `SYNCAIDYNC_WEB_DIR` | Serve local UI files from a folder |
 | `SYNCAIDYNC_KEY` | Supply a launch key for a wrapper, generated fresh by default |
 
 Settings checks GitHub for SyncAiDync release tags at most once a day. Set
@@ -112,8 +112,7 @@ and a global hotkey.
 ## Development
 
 The Rust server is in `crates/syncaidync`, pure logic is in `crates/syncaidync-core`, and the
-browser UI is in `web/`. Run `scripts/dev.sh` to serve `web/` from disk and enable the
-shell agent. Reload the browser after an edit. Run `scripts/check.sh` for the test suite,
+browser UI is in `web/`. Run `scripts/dev.sh` to serve `web/` from disk. Reload the browser after an edit. Run `scripts/check.sh` for the test suite,
 formatting, lints, and licence checks. See the [work orders](docs/plan/) for the project spec.
 
 SyncAiDync is [MIT licensed](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md)
