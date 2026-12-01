@@ -392,27 +392,41 @@ dync-tool-files .files-cm { flex: 1; min-height: 0; overflow: hidden; position: 
 dync-tool-files .files-cm[hidden] { display: none; }
 dync-tool-files .files-md-view { flex: 1; }
 
-/* Source uses the same brace + peek rail as markdown View. */
-dync-tool-files .files-cm .cm-scroller.cm-has-margin-rail {
-  position: relative;
-}
-dync-tool-files .files-cm .cm-has-margin-rail .cm-content {
-  padding-right: 11.5rem;
+/* Source uses the same brace + peek rail as markdown View. The rail is pinned to
+   the editor's right edge in its own strip, so text never runs under it. */
+dync-tool-files .files-cm { container: files-cm / inline-size; }
+dync-tool-files .files-cm .cm-editor { --cm-rail-w: 11.5rem; }
+dync-tool-files .files-cm .cm-editor.cm-has-margin-rail > .cm-scroller {
+  margin-right: var(--cm-rail-w);
 }
 dync-tool-files .files-cm .cm-margin-layer {
-  inset: auto;
-  top: 0;
-  right: 0.35rem;
-  left: auto;
-  width: 10.75rem;
-  height: 0;
+  inset: 0;
+  overflow: hidden;
 }
-@media (max-width: 720px) {
-  dync-tool-files .files-cm .cm-has-margin-rail .cm-content {
-    padding-right: 2rem;
-  }
-  dync-tool-files .files-cm .cm-margin-layer {
+/* Narrow editor: keep only the brace in the strip; the card pops out over the
+   text while hovered, and stays closed when merely scrolled near. */
+@container files-cm (max-width: 44rem) {
+  dync-tool-files .files-cm .cm-editor { --cm-rail-w: 1.9rem; }
+  dync-tool-files .cm-margin-layer .md-margin-anchor {
+    right: 0.15rem;
     width: 1.6rem;
+  }
+  dync-tool-files .cm-margin-layer .md-margin-peek {
+    position: absolute;
+    top: 0;
+    right: 100%;
+    width: min(16rem, 75cqw);
+    padding-right: 0.35rem;
+    transform-origin: right center;
+    transform: translateX(-0.4rem) scale(0.96);
+    max-height: none;
+  }
+  dync-tool-files .cm-margin-layer .md-margin-peek-inner {
+    max-height: 16rem;
+  }
+  dync-tool-files .cm-margin-layer .md-margin-anchor.is-near:not(.is-hot) .md-margin-peek {
+    opacity: 0;
+    pointer-events: none;
   }
 }
 

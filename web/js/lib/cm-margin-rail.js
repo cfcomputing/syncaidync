@@ -24,9 +24,11 @@ import { groupMarginPlacements } from "./margins.js";
  */
 export function paintCmMarginRail(view, margins, handlers) {
   if (!view) return;
-  const scroller = view.scrollDOM;
-  scroller.classList.add("cm-has-margin-rail");
   clearCmMarginRail(view);
+  // The layer lives on the editor (not the scroller) so it stays pinned to the
+  // right edge while the text scrolls sideways; anchors follow vertical scroll.
+  const host = view.dom;
+  host.classList.add("cm-has-margin-rail");
 
   const doc = view.state.doc;
   const placements = (margins || [])
@@ -51,11 +53,11 @@ export function paintCmMarginRail(view, margins, handlers) {
   const layer = document.createElement("div");
   layer.className = "md-margin-layer cm-margin-layer";
   layer.setAttribute("data-cm-margin-layer", "");
-  scroller.appendChild(layer);
+  host.appendChild(layer);
 
   /** @type {Map<string, object>} */
   const previewCache = new Map();
-  scroller._cmMarginPreviewCache = previewCache;
+  host._cmMarginPreviewCache = previewCache;
 
   for (const group of groups) {
     const anchor = createMarginAnchor(group.entries, {
@@ -69,30 +71,37 @@ export function paintCmMarginRail(view, margins, handlers) {
     layer.appendChild(anchor);
   }
 
+  const onScroll = () => syncCmMarginRail(view);
+  view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
+  host._cmMarginScroll = onScroll;
+
   syncCmMarginRail(view);
-  observeMarginAnchors(layer, scroller);
+  observeMarginAnchors(layer, host);
 }
 
 /** @param {import("/vendor/codemirror/codemirror.js").EditorView} view */
 export function syncCmMarginRail(view) {
   if (!view) return;
-  const layer = view.scrollDOM.querySelector("[data-cm-margin-layer]");
+  const layer = view.dom.querySelector(":scope > [data-cm-margin-layer]");
   if (!layer) return;
-  layer.style.height = `${view.contentHeight}px`;
   syncMarginAnchors(layer);
 }
 
 /** @param {import("/vendor/codemirror/codemirror.js").EditorView} view */
 export function clearCmMarginRail(view) {
   if (!view) return;
-  const scroller = view.scrollDOM;
-  const layer = scroller.querySelector("[data-cm-margin-layer]");
+  const host = view.dom;
+  const layer = host.querySelector(":scope > [data-cm-margin-layer]");
   if (layer) {
     disconnectMarginObserver(layer);
     layer.remove();
   }
-  scroller._cmMarginPreviewCache = null;
-  scroller.classList.remove("cm-has-margin-rail");
+  if (host._cmMarginScroll) {
+    view.scrollDOM.removeEventListener("scroll", host._cmMarginScroll);
+    host._cmMarginScroll = null;
+  }
+  host._cmMarginPreviewCache = null;
+  host.classList.remove("cm-has-margin-rail");
 }
 
 /**
@@ -108,8 +117,9 @@ function layoutCmAnchor(view, layer, anchor, group) {
   const from = view.lineBlockAt(doc.line(fromLine).from);
   const to = view.lineBlockAt(doc.line(toLine).from);
   const height = Math.max(28, to.bottom - from.top);
-  layer.style.height = `${view.contentHeight}px`;
-  anchor.style.top = `${from.top}px`;
+  // Block tops are relative to the document; shift by where it sits now.
+  const offset = view.documentTop - view.dom.getBoundingClientRect().top;
+  anchor.style.top = `${from.top + offset}px`;
   anchor.style.height = `${height}px`;
   anchor.style.setProperty("--md-margin-h", `${height}px`);
 }
