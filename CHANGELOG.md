@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - Your move labels activity-based readiness. Quiet terminals can appear in the queue without
   triggering a ready alert. Claude Code and Cursor workspace trust prompts appear as Needs a look. Cursor’s run-once command prompt
