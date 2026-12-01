@@ -416,31 +416,70 @@ dync-tool-files .files-cm .cm-margin-layer {
   }
 }
 
+/* Margin panel: a floating card beside the editor so the brace stays in view. */
 dync-tool-files .files-margin-pane {
-  flex: 0 0 min(22rem, 42%);
-  min-width: 16rem;
-  max-width: 28rem;
-  border-left: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  flex: 0 0 min(24rem, 42%);
+  min-width: 17rem;
+  max-width: 30rem;
+  margin: 0.5rem 0.5rem 0.5rem 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
 }
 dync-tool-files .files-margin-pane[hidden] { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  dync-tool-files .files-margin-pane:not([hidden]) {
+    animation: files-margin-in 0.22s var(--ease-out);
+  }
+}
+@keyframes files-margin-in {
+  from { opacity: 0; translate: 14px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
 dync-tool-files .files-margin-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.5rem 0.65rem;
+  padding: 0.6rem 0.5rem 0.6rem 0.9rem;
   border-bottom: 1px solid var(--border);
 }
-dync-tool-files .files-margin-head strong { flex: 1; min-width: 4rem; }
+dync-tool-files .files-margin-titles {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.2rem;
+}
+dync-tool-files .files-margin-titles strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+dync-tool-files .files-margin-chip {
+  justify-self: start;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+dync-tool-files .files-margin-close { flex: none; }
+dync-tool-files .files-margin-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.25rem 0.9rem 0.9rem;
+}
+dync-tool-files .files-margin-body { padding-top: 0.6rem; }
 dync-tool-files .files-margin-label {
   display: grid;
-  gap: 0.25rem;
-  padding: 0.5rem 0.65rem 0;
+  gap: 0.3rem;
+  padding-top: 0.75rem;
   font-size: 0.8rem;
   color: var(--text-muted);
 }
@@ -449,11 +488,9 @@ dync-tool-files .files-margin-lines {
   flex-wrap: wrap;
   align-items: end;
   gap: 0.35rem 0.5rem;
-  padding: 0 0.65rem;
 }
 dync-tool-files .files-margin-lines .files-margin-label {
   flex: 0 0 5.5rem;
-  padding: 0.5rem 0 0;
 }
 dync-tool-files .files-margin-lines input[type="number"] {
   width: 100%;
@@ -472,25 +509,24 @@ dync-tool-files .files-margin-label textarea {
   font-family: var(--font-mono);
   font-size: 0.82rem;
   resize: vertical;
-  min-height: 10rem;
+  min-height: 12rem;
+}
+dync-tool-files .files-margin-hint {
+  margin: 0.6rem 0 0;
 }
 dync-tool-files .files-margin-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-  padding: 0.65rem;
+  padding: 0.6rem 0.9rem;
   align-items: center;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
 }
+dync-tool-files .files-margin-delete { margin-left: auto; }
 dync-tool-files .files-margin-attach {
   display: inline-flex;
   cursor: pointer;
-}
-dync-tool-files .files-margin-body {
-  flex: 1;
-  overflow: auto;
-}
-dync-tool-files .files-margin-pane > .muted {
-  padding: 0 0.65rem 0.75rem;
 }
 
 dync-tool-files .files-cm .cm-editor {

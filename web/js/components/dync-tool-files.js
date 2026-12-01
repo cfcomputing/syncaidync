@@ -22,6 +22,7 @@ import {
   paintMdMarginRail,
   syncMdMarginRail,
 } from "../lib/md-margin-rail.js";
+import { icon } from "../lib/icons.js";
 import { askConfirm, askTextNear } from "../lib/prompt.js";
 import { showToast } from "../lib/toast.js";
 import {
@@ -309,6 +310,18 @@ export class DyncToolFiles extends DyncElement {
         if (!this.isConnected || !this.#openPath) return;
         ev.preventDefault();
         this.#save(false);
+        return;
+      }
+      if (
+        ev.key === "Escape" &&
+        this.#marginDraft &&
+        this.isConnected &&
+        this.offsetParent !== null &&
+        !ev.defaultPrevented &&
+        !document.querySelector("dialog[open]")
+      ) {
+        ev.preventDefault();
+        void this.#closeMarginPane();
       }
     });
     this.on(window, "dync-appearance", () => this.#retheme());
@@ -999,6 +1012,49 @@ export class DyncToolFiles extends DyncElement {
     this.#marginMode = "edit";
     this.#paintMarginPane();
     this.#paintChrome();
+    this.#focusMarginTitle();
+  }
+
+  #focusMarginTitle() {
+    this.querySelector("[data-margin-pane] [data-m-title]")?.focus({ preventScroll: true });
+  }
+
+  /** Close the margin panel, asking first if an edit would be lost. */
+  async #closeMarginPane() {
+    if (!this.#marginDraft) return;
+    if (this.#marginMode === "edit" && this.#marginEditIsDirty()) {
+      const ok = await askConfirm({
+        title: "Discard margin changes?",
+        message: "Your edits to this margin have not been saved.",
+        confirmLabel: "Discard",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    this.#marginDraft = null;
+    this.#marginOpen = null;
+    this.#marginMode = "view";
+    this.#paintMarginPane();
+    this.#paintChrome();
+    this.#applyMarginMarks();
+    const isMd = this.#openPath && isMarkdownPath(this.#openPath);
+    if (this.#view && (!isMd || this.#mdMode === "source")) this.#view.focus();
+  }
+
+  #marginEditIsDirty() {
+    const pane = this.querySelector("[data-margin-pane]");
+    const d = this.#marginDraft;
+    if (!pane || !d) return false;
+    const title = pane.querySelector("[data-m-title]")?.value ?? d.title;
+    const body = pane.querySelector("[data-m-body]")?.value ?? d.body;
+    const o = this.#marginOpen;
+    if (!o) return !!(title.trim() || body.trim());
+    return (
+      title !== (o.title || "") ||
+      body !== (o.body || "") ||
+      d.start !== o.start ||
+      d.end !== o.end
+    );
   }
 
   #paintMarginPane() {
@@ -1013,15 +1069,19 @@ export class DyncToolFiles extends DyncElement {
     pane.hidden = false;
     const lines =
       d.start === d.end ? `line ${d.start}` : `lines ${d.start}–${d.end}`;
+    const closeBtn = `<button type="button" class="icon files-margin-close" data-m-act="close" title="Close (Esc)" aria-label="Close margin">${icon("close")}</button>`;
     if (this.#marginMode === "edit") {
       const canSelection =
         this.#view &&
         (!isMarkdownPath(this.#openPath) || this.#mdMode === "source");
       pane.innerHTML = `<header class="files-margin-head">
-          <strong>Margin</strong>
-          <span class="muted" data-m-lines>${escapeText(lines)}</span>
-          <button type="button" class="ghost sm" data-m-act="close">Close</button>
+          <div class="files-margin-titles">
+            <strong>${this.#marginOpen ? "Edit margin" : "New margin"}</strong>
+            <span class="files-margin-chip" data-m-lines>${escapeText(lines)}</span>
+          </div>
+          ${closeBtn}
         </header>
+        <div class="files-margin-scroll">
         <div class="files-margin-lines">
           <label class="files-margin-label">From
             <input type="number" data-m-start min="1" step="1" value="${escapeText(String(d.start))}" />
@@ -1041,25 +1101,28 @@ export class DyncToolFiles extends DyncElement {
         <label class="files-margin-label">Body
           <textarea data-m-body rows="12">${escapeText(d.body)}</textarea>
         </label>
-        <div class="files-margin-actions">
+        <p class="muted sm files-margin-hint">Images in the body: <code>![alt](media/name.png)</code></p>
+        </div>
+        <footer class="files-margin-actions">
           <button type="button" class="sm" data-m-act="save">Save</button>
-          ${d.id && this.#marginOpen ? `<button type="button" class="ghost sm danger" data-m-act="delete">Delete</button>` : ""}
           <label class="ghost sm files-margin-attach">Attach image
             <input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" data-m-file hidden />
           </label>
-        </div>
-        <p class="muted sm">Images in the body: <code>![alt](media/name.png)</code></p>`;
+          ${d.id && this.#marginOpen ? `<button type="button" class="ghost sm danger files-margin-delete" data-m-act="delete">Delete</button>` : ""}
+        </footer>`;
       return;
     }
     const bodyHtml = this.#marginOpen?.body_html || "";
     const markup = html`<div class="md-body md-body-compact">${fromServerHtml(bodyHtml)}</div>`;
     pane.innerHTML = `<header class="files-margin-head">
-        <strong>${escapeText(d.title || "Margin")}</strong>
-        <span class="muted">${escapeText(lines)}</span>
+        <div class="files-margin-titles">
+          <strong>${escapeText(d.title || "Margin")}</strong>
+          <span class="files-margin-chip">${escapeText(lines)}</span>
+        </div>
         <button type="button" class="ghost sm" data-m-act="edit">Edit</button>
-        <button type="button" class="ghost sm" data-m-act="close">Close</button>
+        ${closeBtn}
       </header>
-      <div class="files-margin-body">${markup.value}</div>`;
+      <div class="files-margin-scroll files-margin-body">${markup.value}</div>`;
   }
 
   async #onMarginPaneClick(ev) {
@@ -1075,15 +1138,13 @@ export class DyncToolFiles extends DyncElement {
     }
     if (!act) return;
     if (act === "close") {
-      this.#marginDraft = null;
-      this.#marginOpen = null;
-      this.#paintMarginPane();
-      this.#paintChrome();
+      await this.#closeMarginPane();
       return;
     }
     if (act === "edit") {
       this.#marginMode = "edit";
       this.#paintMarginPane();
+      this.#focusMarginTitle();
       return;
     }
     if (act === "from-sel") {
