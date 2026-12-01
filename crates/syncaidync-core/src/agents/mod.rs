@@ -11,7 +11,7 @@ mod shell;
 pub use activity::{ActivityEvent, ActivityWatcher};
 pub use claude::{claude_ids, claude_settings_json, claude_signals, ClaudeAdapter};
 pub use codex::{codex_signals, CodexAdapter};
-pub use cursor::CursorAdapter;
+pub use cursor::{awaiting_command_approval, CursorAdapter};
 pub use detail::tool_detail;
 pub use pi::PiAdapter;
 pub use shell::{shell_question, ShellAdapter};

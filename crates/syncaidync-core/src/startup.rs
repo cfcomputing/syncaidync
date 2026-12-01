@@ -26,6 +26,10 @@ pub fn strip_ansi(input: &str) -> String {
                         let b = bytes[i];
                         i += 1;
                         if (0x40..=0x7e).contains(&b) {
+                            // Terminal UIs often advance the cursor instead of printing a space.
+                            if matches!(b, b'C' | b'G') {
+                                out.push(' ');
+                            }
                             break;
                         }
                     }
@@ -105,6 +109,14 @@ mod tests {
     #[test]
     fn lone_esc_at_end() {
         assert_eq!(strip_ansi("ok\x1b"), "ok");
+    }
+
+    #[test]
+    fn cursor_forward_separates_words_in_startup_dialogs() {
+        assert_eq!(
+            normalize_tail("Yes,\x1b[9GI\x1b[11Gtrust\x1b[17Gthis\x1b[22Gfolder"),
+            "yes, i trust this folder"
+        );
     }
 
     #[test]

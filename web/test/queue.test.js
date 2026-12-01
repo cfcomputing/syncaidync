@@ -136,3 +136,13 @@ describe("diffQueue", () => {
     }
   });
 });
+
+it("keeps activity-based readiness in Your move without interrupting the user", () => {
+  for (const agent of ["pi", "cursor", "codex"]) {
+    const working = { id: "s", agent, state: "working" };
+    const ready = { ...working, state: "ready" };
+    assert.equal(queueSessions([ready]).length, 1);
+    assert.deepEqual(diffQueue([working], [ready]), []);
+    assert.deepEqual(diffQueue([working], [{ ...ready, goal: { status: "met" } }]), [{ id: "s", kind: "ready" }]);
+  }
+});

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Your move labels activity-based readiness. Quiet terminals can appear in the queue without
+  triggering a ready alert. Claude Code and Cursor workspace trust prompts appear as Needs a look. Cursor’s run-once command prompt
+  appears as Needs approval.
+- Settings offers updates from published releases with matching downloads and checksums.
+  The macOS app rebuilds the signed bundle when you run its update command.
+- Release packaging checks the embedded web UI and starts and resumes a Shell from the archive.
+
 ## 0.1.2
 
 - Shell is always offered as an agent, so every machine has a plain terminal session.

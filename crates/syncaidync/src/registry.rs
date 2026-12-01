@@ -643,11 +643,11 @@ impl Registry {
         Ok(())
     }
 
-    async fn clear_startup_block(&self, id: &str) {
+    async fn clear_startup_block(&self, id: &str) -> bool {
         let out = {
             let mut g = self.inner.lock().await;
             let Some(session) = g.sessions.get_mut(id) else {
-                return;
+                return false;
             };
             if session.state == State::Blocked
                 && session
@@ -664,7 +664,9 @@ impl Registry {
         if let Some(out) = out {
             self.publish_session(&out).await;
             self.persist().await;
+            return true;
         }
+        false
     }
 
     async fn apply_activity(&self, id: &str, event: ActivityEvent) {
@@ -680,49 +682,64 @@ impl Registry {
             };
             watcher.handle(state, event)
         };
-        let signals = self.shell_questions(id, signals).await;
+        let signals = self.terminal_prompt(id, signals).await;
         for signal in signals {
             let _ = self.apply_signal(id, signal).await;
         }
     }
 
-    /// A shell has no hooks, so a finished turn whose last line asks for an answer (a
-    /// password, a yes/no) becomes a question instead of going ready.
-    async fn shell_questions(&self, id: &str, signals: Vec<Signal>) -> Vec<Signal> {
+    /// Inspect the last prompt before treating terminal silence as a finished turn.
+    async fn terminal_prompt(&self, id: &str, signals: Vec<Signal>) -> Vec<Signal> {
         if !signals.contains(&Signal::TurnEnded) {
             return signals;
         }
-        let term = {
+        let (agent, term) = {
             let g = self.inner.lock().await;
-            if g.sessions.get(id).map(|s| s.agent) != Some(AgentId::Shell) {
+            let Some(agent @ (AgentId::Shell | AgentId::Cursor)) =
+                g.sessions.get(id).map(|s| s.agent)
+            else {
                 return signals;
-            }
-            g.terminals.get(id).cloned()
+            };
+            (agent, g.terminals.get(id).cloned())
         };
         let Some(term) = term else { return signals };
         let bytes = term.snapshot().await;
-        let start = bytes.len().saturating_sub(4096);
-        let Some(message) = shell_question(&String::from_utf8_lossy(&bytes[start..])) else {
-            return signals;
+        let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
+        let prompt = match agent {
+            AgentId::Shell => {
+                shell_question(&tail).map(|message| Signal::QuestionAsked { message })
+            }
+            AgentId::Cursor if syncaidync_core::agents::awaiting_command_approval(&tail) => {
+                Some(Signal::ApprovalNeeded {
+                    message: "Run this command?".into(),
+                })
+            }
+            _ => None,
         };
+        let Some(prompt) = prompt else { return signals };
         signals
             .into_iter()
-            .map(|s| match s {
-                Signal::TurnEnded => Signal::QuestionAsked {
-                    message: message.clone(),
-                },
-                other => other,
+            .map(|s| {
+                if s == Signal::TurnEnded {
+                    prompt.clone()
+                } else {
+                    s
+                }
             })
             .collect()
     }
 
-    async fn check_startup_markers(&self, id: &str) {
-        let (state, markers, snap) = {
+    async fn check_startup_markers(&self, id: &str, first_prompt: bool) {
+        let (initial_state, markers, snap) = {
             let g = self.inner.lock().await;
             let Some(session) = g.sessions.get(id) else {
                 return;
             };
-            if session.state != State::Launching {
+            if session.state != State::Launching
+                && !(first_prompt
+                    && session.agent == AgentId::Cursor
+                    && session.state == State::Working)
+            {
                 return;
             }
             let markers = match session.agent {
@@ -737,18 +754,21 @@ impl Registry {
             let term = g.terminals.get(id).cloned();
             (session.state, markers, term)
         };
-        let _ = state;
         let Some(term) = snap else { return };
         let bytes = term.snapshot().await;
         let start = bytes.len().saturating_sub(4096);
         let text = String::from_utf8_lossy(&bytes[start..]);
         let normalized = normalize_tail(&text);
+        // Cursor may print diagnostics before drawing its initial trust dialog.
+        if initial_state == State::Working && !normalized.contains("trust this workspace") {
+            return;
+        }
         if let Some(m) = find_marker(&normalized, markers) {
             let mut g = self.inner.lock().await;
             let Some(session) = g.sessions.get_mut(id) else {
                 return;
             };
-            if session.state != State::Launching {
+            if session.state != initial_state {
                 return;
             }
             mark_startup_blocked(session, m.message, now_ms());
@@ -925,30 +945,46 @@ impl Registry {
         });
 
         let watch_activity = observes == Observes::Activity;
+        let startup_input = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let startup_input_out = startup_input.clone();
+        let started = std::time::Instant::now();
         let out_id = session.id.clone();
         let reg_out = Arc::clone(self);
         let on_output: Option<OutputHook> = Some(Arc::new(move |_chunk: bytes::Bytes| {
             let reg = reg_out.clone();
             let id = out_id.clone();
+            let check_startup = !startup_input_out.load(std::sync::atomic::Ordering::Relaxed);
             tokio::spawn(async move {
+                reg.check_startup_markers(&id, check_startup && started.elapsed().as_secs() < 60)
+                    .await;
                 if watch_activity {
                     reg.apply_activity(&id, ActivityEvent::Output { at: now_ms() })
                         .await;
                 }
-                reg.check_startup_markers(&id).await;
             });
         }));
 
         let in_id = session.id.clone();
         let reg_in = Arc::clone(self);
+        let cursor = session.agent == AgentId::Cursor;
         let on_input: Option<InputHook> = Some(Arc::new(move |data: &[u8]| {
             let has_return = data.contains(&b'\r') || data.contains(&b'\n');
+            let trust_shortcut = cursor && data == b"a";
+            let approval_shortcut = cursor && matches!(data, b"y" | b"n" | b"\x1b");
+            if has_return || trust_shortcut {
+                startup_input.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             let reg = reg_in.clone();
             let id = in_id.clone();
             tokio::spawn(async move {
-                if has_return {
-                    reg.clear_startup_block(&id).await;
-                }
+                let answered = (has_return || trust_shortcut) && reg.clear_startup_block(&id).await;
+                let answered_approval = approval_shortcut
+                    && reg
+                        .get(&id)
+                        .await
+                        .and_then(|s| s.blocked)
+                        .is_some_and(|b| b.kind == BlockedKind::Approval);
+                let has_return = has_return || answered || answered_approval;
                 if watch_activity {
                     reg.apply_activity(
                         &id,

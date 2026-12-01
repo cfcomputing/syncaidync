@@ -3,11 +3,11 @@
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use syncaidync_core::version;
 
-const REMOTE: &str = "https://github.com/cfcomputing/syncaidync.git";
+const REMOTE: &str = "https://api.github.com/repos/cfcomputing/syncaidync/releases/latest";
 const DAY_MS: u64 = 86_400_000;
 
 #[derive(Default)]
@@ -18,6 +18,7 @@ pub struct UpdateCache {
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Record {
     checked_at: u64,
+    published_release: bool,
     latest: Option<String>,
 }
 
@@ -42,12 +43,17 @@ impl UpdateCache {
             newer: latest
                 .as_deref()
                 .is_some_and(|tag| version::is_newer(tag, current)),
-            latest,
-            command: update_command(
-                std::env::current_exe().ok().as_deref(),
-                std::env::consts::OS,
-                std::env::consts::ARCH,
+            command: latest.as_deref().filter(|tag| valid_tag(tag)).map_or_else(
+                String::new,
+                |tag| {
+                    update_command(
+                        std::env::current_exe().ok().as_deref(),
+                        tag,
+                        platform_asset(),
+                    )
+                },
             ),
+            latest,
         }
     }
 
@@ -58,30 +64,20 @@ impl UpdateCache {
             .ok()?
             .as_millis() as u64;
 
-        {
-            let mut cache = self.record.lock().await;
-            let record = cache.get_or_insert_with(|| load_record(&path));
-            if record.checked_at != 0 && now.saturating_sub(record.checked_at) < DAY_MS {
-                return record.latest.clone();
-            }
-        }
-
-        // Fetch outside the lock so concurrent /update calls do not pile up.
-        let fetched = fetch_latest().await;
-
         let mut cache = self.record.lock().await;
         let record = cache.get_or_insert_with(|| load_record(&path));
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()?
-            .as_millis() as u64;
-        if record.checked_at == 0 || now.saturating_sub(record.checked_at) >= DAY_MS {
-            if let Some(latest) = fetched {
-                record.latest = latest;
-            }
-            record.checked_at = now;
-            save_record(&path, record);
+        if record.published_release && now.saturating_sub(record.checked_at) < DAY_MS {
+            return record.latest.clone().filter(|tag| valid_tag(tag));
         }
+        if !record.published_release {
+            record.latest = None;
+        }
+        if let Some(latest) = fetch_latest().await {
+            record.latest = latest;
+        }
+        record.checked_at = now;
+        record.published_release = true;
+        save_record(&path, record);
         record.latest.clone()
     }
 }
@@ -113,35 +109,40 @@ fn save_record(path: &Path, record: &Record) {
     }
 }
 
-const SOURCE_COMMAND: &str =
-    "cargo install --git https://github.com/cfcomputing/syncaidync --locked syncaidync";
-const DOWNLOAD: &str = "https://github.com/cfcomputing/syncaidync/releases/latest/download";
+const REPO: &str = "https://github.com/cfcomputing/syncaidync";
 
-/// The command that replaces this binary with the latest release: the prebuilt download over
-/// the running file, or `cargo install` when this copy came from a source build.
-fn update_command(exe: Option<&Path>, os: &str, arch: &str) -> String {
-    let asset = match (os, arch) {
-        ("macos", _) => "syncaidync-macos-universal",
-        ("linux", "x86_64") => "syncaidync-linux-x86_64",
-        ("linux", "aarch64") => "syncaidync-linux-aarch64",
-        _ => return SOURCE_COMMAND.into(),
-    };
-    let Some(exe) = exe.and_then(Path::to_str) else {
-        return SOURCE_COMMAND.into();
-    };
-    let from_source = exe.contains("/target/") || exe.contains("/.cargo/bin/");
-    if from_source {
-        return SOURCE_COMMAND.into();
+fn platform_asset() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", _) => Some("syncaidync-macos-universal"),
+        ("linux", "x86_64") => Some("syncaidync-linux-x86_64"),
+        ("linux", "aarch64") => Some("syncaidync-linux-aarch64"),
+        _ => None,
     }
-    let check = if os == "macos" {
+}
+
+fn valid_tag(tag: &str) -> bool {
+    tag.starts_with('v')
+        && tag[1..].bytes().all(|b| b == b'.' || b.is_ascii_digit())
+        && version::parse(tag).is_some()
+}
+
+fn update_command(exe: Option<&Path>, tag: &str, asset: Option<&str>) -> String {
+    let path = exe.and_then(Path::to_str).unwrap_or("");
+    if path.ends_with(".app/Contents/Resources/syncaidync") {
+        return format!("(set -e; cd \"$(mktemp -d)\"; git clone --depth 1 --branch {tag} {REPO} source; cd source; cargo fetch --locked; mac/build.sh)");
+    }
+    let Some(asset) = asset.filter(|_| {
+        !path.is_empty() && !path.contains("/target/") && !path.contains("/.cargo/bin/")
+    }) else {
+        return format!("cargo install --git {REPO} --tag {tag} --locked syncaidync");
+    };
+    let base = format!("{REPO}/releases/download/{tag}");
+    let check = if asset.contains("macos") {
         "shasum -a 256 -c"
     } else {
         "sha256sum -c"
     };
-    format!(
-        "cd \"$(mktemp -d)\" && curl -fLO {DOWNLOAD}/{asset}.tar.gz && curl -fLO {DOWNLOAD}/{asset}.tar.gz.sha256 && {check} {asset}.tar.gz.sha256 && tar -xzf {asset}.tar.gz syncaidync && mv syncaidync {}",
-        shell_quote(exe)
-    )
+    format!("(set -e; cd \"$(mktemp -d)\"; curl -fLO {base}/{asset}.tar.gz; curl -fLO {base}/{asset}.tar.gz.sha256; {check} {asset}.tar.gz.sha256; tar -xzf {asset}.tar.gz syncaidync; mv syncaidync {})", shell_quote(path))
 }
 
 fn shell_quote(s: &str) -> String {
@@ -156,29 +157,56 @@ fn shell_quote(s: &str) -> String {
 
 async fn fetch_latest() -> Option<Option<String>> {
     let remote = std::env::var("SYNCAIDYNC_UPDATE_REMOTE").unwrap_or_else(|_| REMOTE.into());
-    let output = tokio::time::timeout(
-        Duration::from_secs(10),
-        tokio::process::Command::new("git")
-            .env_remove("SYNCAIDYNC_KEY")
-            .args(["ls-remote", "--tags", "--refs", "--", &remote])
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
+    let output = tokio::process::Command::new("curl")
+        .env_remove("SYNCAIDYNC_KEY")
+        .args([
+            "--disable",
+            "--fail",
+            "--silent",
+            "--max-time",
+            "10",
+            "--url",
+            &remote,
+        ])
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
     if !output.status.success() {
         return None;
     }
-    Some(
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.split_once('\t')?.1.strip_prefix("refs/tags/"))
-            .filter_map(|tag| Some((version::parse(tag)?, tag)))
-            .max()
-            .map(|(_, tag)| tag.to_string()),
-    )
+    let release: Release = serde_json::from_slice(&output.stdout).ok()?;
+    Some(release.available_tag(platform_asset()))
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Deserialize)]
+struct ReleaseAsset {
+    name: String,
+}
+
+impl Release {
+    fn available_tag(self, asset: Option<&str>) -> Option<String> {
+        if self.draft || self.prerelease || !valid_tag(&self.tag_name) {
+            return None;
+        }
+        if let Some(asset) = asset {
+            for suffix in [".tar.gz", ".tar.gz.sha256"] {
+                let expected = format!("{asset}{suffix}");
+                if !self.assets.iter().any(|a| a.name == expected) {
+                    return None;
+                }
+            }
+        }
+        Some(self.tag_name)
+    }
 }
 
 #[cfg(test)]
@@ -186,48 +214,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prebuilt_copies_get_the_download_for_their_platform() {
+    fn update_targets_the_published_version_and_preserves_bundle_signing() {
+        let tag = "v0.12.0";
         let cmd = update_command(
-            Some(Path::new("/Users/me/.local/bin/syncaidync")),
-            "macos",
-            "aarch64",
+            Some(Path::new("/opt/it's here/syncaidync")),
+            tag,
+            Some("syncaidync-linux-aarch64"),
         );
-        assert!(cmd.contains("/syncaidync-macos-universal.tar.gz "));
-        assert!(cmd.contains("shasum -a 256 -c"));
-        assert!(cmd.ends_with("mv syncaidync /Users/me/.local/bin/syncaidync"));
-
-        let cmd = update_command(
-            Some(Path::new("/opt/sync aid/syncaidync")),
-            "linux",
-            "aarch64",
-        );
-        assert!(cmd.contains("syncaidync-linux-aarch64.tar.gz"));
+        assert!(cmd.contains("/releases/download/v0.12.0/"));
         assert!(cmd.contains("sha256sum -c"));
-        assert!(cmd.ends_with("mv syncaidync '/opt/sync aid/syncaidync'"));
+        assert!(cmd.ends_with(&format!(
+            "mv syncaidync {})",
+            shell_quote("/opt/it's here/syncaidync")
+        )));
+        assert!(update_command(None, tag, None).contains("--tag v0.12.0"));
+        let bundle = update_command(
+            Some(Path::new(
+                "/Applications/SyncAiDync.app/Contents/Resources/syncaidync",
+            )),
+            tag,
+            platform_asset(),
+        );
+        assert!(bundle.contains("--branch v0.12.0"));
+        assert!(bundle.contains("mac/build.sh"));
+        assert!(!bundle.contains("mv syncaidync"));
     }
 
     #[test]
-    fn source_builds_and_unknown_platforms_keep_cargo_install() {
-        for (exe, os, arch) in [
-            ("/Users/me/.cargo/bin/syncaidync", "macos", "aarch64"),
-            (
-                "/Users/me/syncaidync/target/release/syncaidync",
-                "linux",
-                "x86_64",
-            ),
-            ("/usr/local/bin/syncaidync", "freebsd", "x86_64"),
-            ("/usr/local/bin/syncaidync", "linux", "riscv64"),
-        ] {
-            assert_eq!(
-                update_command(Some(Path::new(exe)), os, arch),
-                SOURCE_COMMAND
-            );
-        }
-        assert_eq!(update_command(None, "macos", "aarch64"), SOURCE_COMMAND);
-    }
-
-    #[test]
-    fn quotes_paths_with_single_quotes() {
-        assert_eq!(shell_quote("/a/it's"), "'/a/it'\\''s'");
+    fn rejects_incomplete_and_unpublished_releases() {
+        let release = |draft, prerelease, tag: &str| Release {
+            draft,
+            prerelease,
+            tag_name: tag.into(),
+            assets: vec![],
+        };
+        assert!(release(true, false, "v1.0.0").available_tag(None).is_none());
+        assert!(release(false, true, "v1.0.0").available_tag(None).is_none());
+        assert!(release(false, false, "v1.0.0")
+            .available_tag(Some("binary"))
+            .is_none());
+        assert!(release(false, false, "v1.0.0 ")
+            .available_tag(None)
+            .is_none());
     }
 }

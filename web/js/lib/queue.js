@@ -26,6 +26,12 @@ export function needsYou(s) {
   return s.state === "ready" && s.agent !== "shell";
 }
 
+// These adapters infer readiness from terminal activity. Codex can also report turn ends.
+export function activityReady(s) {
+  return s?.state === "ready" && ["codex", "pi", "cursor"].includes(s.agent) &&
+    !goalDriving(s) && !["met", "paused"].includes(s.goal?.status);
+}
+
 const DRIVING = new Set(["baseline", "working", "checking", "reviewing"]);
 
 function goalDriving(s) {
@@ -80,7 +86,7 @@ export function diffQueue(previous, next) {
       continue;
     }
 
-    if (s.state === "ready" && needsYou(s)) {
+    if (s.state === "ready" && needsYou(s) && !activityReady(s)) {
       // Ready after a turn, or a goal that just stopped driving (met or paused).
       if (p && (p.state === "working" || (p.state === "ready" && goalDriving(p)))) {
         out.push({ id, kind: "ready" });

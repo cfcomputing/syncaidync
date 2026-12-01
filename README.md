@@ -1,47 +1,91 @@
 # SyncAiDync
 
-SyncAiDync runs Claude Code, Codex, Pi, and Cursor Agent sessions on one local board. Your move
-shows which sessions are blocked on you or ready for you. Each session has a workspace with a
-terminal, file editor, changes review, and close-out.
+See which coding agent needs you next. SyncAiDync runs Claude Code, Codex, Pi, and Cursor Agent
+on one local board. Open **Your move** to answer a question or approve the next step, then review
+the changes beside the terminal.
 
-![Board in night appearance](docs/img/board-night.png)
+[Website and demo](https://syncaidync.com/) · [Latest release](https://github.com/cfcomputing/syncaidync/releases/latest)
 
-![Workspace with terminal and changes](docs/img/workspace.png)
+![Your move open on a board with three coding sessions](docs/img/board-night.png)
 
-## Install and run
+## Install
 
-You need macOS 13 or newer or Linux, Git, and at least one supported agent CLI installed and
-signed in. GitHub pull requests require a signed-in GitHub CLI (`gh`).
+You need Git and macOS 13+ or Linux (x86_64 or aarch64). Shell works immediately. For an AI
+session, install and sign in to the CLI you want to use. Pull requests also use a signed-in
+GitHub CLI (`gh`). If `agent --version` reports Grok and you have a separate Cursor Agent
+installation, set `SYNCAIDYNC_BIN_CURSOR` to its executable.
 
-**Prebuilt binary.** Each release has a single `syncaidync` binary with the web UI built in: a
-universal build for macOS (Apple silicon and Intel), and static builds for Linux on x86_64
-and aarch64. Pick yours and put it on your `PATH`:
-
-```sh
-asset=syncaidync-macos-universal   # or syncaidync-linux-x86_64, syncaidync-linux-aarch64
-curl -fLO "https://github.com/cfcomputing/syncaidync/releases/latest/download/$asset.tar.gz"
-curl -fLO "https://github.com/cfcomputing/syncaidync/releases/latest/download/$asset.tar.gz.sha256"
-shasum -a 256 -c "$asset.tar.gz.sha256"
-tar -xzf "$asset.tar.gz" syncaidync
-mkdir -p ~/.local/bin && mv syncaidync ~/.local/bin/
-syncaidync
-```
-
-The macOS binary is ad-hoc signed, not notarized. Downloading it with `curl` as above works
-as is. If you download it in a browser, macOS blocks it until you run
-`xattr -d com.apple.quarantine ~/.local/bin/syncaidync`.
-
-**From source.** With a stable Rust toolchain:
+<details>
+<summary><strong>macOS</strong> · Apple silicon and Intel</summary>
 
 ```sh
-cargo install --git https://github.com/cfcomputing/syncaidync --locked syncaidync
-syncaidync
+(
+  set -e
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  asset="syncaidync-macos-universal"
+  url="https://github.com/cfcomputing/syncaidync/releases/latest/download"
+  curl -fLO "$url/$asset.tar.gz"
+  curl -fLO "$url/$asset.tar.gz.sha256"
+  shasum -a 256 -c "$asset.tar.gz.sha256"
+  tar -xzf "$asset.tar.gz" syncaidync
+  mkdir -p "$HOME/.local/bin"
+  mv syncaidync "$HOME/.local/bin/"
+  cd - >/dev/null
+  "$HOME/.local/bin/syncaidync"
+)
 ```
 
-The command opens the board in your browser. Choose **New session**, pick an agent and a
-workspace, and enter a prompt. Claude Code sends hooks for state changes. Codex, Pi, and Cursor
-Agent use some or all terminal activity to infer state, so a quiet but running agent can appear
-ready before it finishes.
+</details>
+
+<details>
+<summary><strong>Linux</strong> · x86_64 and aarch64</summary>
+
+```sh
+(
+  set -e
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp"
+  asset="syncaidync-linux-$(uname -m)"
+  url="https://github.com/cfcomputing/syncaidync/releases/latest/download"
+  curl -fLO "$url/$asset.tar.gz"
+  curl -fLO "$url/$asset.tar.gz.sha256"
+  sha256sum -c "$asset.tar.gz.sha256"
+  tar -xzf "$asset.tar.gz" syncaidync
+  mkdir -p "$HOME/.local/bin"
+  mv syncaidync "$HOME/.local/bin/"
+  cd - >/dev/null
+  "$HOME/.local/bin/syncaidync"
+)
+```
+
+</details>
+
+The command verifies the archive, installs the binary, and opens the board in your browser.
+To launch it again, run `~/.local/bin/syncaidync`. The macOS binary is ad-hoc signed.
+For a source install, run `cargo install --git https://github.com/cfcomputing/syncaidync --locked syncaidync`
+with a stable Rust toolchain.
+
+## Your first session
+
+Choose **New session → Shell → Scratch folder** to try the terminal. For a first AI task,
+choose an installed agent and **Existing folder**, select a repository, and ask
+“Find where this repo parses command-line arguments and explain the flow.”
+
+Open **Your move** when a session needs attention. Claude Code reports state through hooks.
+Codex also uses turn signals. For Codex, Pi, and Cursor Agent, a quiet terminal can suggest
+that the agent is ready while a command is still running. Your move labels these estimates.
+Activity-based agents stay in the queue quietly when ready. Blocked sessions and finished
+goals can still alert you.
+
+## Review the changes
+
+Open a session’s workspace and select **Changes**. Pick a changed file, read its diff, and
+leave a note for the agent. The terminal stays within reach while you review.
+
+![A workspace showing the retry limit diff and a review note](docs/img/workspace.png)
 
 ## Tour
 
@@ -89,7 +133,7 @@ ready before it finishes.
 | `SYNCAIDYNC_WEB_DIR` | Serve local UI files from a folder |
 | `SYNCAIDYNC_KEY` | Supply a launch key for a wrapper, generated fresh by default |
 
-Settings checks GitHub for SyncAiDync release tags at most once a day. Set
+Settings checks GitHub for a published SyncAiDync release at most once a day. Set
 `SYNCAIDYNC_NO_UPDATE_CHECK=1` to disable it.
 
 ## Security

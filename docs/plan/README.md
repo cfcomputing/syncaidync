@@ -55,13 +55,13 @@ was deferred.
 | WO-18 | History import, session links, update check | [18](18-phase-8-close-out.md) | 06 | both | done |
 | WO-19 | macOS app | [19](19-phase-9-mac-app.md) | 09 | mac | done |
 | WO-21 | Goals: server | [21](21-phase-11-goals.md) | 05, 12, 14, 17 | server | done |
-| WO-22 | Goals: UI | [21](21-phase-11-goals.md) | 21, 07, 09, 17 | web | done (real-CLI manual pass pending) |
+| WO-22 | Goals: UI | [21](21-phase-11-goals.md) | 21, 07, 09, 17 | web | done (real Codex goal reached Goal met; full manual UI pass pending) |
 | WO-23 | Rich markdown view | [22](22-phase-12-rich-markdown.md) | 11, 13 | both | done |
 | WO-24 | Margins | [23](23-phase-13-margins.md) | 23 | both | done |
 | WO-25 | Check stages and the reviewer | [21](21-phase-11-goals.md) | 21 | server | done |
 | WO-26 | Goal pipeline view and a goal-aware queue | [21](21-phase-11-goals.md) | 22 | web | done |
 | WO-27 | Finishing a goal | [21](21-phase-11-goals.md) | 21, 26 | both | done |
-| WO-20 | Release pass | [20](20-phase-10-release.md) | all, including 21–27 | — | doing |
+| WO-20 | Release pass | [20](20-phase-10-release.md) | all, including 21–27 | — | doing (release artifacts smoke-tested; independent newcomer pass pending) |
 
 ## What can run side by side
 

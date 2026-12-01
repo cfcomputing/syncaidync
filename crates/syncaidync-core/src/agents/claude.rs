@@ -11,6 +11,10 @@ use super::{Adapter, AgentId, LaunchPlan, LaunchRequest, Observes, OneShotPlan};
 
 const MARKERS: &[Marker] = &[
     Marker {
+        needle: "yes, i trust this folder",
+        message: "Asking whether to trust this folder",
+    },
+    Marker {
         needle: "do you trust the files in this folder",
         message: "Asking whether to trust this folder",
     },

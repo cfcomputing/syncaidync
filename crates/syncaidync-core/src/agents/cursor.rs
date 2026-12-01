@@ -8,6 +8,15 @@ use crate::startup::Marker;
 
 use super::{Adapter, AgentId, LaunchPlan, LaunchRequest, Observes, OneShotPlan};
 
+/// Match the active run-once dialog. Old prompts remain in terminal scrollback.
+pub fn awaiting_command_approval(tail: &str) -> bool {
+    let text = crate::startup::normalize_tail(tail);
+    text.ends_with("skip & tell the agent what to do instead (esc or n)")
+        && text
+            .rsplit_once("run this command?")
+            .is_some_and(|(_, choices)| choices.contains("run (once) (y)"))
+}
+
 const MARKERS: &[Marker] = &[
     Marker {
         needle: "workspace trust",
@@ -117,6 +126,14 @@ impl Adapter for CursorAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_only_the_current_approval_prompt() {
+        let prompt =
+            "Run this command? Run (once) (y) Skip & tell the agent what to do instead (esc or n)";
+        assert!(awaiting_command_approval(prompt));
+        assert!(!awaiting_command_approval(&format!("{prompt}\nDone.")));
+    }
 
     #[test]
     fn oneshot_ask_mode() {

@@ -2,17 +2,6 @@ mod common;
 
 use common::{request, start_server};
 use serde_json::{json, Value};
-use std::process::Command;
-
-fn git(dir: &std::path::Path, args: &[&str]) {
-    assert!(Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .status()
-        .unwrap()
-        .success());
-}
-
 #[tokio::test]
 async fn fixture_history_import_and_daily_update() {
     let ts = start_server().await;
@@ -71,25 +60,23 @@ async fn fixture_history_import_and_daily_update() {
         json!([])
     );
 
-    git(&work, &["init", "-b", "main"]);
-    git(
-        &work,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "base",
-        ],
+    let assets: Vec<_> = ["macos-universal", "linux-x86_64", "linux-aarch64"]
+        .iter()
+        .flat_map(|name| {
+            [".tar.gz", ".tar.gz.sha256"]
+                .map(|suffix| json!({"name": format!("syncaidync-{name}{suffix}")}))
+        })
+        .collect();
+    let fixture = ts.home.join("release.json");
+    std::fs::write(
+        &fixture,
+        json!({"tag_name":"v0.12.0","draft":false,"prerelease":false,"assets":assets}).to_string(),
+    )
+    .unwrap();
+    std::env::set_var(
+        "SYNCAIDYNC_UPDATE_REMOTE",
+        format!("file://{}", fixture.display()),
     );
-    for tag in ["v0.2.0", "v0.12.0", "v2.0.0-rc.1", "unrelated"] {
-        git(&work, &["tag", tag]);
-    }
-    git(&work, &["clone", "--bare", ".", "../release.git"]);
-    std::env::set_var("SYNCAIDYNC_UPDATE_REMOTE", ts.home.join("release.git"));
     std::env::remove_var("SYNCAIDYNC_NO_UPDATE_CHECK");
     let (status, _, body) = request("GET", &format!("{base}/update"), &host, &headers, None).await;
     assert_eq!(status, 200);

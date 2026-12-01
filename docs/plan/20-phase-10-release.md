@@ -68,6 +68,8 @@ left open.
 
 ## Field notes
 
+The original 0.1.0 notes below describe the initial release pass.
+
 - The local check suite covers Host, Origin, credentials, and workspace file containment. The macOS wrapper now keeps the launch URL out of the server log, and agent and Git subprocesses do not inherit the launch key.
 - The CI workflow covers macOS and Linux. Hosted CI still needs a push. Chris’s initial real-session tests look good; deeper real-PR / day-long macOS checks can stay on his list. This work has not been tagged or published.
 - Outside `web/vendor/`, the only `http(s)://` hits in `web/` are SVG `xmlns` attributes and a `https://github.com/` filter in `session-links.js`.
@@ -75,3 +77,22 @@ left open.
 - Reduced motion: theme cycling skips when `prefers-reduced-motion: reduce`; pulse and dialog animations are gated on `no-preference`; `base.css` now disables animation/transition globally under `reduce`.
 - `unwrap`/`expect` in production paths: only `ids.rs` `expect("os random")` on CSPRNG failure, plus a `chars().next().unwrap()` in ANSI stripping after a byte index that is known to start a character. Everything else is under `#[cfg(test)]`.
 - Leftover `TODO` search: one hit in vendored `web/vendor/xterm/xterm.css` only. Version is `0.1.0` across Cargo, `--version`, and `Info.plist`. README screenshots are in `docs/img/`.
+
+### Release readiness follow-up, December 2026
+
+- The published v0.1.2 macOS universal and both Linux archives passed checksum verification.
+  Each extracted binary served its embedded UI and started, stopped, and resumed a Shell
+  in an isolated scratch workspace. Linux tests ran in amd64 and arm64 containers.
+- The release workflow now exercises that path on each runner before uploading the archive.
+  Local install checks also covered a fresh home without `~/.local/bin` on PATH and a failed
+  checksum. The README heading restores the `#install` link in the published release notes.
+- Live sessions exercised quiet work and startup prompts. Codex completed a command-backed
+  goal. Claude Code and Pi completed a scratch task. Pi's configured provider returned HTTP
+  405, so its successful run used an installed local Ollama model. Cursor's workspace trust
+  and run-once approval were exercised using the installed November Cursor Agent build.
+  The session completed its quiet command and returned the expected response. The system
+  launcher switched to Grok during testing through its own updater. The Cursor check used
+  `SYNCAIDYNC_BIN_CURSOR` to select the installed Cursor Agent executable.
+- The board and workspace screenshots show a staged retry-limit example rendered by the app.
+  The public page reuses these images and includes a captioned twenty-second walkthrough.
+- A timed, independent newcomer pass and hosted checks for the candidate commit remain open.

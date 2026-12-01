@@ -1,6 +1,6 @@
 /** Pure labels for session cards. Words match docs/plan/00-ground-rules.md §5. */
 
-import { needsYou } from "./queue.js";
+import { activityReady, needsYou } from "./queue.js";
 
 const STATE_LABELS = {
   launching: "Launching",
@@ -37,6 +37,9 @@ export function stateLabel(session) {
   // A ready session the goal is still driving is not waiting on you: say what the goal is doing.
   const goalWord = GOAL_DRIVING_LABELS[session.goal?.status];
   if (session.state === "ready" && goalWord) return goalWord;
+  if (activityReady(session)) {
+    return session.agent === "codex" ? "Ready for you · may be inferred" : "Ready for you · inferred";
+  }
   let label = STATE_LABELS[session.state] || session.state || "";
   if (session.state === "ended" && session.exit_code != null && session.exit_code !== 0) {
     label = `Ended (${session.exit_code})`;

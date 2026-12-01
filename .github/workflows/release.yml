@@ -25,6 +25,7 @@ jobs:
             asset: syncaidync-linux-aarch64
             target: aarch64-unknown-linux-musl
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -76,7 +77,9 @@ jobs:
           else
             shasum -a 256 "${{ matrix.asset }}.tar.gz" > "${{ matrix.asset }}.tar.gz.sha256"
           fi
-          cat "${{ matrix.asset }}.tar.gz.sha256"
+          mkdir -p extracted
+          tar -C extracted -xzf "${{ matrix.asset }}.tar.gz"
+          python3 scripts/smoke-release.py extracted/syncaidync
       - name: Attach to the draft release
         if: startsWith(github.ref, 'refs/tags/')
         env:

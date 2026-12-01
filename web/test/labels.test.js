@@ -10,6 +10,12 @@ import {
 } from "../js/lib/labels.js";
 
 describe("stateLabel", () => {
+  it("qualifies terminal-based readiness at the point of decision", () => {
+    assert.equal(stateLabel({ state: "ready", agent: "pi" }), "Ready for you · inferred");
+    assert.equal(stateLabel({ state: "ready", agent: "codex" }), "Ready for you · may be inferred");
+    assert.equal(stateLabel({ state: "ready", agent: "claude" }), "Ready for you");
+  });
+
   it("covers every state", () => {
     assert.equal(stateLabel({ state: "launching" }), "Launching");
     assert.equal(stateLabel({ state: "working" }), "Working");

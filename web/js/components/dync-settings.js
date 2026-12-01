@@ -83,7 +83,7 @@ export class DyncSettings extends DyncElement {
           <section data-update hidden>
             <h3 data-update-title></h3>
             <code data-update-command></code>
-            <p class="muted sm">Run it in a terminal, then quit and restart SyncAiDync.</p>
+            <p class="muted sm">Run the command in a terminal, then restart SyncAiDync.</p>
             <button class="ghost sm" type="button" data-action="copy-update">Copy command</button>
             <span role="status" data-update-status></span>
           </section>
