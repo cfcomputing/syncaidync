@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.2
+
+- Shell is always offered as an agent, so every machine has a plain terminal session.
+- Files keeps its tree current: it reloads when a session changes state, when you come back to
+  the window, and from a reload button, so files an agent or terminal adds show up.
+- New worktree has the folder picker; opening a git repository fills in Repository and its
+  branches.
+- The update notice in Settings gives the download command for your platform, replacing the
+  running binary, instead of `cargo install`.
+
 ## 0.1.1
 
 - Highlight TypeScript, TSX, and JSX files with their own grammar. Long `.ts` and `.tsx` files

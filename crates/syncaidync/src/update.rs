@@ -26,7 +26,7 @@ pub struct Status {
     current: &'static str,
     latest: Option<String>,
     newer: bool,
-    command: &'static str,
+    command: String,
 }
 
 impl UpdateCache {
@@ -43,8 +43,11 @@ impl UpdateCache {
                 .as_deref()
                 .is_some_and(|tag| version::is_newer(tag, current)),
             latest,
-            command:
-                "cargo install --git https://github.com/cfcomputing/syncaidync --locked syncaidync",
+            command: update_command(
+                std::env::current_exe().ok().as_deref(),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            ),
         }
     }
 
@@ -110,6 +113,47 @@ fn save_record(path: &Path, record: &Record) {
     }
 }
 
+const SOURCE_COMMAND: &str =
+    "cargo install --git https://github.com/cfcomputing/syncaidync --locked syncaidync";
+const DOWNLOAD: &str = "https://github.com/cfcomputing/syncaidync/releases/latest/download";
+
+/// The command that replaces this binary with the latest release: the prebuilt download over
+/// the running file, or `cargo install` when this copy came from a source build.
+fn update_command(exe: Option<&Path>, os: &str, arch: &str) -> String {
+    let asset = match (os, arch) {
+        ("macos", _) => "syncaidync-macos-universal",
+        ("linux", "x86_64") => "syncaidync-linux-x86_64",
+        ("linux", "aarch64") => "syncaidync-linux-aarch64",
+        _ => return SOURCE_COMMAND.into(),
+    };
+    let Some(exe) = exe.and_then(Path::to_str) else {
+        return SOURCE_COMMAND.into();
+    };
+    let from_source = exe.contains("/target/") || exe.contains("/.cargo/bin/");
+    if from_source {
+        return SOURCE_COMMAND.into();
+    }
+    let check = if os == "macos" {
+        "shasum -a 256 -c"
+    } else {
+        "sha256sum -c"
+    };
+    format!(
+        "cd \"$(mktemp -d)\" && curl -fLO {DOWNLOAD}/{asset}.tar.gz && curl -fLO {DOWNLOAD}/{asset}.tar.gz.sha256 && {check} {asset}.tar.gz.sha256 && tar -xzf {asset}.tar.gz syncaidync && mv syncaidync {}",
+        shell_quote(exe)
+    )
+}
+
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-+".contains(&b))
+    {
+        return s.into();
+    }
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 async fn fetch_latest() -> Option<Option<String>> {
     let remote = std::env::var("SYNCAIDYNC_UPDATE_REMOTE").unwrap_or_else(|_| REMOTE.into());
     let output = tokio::time::timeout(
@@ -135,4 +179,55 @@ async fn fetch_latest() -> Option<Option<String>> {
             .max()
             .map(|(_, tag)| tag.to_string()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prebuilt_copies_get_the_download_for_their_platform() {
+        let cmd = update_command(
+            Some(Path::new("/Users/me/.local/bin/syncaidync")),
+            "macos",
+            "aarch64",
+        );
+        assert!(cmd.contains("/syncaidync-macos-universal.tar.gz "));
+        assert!(cmd.contains("shasum -a 256 -c"));
+        assert!(cmd.ends_with("mv syncaidync /Users/me/.local/bin/syncaidync"));
+
+        let cmd = update_command(
+            Some(Path::new("/opt/sync aid/syncaidync")),
+            "linux",
+            "aarch64",
+        );
+        assert!(cmd.contains("syncaidync-linux-aarch64.tar.gz"));
+        assert!(cmd.contains("sha256sum -c"));
+        assert!(cmd.ends_with("mv syncaidync '/opt/sync aid/syncaidync'"));
+    }
+
+    #[test]
+    fn source_builds_and_unknown_platforms_keep_cargo_install() {
+        for (exe, os, arch) in [
+            ("/Users/me/.cargo/bin/syncaidync", "macos", "aarch64"),
+            (
+                "/Users/me/syncaidync/target/release/syncaidync",
+                "linux",
+                "x86_64",
+            ),
+            ("/usr/local/bin/syncaidync", "freebsd", "x86_64"),
+            ("/usr/local/bin/syncaidync", "linux", "riscv64"),
+        ] {
+            assert_eq!(
+                update_command(Some(Path::new(exe)), os, arch),
+                SOURCE_COMMAND
+            );
+        }
+        assert_eq!(update_command(None, "macos", "aarch64"), SOURCE_COMMAND);
+    }
+
+    #[test]
+    fn quotes_paths_with_single_quotes() {
+        assert_eq!(shell_quote("/a/it's"), "'/a/it'\\''s'");
+    }
 }

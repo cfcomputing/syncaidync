@@ -670,3 +670,14 @@ button.menu-item.danger:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+dync-settings [data-update] code {
+  display: block;
+  margin: 0.4rem 0;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
