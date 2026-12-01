@@ -106,6 +106,30 @@ describe("relocateMargin", () => {
   });
 });
 
+describe("relocateMargin on long margins", () => {
+  const text = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
+  const margin = {
+    start: 8,
+    end: 18,
+    quote: quoteLines(text, 8, 18),
+  };
+
+  it("keeps the full range when the 6-line quote matches in place", () => {
+    const r = relocateMargin(text, margin);
+    assert.equal(r.status, "ok");
+    assert.equal(r.start, 8);
+    assert.equal(r.end, 18);
+  });
+
+  it("keeps the full range when the quote moves", () => {
+    const shifted = `new 1\nnew 2\n${text}`;
+    const r = relocateMargin(shifted, margin);
+    assert.equal(r.status, "moved");
+    assert.equal(r.start, 10);
+    assert.equal(r.end, 20);
+  });
+});
+
 describe("relocateAll", () => {
   it("collects moved entries", () => {
     const text = ["x", "target", "y"].join("\n");

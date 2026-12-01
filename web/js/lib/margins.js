@@ -89,6 +89,9 @@ export function relocateMargin(text, margin) {
   const qLines = quoteRaw.split("\n");
   const span = Math.max(1, qLines.length);
   const quoteNorm = normalizeQuote(quoteRaw);
+  // The quote is capped at 6 lines; keep the margin's own length when it moves.
+  const extent = Math.max(end - start, span - 1);
+  const at = (s) => ({ start: s, end: s + extent });
 
   const windowAt = (line1) => {
     if (line1 < 1 || line1 + span - 1 > lines.length) return null;
@@ -106,7 +109,7 @@ export function relocateMargin(text, margin) {
   };
 
   if (exactAt(start) || normAt(start)) {
-    return { status: "ok", start, end: start + span - 1 };
+    return { status: "ok", ...at(start) };
   }
 
   const exactHits = [];
@@ -118,11 +121,11 @@ export function relocateMargin(text, margin) {
   }
   if (exactHits.length === 1) {
     const s = exactHits[0];
-    return { status: "moved", start: s, end: s + span - 1 };
+    return { status: "moved", ...at(s) };
   }
   if (exactHits.length === 0 && normHits.length === 1) {
     const s = normHits[0];
-    return { status: "moved", start: s, end: s + span - 1 };
+    return { status: "moved", ...at(s) };
   }
   if (exactHits.length > 1 || normHits.length > 1) {
     return { status: "outdated", start, end };
@@ -141,7 +144,7 @@ export function relocateMargin(text, margin) {
   candidates.sort((a, b) => b.score - a.score || a.dist - b.dist || a.line1 - b.line1);
   if (candidates.length === 1) {
     const s = candidates[0].line1;
-    return { status: "moved", start: s, end: s + span - 1 };
+    return { status: "moved", ...at(s) };
   }
   if (candidates.length > 1) {
     const [a, b] = candidates;
@@ -149,7 +152,7 @@ export function relocateMargin(text, margin) {
     const scoreWinner = a.score - b.score > 0.05;
     const nearWinner = a.dist <= 3 && b.dist >= a.dist + 8 && a.score + 0.02 >= b.score;
     if (scoreWinner || nearWinner) {
-      return { status: "moved", start: a.line1, end: a.line1 + span - 1 };
+      return { status: "moved", ...at(a.line1) };
     }
   }
   return { status: "outdated", start, end };
