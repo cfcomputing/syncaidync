@@ -165,6 +165,222 @@ dync-tool-files .files-md-error {
   font-size: 0.9rem;
 }
 
+/* View-mode margin rail: brace + springy peek beside sourced blocks. */
+dync-tool-files .files-md-stage {
+  position: relative;
+  width: min(100%, calc(74ch + 13rem));
+  margin: 0 auto;
+  padding-right: 11.5rem;
+  min-height: 100%;
+}
+dync-tool-files .files-md-stage > .md-body {
+  width: min(100%, 74ch);
+  margin: 0;
+  padding-left: 1.75rem;
+  padding-right: 0.75rem;
+}
+dync-tool-files .files-md-stage .md-sourced-block {
+  position: relative;
+}
+dync-tool-files .files-md-stage .md-margin-add {
+  position: absolute;
+  left: -1.35rem;
+  top: 0.2em;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: transparent;
+  font: 700 0.7rem/1 var(--font);
+  cursor: pointer;
+  box-shadow: none;
+  z-index: 1;
+}
+dync-tool-files .files-md-stage .md-sourced-block:hover > .md-margin-add,
+dync-tool-files .files-md-stage .md-margin-add:focus-visible {
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+dync-tool-files .files-md-stage .md-margin-add:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+dync-tool-files .md-margin-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+dync-tool-files .md-margin-anchor {
+  position: absolute;
+  right: 0.35rem;
+  width: 10.75rem;
+  pointer-events: auto;
+  display: flex;
+  align-items: stretch;
+  gap: 0.35rem;
+  --md-margin-h: 2rem;
+}
+dync-tool-files .md-margin-grabber {
+  flex: none;
+  align-self: stretch;
+  width: 1.35rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--accent) 72%, var(--text-muted));
+  cursor: pointer;
+  position: relative;
+  box-shadow: none;
+  border-radius: var(--radius-sm);
+  transition:
+    color 0.35s var(--ease-out),
+    transform 0.45s var(--ease-spring);
+}
+dync-tool-files .md-margin-brace {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transition: transform 0.55s var(--ease-out), filter 0.45s var(--ease-out);
+}
+dync-tool-files .md-margin-brace svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+dync-tool-files .md-margin-pip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: 1rem;
+  height: 1rem;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 28%, var(--surface));
+  color: var(--text);
+  font: 700 0.62rem/1 var(--font);
+  box-shadow: var(--shadow-sm), var(--glow);
+  transition:
+    transform 0.45s var(--ease-spring),
+    background 0.35s var(--ease-out);
+}
+dync-tool-files .md-margin-peek {
+  flex: 1;
+  min-width: 0;
+  max-height: 100%;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateX(0.65rem) scale(0.96);
+  transform-origin: left center;
+  pointer-events: none;
+  transition:
+    opacity 0.4s var(--ease-out),
+    transform 0.55s var(--ease-spring),
+    max-height 0.45s var(--ease-out);
+}
+dync-tool-files .md-margin-peek-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: min(var(--md-margin-h), 16rem);
+  overflow: auto;
+  padding: 0.1rem 0.1rem 0.1rem 0;
+}
+dync-tool-files .md-margin-card {
+  margin: 0;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--glass-strong) 88%, transparent);
+  box-shadow: var(--shadow-sm), var(--edge-light);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition:
+    border-color 0.3s var(--ease-out),
+    box-shadow 0.35s var(--ease-out),
+    transform 0.35s var(--ease-spring);
+}
+dync-tool-files .md-margin-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: var(--glow);
+  transform: translateY(-1px);
+}
+dync-tool-files .md-margin-card header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+  margin-bottom: 0.25rem;
+}
+dync-tool-files .md-margin-card header strong {
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+dync-tool-files .md-margin-snippet {
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  max-height: 7rem;
+  overflow: hidden;
+  mask-image: linear-gradient(180deg, #000 55%, transparent);
+}
+dync-tool-files .md-margin-anchor.is-near .md-margin-grabber,
+dync-tool-files .md-margin-anchor.is-hot .md-margin-grabber {
+  color: var(--accent-ink);
+}
+dync-tool-files .md-margin-anchor.is-near .md-margin-brace {
+  transform: scaleX(1.08);
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 40%, transparent));
+}
+dync-tool-files .md-margin-anchor.is-hot .md-margin-brace {
+  transform: scaleX(1.18) translateX(-1px);
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--accent) 55%, transparent));
+}
+dync-tool-files .md-margin-anchor.is-near .md-margin-pip,
+dync-tool-files .md-margin-anchor.is-hot .md-margin-pip {
+  background: color-mix(in srgb, var(--accent) 48%, var(--surface));
+  transform: scale(1.08);
+}
+dync-tool-files .md-margin-anchor.is-near .md-margin-peek {
+  opacity: 0.72;
+  transform: translateX(0.2rem) scale(0.985);
+  pointer-events: auto;
+}
+dync-tool-files .md-margin-anchor.is-hot .md-margin-peek {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  pointer-events: auto;
+}
+dync-tool-files .md-margin-anchor.is-outdated .md-margin-grabber {
+  color: var(--warn);
+}
+dync-tool-files .md-margin-anchor.is-outdated .md-margin-pip {
+  background: color-mix(in srgb, var(--warn) 28%, var(--surface));
+  color: var(--warn);
+}
+@media (max-width: 720px) {
+  dync-tool-files .files-md-stage {
+    width: 100%;
+    padding-right: 2rem;
+  }
+  dync-tool-files .md-margin-anchor {
+    width: 1.6rem;
+  }
+  dync-tool-files .md-margin-peek {
+    display: none;
+  }
+}
+
 dync-tool-files .files-main {
   flex: 1;
   min-height: 0;
@@ -172,9 +388,33 @@ dync-tool-files .files-main {
   min-width: 0;
 }
 
-dync-tool-files .files-cm { flex: 1; min-height: 0; overflow: hidden; }
+dync-tool-files .files-cm { flex: 1; min-height: 0; overflow: hidden; position: relative; }
 dync-tool-files .files-cm[hidden] { display: none; }
 dync-tool-files .files-md-view { flex: 1; }
+
+/* Source uses the same brace + peek rail as markdown View. */
+dync-tool-files .files-cm .cm-scroller.cm-has-margin-rail {
+  position: relative;
+}
+dync-tool-files .files-cm .cm-has-margin-rail .cm-content {
+  padding-right: 11.5rem;
+}
+dync-tool-files .files-cm .cm-margin-layer {
+  inset: auto;
+  top: 0;
+  right: 0.35rem;
+  left: auto;
+  width: 10.75rem;
+  height: 0;
+}
+@media (max-width: 720px) {
+  dync-tool-files .files-cm .cm-has-margin-rail .cm-content {
+    padding-right: 2rem;
+  }
+  dync-tool-files .files-cm .cm-margin-layer {
+    width: 1.6rem;
+  }
+}
 
 dync-tool-files .files-margin-pane {
   flex: 0 0 min(22rem, 42%);
@@ -203,6 +443,24 @@ dync-tool-files .files-margin-label {
   padding: 0.5rem 0.65rem 0;
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+dync-tool-files .files-margin-lines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.35rem 0.5rem;
+  padding: 0 0.65rem;
+}
+dync-tool-files .files-margin-lines .files-margin-label {
+  flex: 0 0 5.5rem;
+  padding: 0.5rem 0 0;
+}
+dync-tool-files .files-margin-lines input[type="number"] {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+dync-tool-files .files-margin-lines [data-m-act="from-sel"] {
+  margin-bottom: 0.15rem;
 }
 dync-tool-files .files-margin-label input,
 dync-tool-files .files-margin-label textarea {
@@ -235,30 +493,6 @@ dync-tool-files .files-margin-pane > .muted {
   padding: 0 0.65rem 0.75rem;
 }
 
-dync-tool-files .cm-margin-gutter {
-  width: 1.1rem;
-}
-dync-tool-files .cm-margin-mark {
-  display: grid;
-  place-items: center;
-  width: 1rem;
-  height: 1rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--text);
-  font: 700 0.65rem/1 var(--font);
-  cursor: pointer;
-}
-dync-tool-files .cm-margin-mark:hover {
-  background: color-mix(in srgb, var(--accent) 40%, transparent);
-}
-dync-tool-files .cm-margin-mark.is-outdated {
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
-  color: var(--warn);
-}
 dync-tool-files .files-cm .cm-editor {
   height: 100%;
   background: transparent;

@@ -5,6 +5,8 @@ import {
   quoteLines,
   relocateMargin,
   relocateAll,
+  placeMarginsOnSourceLines,
+  groupMarginPlacements,
 } from "../js/lib/margins.js";
 
 describe("byStartLine", () => {
@@ -113,5 +115,37 @@ describe("relocateAll", () => {
     assert.equal(moved.length, 1);
     assert.equal(margins[0].start, 2);
     assert.equal(margins[0].status, "moved");
+  });
+});
+
+describe("placeMarginsOnSourceLines", () => {
+  it("covers blocks inside the margin range", () => {
+    const placed = placeMarginsOnSourceLines([1, 5, 9, 14], [
+      { id: "a", title: "A", start: 5, end: 10 },
+    ]);
+    assert.equal(placed.length, 1);
+    assert.equal(placed[0].coverFrom, 5);
+    assert.equal(placed[0].coverTo, 9);
+  });
+
+  it("falls back to the nearest prior block", () => {
+    const placed = placeMarginsOnSourceLines([1, 8, 20], [
+      { id: "b", title: "B", start: 12, end: 14 },
+    ]);
+    assert.equal(placed[0].coverFrom, 8);
+    assert.equal(placed[0].coverTo, 8);
+  });
+});
+
+describe("groupMarginPlacements", () => {
+  it("stacks margins that share coverFrom", () => {
+    const groups = groupMarginPlacements([
+      { id: "a", coverFrom: 3, coverTo: 3 },
+      { id: "b", coverFrom: 3, coverTo: 7 },
+      { id: "c", coverFrom: 9, coverTo: 9 },
+    ]);
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].coverTo, 7);
+    assert.equal(groups[0].entries.length, 2);
   });
 });

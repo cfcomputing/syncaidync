@@ -169,3 +169,67 @@ export function relocateAll(text, margins) {
   });
   return { margins: out, moved };
 }
+
+/**
+ * Map margins onto rendered markdown block source lines for a view-mode rail.
+ * `blockLines` are the 1-based `data-source-line` values present in the DOM.
+ * @returns {{ id: string, title: string, start: number, end: number, status: string, quote: string, coverFrom: number, coverTo: number }[]}
+ */
+export function placeMarginsOnSourceLines(blockLines, margins) {
+  const lines = [
+    ...new Set(
+      (blockLines || [])
+        .map((n) => Number(n))
+        .filter((n) => Number.isFinite(n) && n >= 1),
+    ),
+  ].sort((a, b) => a - b);
+  if (!lines.length) return [];
+
+  const out = [];
+  for (const m of margins || []) {
+    const start = Math.max(1, Number(m.start) || 1);
+    const end = Math.max(start, Number(m.end) || start);
+    const inRange = lines.filter((l) => l >= start && l <= end);
+    let coverFrom;
+    let coverTo;
+    if (inRange.length) {
+      coverFrom = inRange[0];
+      coverTo = inRange[inRange.length - 1];
+    } else {
+      const before = lines.filter((l) => l <= start);
+      coverFrom = before.length ? before[before.length - 1] : lines[0];
+      coverTo = coverFrom;
+    }
+    out.push({
+      id: m.id,
+      title: m.title || "",
+      start,
+      end,
+      status: m.status || "ok",
+      quote: m.quote || "",
+      coverFrom,
+      coverTo,
+    });
+  }
+  return out;
+}
+
+/**
+ * Group placements that share a coverFrom so one brace can stack several margins.
+ * @param {ReturnType<typeof placeMarginsOnSourceLines>} placements
+ */
+export function groupMarginPlacements(placements) {
+  /** @type {Map<number, typeof placements>} */
+  const map = new Map();
+  for (const p of placements || []) {
+    if (!map.has(p.coverFrom)) map.set(p.coverFrom, []);
+    map.get(p.coverFrom).push(p);
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([coverFrom, entries]) => ({
+      coverFrom,
+      coverTo: Math.max(...entries.map((e) => e.coverTo)),
+      entries,
+    }));
+}

@@ -12,7 +12,16 @@ import {
 } from "../lib/filetree.js";
 import { fromServerHtml } from "../lib/markdown.js";
 import { quoteLines, relocateAll } from "../lib/margins.js";
-import { createMarginGutter } from "../lib/margin-gutter.js";
+import {
+  clearCmMarginRail,
+  paintCmMarginRail,
+  syncCmMarginRail,
+} from "../lib/cm-margin-rail.js";
+import {
+  clearMdMarginRail,
+  paintMdMarginRail,
+  syncMdMarginRail,
+} from "../lib/md-margin-rail.js";
 import { askConfirm, askTextNear } from "../lib/prompt.js";
 import { showToast } from "../lib/toast.js";
 import {
@@ -163,7 +172,10 @@ export class DyncToolFiles extends DyncElement {
   #marginOpen = null;
   #marginDraft = null;
   #marginMode = "view";
-  #marginGutter = createMarginGutter((entries) => this.#openMarginEntries(entries));
+  /** Last markdown View line the user hovered / added from. */
+  #mdFocusLine = 1;
+  #mdMarginPreview = new Map();
+  #mdRailRo = null;
 
   mount() {
     this.classList.add("tool", "tool-files");
@@ -218,7 +230,14 @@ export class DyncToolFiles extends DyncElement {
 
   unmount() {
     this.#teardownUnload();
+    if (this.#mdRailRo) {
+      this.#mdRailRo.disconnect();
+      this.#mdRailRo = null;
+    }
+    const stage = this.querySelector("[data-md-stage]");
+    if (stage) clearMdMarginRail(stage);
     if (this.#view) {
+      clearCmMarginRail(this.#view);
       this.#stashOpen();
       this.#view.destroy();
       this.#view = null;
@@ -270,10 +289,20 @@ export class DyncToolFiles extends DyncElement {
       prefs.set("files-md-mode", mode);
       this.#paintChrome();
       if (mode === "view") this.#renderMarkdown();
+      this.#applyMarginMarks();
     });
     this.on(this.querySelector("[data-add-margin]"), "click", () => this.#addMarginAtCursor());
     this.on(this.querySelector("[data-margin-pane]"), "click", (ev) => this.#onMarginPaneClick(ev));
+    this.on(this.querySelector("[data-margin-pane]"), "input", (ev) => this.#onMarginPaneInput(ev));
     this.on(this.querySelector("[data-md-view]"), "click", (ev) => this.#onMdLinkClick(ev));
+    this.on(this.querySelector("[data-md-view]"), "scroll", () => {
+      const stage = this.querySelector("[data-md-stage]");
+      if (stage) syncMdMarginRail(stage);
+    });
+    this.on(window, "resize", () => {
+      const stage = this.querySelector("[data-md-stage]");
+      if (stage) syncMdMarginRail(stage);
+    });
     this.on(this.querySelector("[data-gutter]"), "pointerdown", (ev) => this.#startSplit(ev));
     this.on(window, "keydown", (ev) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
@@ -323,6 +352,10 @@ export class DyncToolFiles extends DyncElement {
     this.#margins = [];
     this.#marginDraft = null;
     this.#marginOpen = null;
+    this.#mdMarginPreview.clear();
+    this.#mdFocusLine = 1;
+    const stage = this.querySelector("[data-md-stage]");
+    if (stage) clearMdMarginRail(stage);
     if (this.#view) {
       this.#view.destroy();
       this.#view = null;
@@ -682,6 +715,8 @@ export class DyncToolFiles extends DyncElement {
     this.#openError = null;
     this.#stale = false;
     this.#dirty = false;
+    this.#mdMarginPreview.clear();
+    this.#mdFocusLine = 1;
 
     const cached = this.#cache.get(path);
     if (cached) {
@@ -731,12 +766,16 @@ export class DyncToolFiles extends DyncElement {
       keymap.of([indentWithTab]),
       this.#themeComp.of(buildTheme()),
       this.#langComp.of(langExt),
-      ...this.#marginGutter.extensions,
       EditorView.updateListener.of((u) => {
         if (u.docChanged) {
           this.#dirty = true;
           this.#paintChrome();
           this.#setupUnload();
+          this.#paintCmMargins();
+          return;
+        }
+        if (u.geometryChanged || u.viewportChanged) {
+          syncCmMarginRail(this.#view);
         }
       }),
     ];
@@ -814,12 +853,89 @@ export class DyncToolFiles extends DyncElement {
   }
 
   #applyMarginMarks() {
-    if (this.#view) this.#marginGutter.apply(this.#view, this.#margins);
+    this.#paintCmMargins();
+    if (
+      this.#openPath &&
+      isMarkdownPath(this.#openPath) &&
+      this.#mdMode === "view"
+    ) {
+      this.#paintMdMargins();
+    }
+  }
+
+  #paintCmMargins() {
+    if (!this.#view) return;
+    const isMd = this.#openPath && isMarkdownPath(this.#openPath);
+    const showSource = !!this.#openPath && (!isMd || this.#mdMode === "source");
+    if (!showSource) {
+      clearCmMarginRail(this.#view);
+      return;
+    }
+    paintCmMarginRail(this.#view, this.#marginsForRail(), {
+      onOpen: (entries) => this.#openMarginEntries(entries),
+      loadPreview: (id) => this.#loadMarginPreview(id),
+    });
+  }
+
+  /** Index margins, with the open draft's lines overlaid so the brace can resize while editing. */
+  #marginsForRail() {
+    const list = (this.#margins || []).map((m) => ({ ...m }));
+    const d = this.#marginDraft;
+    if (!d?.id) return list;
+    const start = Math.max(1, Number(d.start) || 1);
+    const end = Math.max(start, Number(d.end) || start);
+    const patch = {
+      id: d.id,
+      path: d.path || this.#openPath,
+      start,
+      end,
+      title: d.title || "Margin",
+      quote: d.quote || "",
+      status: "ok",
+    };
+    const i = list.findIndex((m) => m.id === d.id);
+    if (i >= 0) list[i] = { ...list[i], ...patch };
+    else list.push(patch);
+    return list;
   }
 
   #openMarginEntries(entries) {
     if (!entries?.length) return;
     this.#loadMargin(entries[0].id);
+  }
+
+  #paintMdMargins() {
+    const pane = this.querySelector("[data-md-view]");
+    const stage = pane?.querySelector("[data-md-stage]");
+    const body = stage?.querySelector(".md-body");
+    if (!pane || !stage || !body || this.#mdError) {
+      if (stage) clearMdMarginRail(stage);
+      return;
+    }
+    paintMdMarginRail(stage, body, this.#marginsForRail(), {
+      onOpen: (entries) => this.#openMarginEntries(entries),
+      onAdd: (line) => this.#addMarginAtLine(line),
+      loadPreview: (id) => this.#loadMarginPreview(id),
+    });
+    if (!this.#mdRailRo && typeof ResizeObserver !== "undefined") {
+      this.#mdRailRo = new ResizeObserver(() => {
+        const s = this.querySelector("[data-md-stage]");
+        if (s) syncMdMarginRail(s);
+      });
+      this.#mdRailRo.observe(pane);
+    }
+  }
+
+  async #loadMarginPreview(mid) {
+    if (this.#mdMarginPreview.has(mid)) return this.#mdMarginPreview.get(mid);
+    const id = this.#sessionId();
+    try {
+      const data = await api.get(`/sessions/${id}/margins/${encodeURIComponent(mid)}`);
+      this.#mdMarginPreview.set(mid, data);
+      return data;
+    } catch (_) {
+      return null;
+    }
   }
 
   async #loadMargin(mid) {
@@ -846,18 +962,34 @@ export class DyncToolFiles extends DyncElement {
   }
 
   #addMarginAtCursor() {
-    if (!this.#openPath || !this.#view) return;
+    if (!this.#openPath) return;
+    if (
+      isMarkdownPath(this.#openPath) &&
+      this.#mdMode === "view"
+    ) {
+      this.#addMarginAtLine(this.#mdFocusLine || 1);
+      return;
+    }
+    if (!this.#view) return;
     const sel = this.#view.state.selection.main;
     const doc = this.#view.state.doc;
     const startLine = doc.lineAt(sel.from).number;
     const endLine = doc.lineAt(sel.to).number;
-    const text = doc.toString();
+    this.#addMarginAtLine(startLine, endLine);
+  }
+
+  #addMarginAtLine(startLine, endLine = startLine) {
+    if (!this.#openPath) return;
+    const start = Math.max(1, Number(startLine) || 1);
+    const end = Math.max(start, Number(endLine) || start);
+    this.#mdFocusLine = start;
+    const text = this.#currentText();
     const draft = {
       id: uuid(),
       path: this.#openPath,
-      start: startLine,
-      end: endLine,
-      quote: quoteLines(text, startLine, endLine),
+      start,
+      end,
+      quote: quoteLines(text, start, end),
       title: "",
       body: "",
       media: [],
@@ -882,11 +1014,27 @@ export class DyncToolFiles extends DyncElement {
     const lines =
       d.start === d.end ? `line ${d.start}` : `lines ${d.start}–${d.end}`;
     if (this.#marginMode === "edit") {
+      const canSelection =
+        this.#view &&
+        (!isMarkdownPath(this.#openPath) || this.#mdMode === "source");
       pane.innerHTML = `<header class="files-margin-head">
           <strong>Margin</strong>
-          <span class="muted">${escapeText(lines)}</span>
+          <span class="muted" data-m-lines>${escapeText(lines)}</span>
           <button type="button" class="ghost sm" data-m-act="close">Close</button>
         </header>
+        <div class="files-margin-lines">
+          <label class="files-margin-label">From
+            <input type="number" data-m-start min="1" step="1" value="${escapeText(String(d.start))}" />
+          </label>
+          <label class="files-margin-label">To
+            <input type="number" data-m-end min="1" step="1" value="${escapeText(String(d.end))}" />
+          </label>
+          ${
+            canSelection
+              ? `<button type="button" class="ghost sm" data-m-act="from-sel" title="Use the current editor selection">Use selection</button>`
+              : ""
+          }
+        </div>
         <label class="files-margin-label">Title
           <input type="text" data-m-title maxlength="120" value="${escapeText(d.title)}" />
         </label>
@@ -938,6 +1086,10 @@ export class DyncToolFiles extends DyncElement {
       this.#paintMarginPane();
       return;
     }
+    if (act === "from-sel") {
+      this.#applySelectionToMarginDraft();
+      return;
+    }
     if (act === "save") {
       await this.#saveMargin();
       return;
@@ -947,10 +1099,63 @@ export class DyncToolFiles extends DyncElement {
     }
   }
 
+  #onMarginPaneInput(ev) {
+    const t = ev.target;
+    if (!(t instanceof HTMLInputElement)) return;
+    if (t.matches("[data-m-start], [data-m-end]")) {
+      this.#syncMarginDraftLinesFromPane();
+      return;
+    }
+    if (t.matches("[data-m-title]") && this.#marginDraft) {
+      this.#marginDraft.title = t.value;
+      this.#applyMarginMarks();
+    }
+  }
+
+  #syncMarginDraftLinesFromPane() {
+    const pane = this.querySelector("[data-margin-pane]");
+    const d = this.#marginDraft;
+    if (!pane || !d) return;
+    const maxLine = Math.max(1, this.#currentText().split("\n").length);
+    let start = Math.floor(Number(pane.querySelector("[data-m-start]")?.value));
+    let end = Math.floor(Number(pane.querySelector("[data-m-end]")?.value));
+    if (!Number.isFinite(start) || start < 1) start = 1;
+    if (!Number.isFinite(end) || end < 1) end = start;
+    start = Math.min(start, maxLine);
+    end = Math.min(Math.max(end, start), maxLine);
+    d.start = start;
+    d.end = end;
+    d.quote = quoteLines(this.#currentText(), start, end);
+    const startEl = pane.querySelector("[data-m-start]");
+    const endEl = pane.querySelector("[data-m-end]");
+    if (startEl && Number(startEl.value) !== start) startEl.value = String(start);
+    if (endEl && Number(endEl.value) !== end) endEl.value = String(end);
+    const lines =
+      start === end ? `line ${start}` : `lines ${start}–${end}`;
+    const linesEl = pane.querySelector("[data-m-lines]");
+    if (linesEl) linesEl.textContent = lines;
+    this.#applyMarginMarks();
+  }
+
+  #applySelectionToMarginDraft() {
+    if (!this.#view || !this.#marginDraft) return;
+    const sel = this.#view.state.selection.main;
+    const doc = this.#view.state.doc;
+    const start = doc.lineAt(sel.from).number;
+    const end = doc.lineAt(sel.to).number;
+    const pane = this.querySelector("[data-margin-pane]");
+    const startEl = pane?.querySelector("[data-m-start]");
+    const endEl = pane?.querySelector("[data-m-end]");
+    if (startEl) startEl.value = String(start);
+    if (endEl) endEl.value = String(end);
+    this.#syncMarginDraftLinesFromPane();
+  }
+
   async #saveMargin() {
     const pane = this.querySelector("[data-margin-pane]");
     const d = this.#marginDraft;
     if (!d || !pane) return;
+    this.#syncMarginDraftLinesFromPane();
     const title = pane.querySelector("[data-m-title]")?.value?.trim() || "";
     const body = pane.querySelector("[data-m-body]")?.value ?? d.body;
     if (!title) {
@@ -967,7 +1172,14 @@ export class DyncToolFiles extends DyncElement {
       return;
     }
     const id = this.#sessionId();
-    const payload = { ...d, title, body };
+    const payload = {
+      ...d,
+      title,
+      body,
+      start: d.start,
+      end: d.end,
+      quote: d.quote || quoteLines(this.#currentText(), d.start, d.end),
+    };
     try {
       const saved = await api.put(
         `/sessions/${id}/margins/${encodeURIComponent(d.id)}`,
@@ -985,6 +1197,7 @@ export class DyncToolFiles extends DyncElement {
         media: saved.media || [],
       };
       this.#marginMode = "view";
+      this.#mdMarginPreview.delete(d.id);
       await this.#loadMarginsFor(this.#openPath);
       this.#paintMarginPane();
     } catch (err) {
@@ -1008,6 +1221,7 @@ export class DyncToolFiles extends DyncElement {
     const id = this.#sessionId();
     try {
       await api.del(`/sessions/${id}/margins/${encodeURIComponent(d.id)}`);
+      this.#mdMarginPreview.delete(d.id);
       this.#marginDraft = null;
       this.#marginOpen = null;
       await this.#loadMarginsFor(this.#openPath);
@@ -1085,13 +1299,25 @@ export class DyncToolFiles extends DyncElement {
       const data = await api.post(`/sessions/${id}/markdown`, {
         text,
         base_path: this.#openPath,
+        source_lines: true,
       });
       if (token !== this.#mdRenderToken) return;
       this.#mdHtml = data.html || "";
       this.#mdError = null;
       if (pane) {
-        const markup = html`<div class="md-body">${fromServerHtml(this.#mdHtml)}</div>`;
+        const markup = html`<div class="files-md-stage" data-md-stage>
+          <div class="md-body">${fromServerHtml(this.#mdHtml)}</div>
+        </div>`;
         pane.innerHTML = markup.value;
+        this.#paintMdMargins();
+        // Track focus line from sourced-block hover for "Add margin" in View.
+        const stage = pane.querySelector("[data-md-stage]");
+        stage?.addEventListener("pointerover", (ev) => {
+          const wrap = ev.target.closest?.(".md-sourced-block");
+          if (!wrap) return;
+          const line = Number(wrap.dataset.line);
+          if (line) this.#mdFocusLine = line;
+        });
       }
     } catch (err) {
       if (token !== this.#mdRenderToken) return;
@@ -1274,7 +1500,7 @@ export class DyncToolFiles extends DyncElement {
       });
     }
     if (addMarginBtn) {
-      addMarginBtn.hidden = !this.#openPath || showError || (isMd && this.#mdMode === "view");
+      addMarginBtn.hidden = !this.#openPath || showError;
     }
     if (mdEl) mdEl.hidden = !showView;
     if (cmEl) cmEl.hidden = !showSource;

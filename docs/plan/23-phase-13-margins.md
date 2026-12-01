@@ -47,6 +47,16 @@ ignored by git in a fresh repo.
 
 ## Field notes
 
+### 2026-11-30
+
+- Files markdown **View** shows margins inline: `source_lines` tags blocks, a cubic brace
+  rail spans the covered lines, and hover / scroll-near springs open a peek card (image /
+  body). Click opens the existing margin pane; `+` on a block adds a margin without leaving
+  View.
+- Files **Source** (and non-markdown editors) use the same brace + peek rail on CodeMirror
+  line blocks instead of the old gutter ¶ marks.
+- Margin edit pane can change From/To lines (brace resizes live); Source has “Use selection”.
+
 ### 2026-11-20
 
 - Sidecar under `<workspace>/.syncaidync/margins/` with default gitignore, `INDEX.md` for
