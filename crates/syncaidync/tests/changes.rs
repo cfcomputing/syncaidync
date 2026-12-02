@@ -227,3 +227,45 @@ async fn changes_non_git_is_422() {
     assert_eq!(status, 422, "{}", String::from_utf8_lossy(&body));
     ts.shutdown().await;
 }
+
+#[test]
+fn changes_fall_back_when_start_commit_is_gone() {
+    use syncaidync::changes::{gather, ChangeSource, ChangesError};
+
+    let dir = std::env::temp_dir().join(format!(
+        "sad-gone-base-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init"]);
+    git(&dir, &["checkout", "-b", "main"]);
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-m", "base"]);
+    fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+
+    let gone = "0123456789abcdef0123456789abcdef01234567".to_string();
+    let cs = gather(ChangeSource::Folder {
+        root: dir.clone(),
+        base_commit: gone.clone(),
+        base_label: "main".into(),
+    })
+    .expect("falls back to the base branch");
+    assert_eq!(cs.base.label, "main (start commit gone)");
+    assert_ne!(cs.base.commit, gone);
+    assert!(cs.files.iter().any(|f| f.path == "a.txt"));
+
+    let err = gather(ChangeSource::Folder {
+        root: dir.clone(),
+        base_commit: gone,
+        base_label: "0123456".into(),
+    })
+    .expect_err("no usable base");
+    assert!(matches!(err, ChangesError::Unprocessable(_)));
+
+    let _ = fs::remove_dir_all(&dir);
+}

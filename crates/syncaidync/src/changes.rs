@@ -87,6 +87,7 @@ fn gather_folder(
         ));
     }
 
+    let (base_commit, base_label) = usable_base(&root, base_commit, base_label)?;
     let raw_diff = git_diff(&root, &base_commit, None)?;
     let untracked = git_untracked(&root)?;
     let untracked_paths: Vec<String> = untracked.iter().map(|(p, _)| p.clone()).collect();
@@ -214,6 +215,48 @@ fn store_cache(cache_key: String, stamp_key: String, cs: ChangeSet) {
             }
         }
     }
+}
+
+/// The session's start commit can vanish (history rewritten, then collected).
+/// Fall back to the base branch as it is now, and say so in the label.
+fn usable_base(
+    root: &Path,
+    base_commit: String,
+    base_label: String,
+) -> Result<(String, String), ChangesError> {
+    if resolve_commit(root, &base_commit).is_some() {
+        return Ok((base_commit, base_label));
+    }
+    let fallback = if base_label.is_empty() || base_label.starts_with('-') {
+        None
+    } else {
+        resolve_commit(root, &base_label)
+    };
+    match fallback {
+        Some(commit) => Ok((commit, format!("{base_label} (start commit gone)"))),
+        None => Err(ChangesError::Unprocessable(
+            "This session's starting commit is no longer in the repository, so there is \
+             nothing to compare against."
+                .into(),
+        )),
+    }
+}
+
+fn resolve_commit(root: &Path, rev: &str) -> Option<String> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return None;
+    }
+    git_stdout(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )
+    .ok()
+    .filter(|s| !s.is_empty())
 }
 
 fn git_diff(root: &Path, base: &str, head: Option<&str>) -> Result<String, ChangesError> {
