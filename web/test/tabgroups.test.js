@@ -2,6 +2,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   defaultLayout,
+  fillLayout,
+  toFillLayout,
+  tabsInOrder,
+  activeTool,
   moveTab,
   tearOut,
   tidy,
@@ -31,6 +35,51 @@ describe("defaultLayout", () => {
     const expectedLeft = Math.round(inner * 0.58);
     assert.equal(left.rect.w, expectedLeft);
     assert.ok(Math.abs(left.rect.w / (left.rect.w + 16 + right.rect.w) - 0.58) < 0.02);
+  });
+});
+
+describe("fillLayout", () => {
+  it("puts every tool in one panel that fills the viewport", () => {
+    const layout = fillLayout(1000, 600, { active: "files" });
+    assert.equal(layout.groups.length, 1);
+    const [g] = layout.groups;
+    assert.deepEqual(g.tabs, [...TOOLS]);
+    assert.equal(g.active, "files");
+    assert.deepEqual(g.rect, { x: 0, y: 0, w: 1000, h: 600, z: 1 });
+  });
+
+  it("keeps a custom tab order and repairs a missing active", () => {
+    const layout = fillLayout(800, 500, {
+      tabs: ["session", "terminal", "bogus", "terminal"],
+      active: "changes",
+    });
+    assert.deepEqual(layout.groups[0].tabs, ["session", "terminal", "files", "changes"]);
+    assert.equal(layout.groups[0].active, "changes");
+  });
+});
+
+describe("tabsInOrder / activeTool", () => {
+  it("reads tools left-to-right and the topmost active", () => {
+    const layout = defaultLayout(1200, 800);
+    assert.deepEqual(tabsInOrder(layout), ["terminal", "files", "changes", "session"]);
+    assert.equal(activeTool(layout), "changes");
+  });
+});
+
+describe("toFillLayout", () => {
+  it("merges into the terminal's group and fills the viewport", () => {
+    let layout = defaultLayout(1200, 800);
+    layout = tearOut(layout, "files", { x: 40, y: 40, w: 400, h: 300 });
+    const filled = toFillLayout(layout, 900, 500, { active: "files" });
+    assert.equal(filled.groups.length, 1);
+    assert.equal(filled.groups[0].id, "g1");
+    assert.ok(filled.groups[0].tabs.includes("terminal"));
+    assert.ok(filled.groups[0].tabs.includes("files"));
+    assert.equal(filled.groups[0].active, "files");
+    assert.deepEqual(
+      { x: filled.groups[0].rect.x, y: filled.groups[0].rect.y, w: filled.groups[0].rect.w, h: filled.groups[0].rect.h },
+      { x: 0, y: 0, w: 900, h: 500 },
+    );
   });
 });
 

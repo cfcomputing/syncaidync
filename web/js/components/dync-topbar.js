@@ -14,6 +14,17 @@ import * as route from "../lib/route.js";
 import { api } from "../lib/api.js";
 import { loadLabel } from "../lib/load.js";
 
+/**
+ * A top-bar button: small icon with a short label under it.
+ * @param {{ icon: string, label: string, title?: string, attrs?: string, cls?: string }} o
+ */
+export function tbButton(o) {
+  const title = o.title || o.label;
+  return `<button type="button" class="tb-btn${o.cls ? ` ${o.cls}` : ""}" title="${title}" aria-label="${title}" ${o.attrs || ""}>
+    <span class="tb-icon">${icon(o.icon)}</span><span class="tb-label">${o.label}</span>
+  </button>`;
+}
+
 const BLOCKED_SHORT = {
   approval: "Needs approval",
   question: "Has a question",
@@ -57,36 +68,28 @@ export class DyncTopbar extends DyncElement {
             <span data-queue-label>Your move</span>
           </button>
 
-          <button type="button" class="sm" data-action="new-session">
-            ${raw(icon("plus"))} New session
-          </button>
-
-          <button type="button" class="ghost sm" data-action="pulls" title="Pull requests">
-            ${raw(icon("pull-request"))}
-            <span class="label">Pulls</span>
-          </button>
-          <button type="button" class="ghost sm" data-action="import" data-board-only title="Import history">
-            ${raw(icon("import"))}
-            <span class="label">Import</span>
-          </button>
-
-          <div class="pill layout-pill" role="group" aria-label="Layout" data-board-only>
-            <button type="button" class="icon" data-layout="rows" title="Rows" aria-label="Rows">${raw(icon("rows"))}</button>
-            <button type="button" class="icon" data-layout="grid" title="Grid" aria-label="Grid">${raw(icon("grid"))}</button>
-            <button type="button" class="icon" data-layout="free" title="Free" aria-label="Free">${raw(icon("free"))}</button>
-          </div>
-          <button type="button" class="ghost sm" data-action="tidy" data-slot="tidy" hidden title="Tidy free layout">
-            Tidy
-          </button>
-
-          <div class="pill workspace-tools" role="group" aria-label="Workspace tools" data-slot="tools" hidden>
-            <button type="button" class="ghost sm" data-workspace-tool="terminal">Terminal</button>
-            <button type="button" class="ghost sm" data-workspace-tool="files">Files</button>
-            <button type="button" class="ghost sm" data-workspace-tool="changes">Changes</button>
-            <button type="button" class="ghost sm" data-workspace-tool="session">Session</button>
+          <div class="tb-group" role="group" aria-label="Workspace tools" data-slot="tools" hidden>
+            ${raw(tbButton({ icon: "terminal", label: "Terminal", attrs: 'data-workspace-tool="terminal"' }))}
+            ${raw(tbButton({ icon: "folder", label: "Files", attrs: 'data-workspace-tool="files"' }))}
+            ${raw(tbButton({ icon: "diff", label: "Changes", attrs: 'data-workspace-tool="changes"' }))}
+            ${raw(tbButton({ icon: "info", label: "Session", attrs: 'data-workspace-tool="session"' }))}
           </div>
 
-          <button type="button" class="icon" data-action="settings" title="Settings: appearance, accent theme, alerts" aria-label="Settings">${raw(icon("gear"))}<span class="update-dot" hidden data-update-dot></span></button>
+          <div class="tb-group" role="group" aria-label="Layout" data-board-only>
+            ${raw(tbButton({ icon: "rows", label: "Rows", attrs: 'data-layout="rows"' }))}
+            ${raw(tbButton({ icon: "grid", label: "Grid", attrs: 'data-layout="grid"' }))}
+            ${raw(tbButton({ icon: "free", label: "Free", attrs: 'data-layout="free"' }))}
+            ${raw(tbButton({ icon: "tidy", label: "Tidy", title: "Tidy free layout", attrs: 'data-action="tidy" data-slot="tidy" hidden' }))}
+          </div>
+
+          <div class="tb-group" role="group" aria-label="App">
+            ${raw(tbButton({ icon: "plus", label: "New", title: "New session", cls: "tb-primary", attrs: 'data-action="new-session"' }))}
+            ${raw(tbButton({ icon: "pull-request", label: "Pulls", title: "Pull requests", attrs: 'data-action="pulls"' }))}
+            ${raw(tbButton({ icon: "import", label: "Import", title: "Import history", attrs: 'data-action="import" data-board-only' }))}
+            <button type="button" class="tb-btn" data-action="settings" title="Settings: appearance, accent theme, alerts" aria-label="Settings">
+              <span class="tb-icon">${raw(icon("gear"))}<span class="update-dot" hidden data-update-dot></span></span><span class="tb-label">Settings</span>
+            </button>
+          </div>
         </div>
       </header>`,
     );

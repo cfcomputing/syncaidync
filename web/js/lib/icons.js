@@ -60,6 +60,19 @@ export const icons = {
     '<circle cx="7" cy="5" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="6" r="2"/><path d="M7 7v10m10-9c0 6-10 2-10 9"/>',
   ),
   import: svg('<path d="M12 4v10M8.5 10.5 12 14l3.5-3.5M5 18h14"/>'),
+  expand: svg(
+    '<path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15"/>',
+  ),
+  compress: svg(
+    '<path d="M4.5 9H9V4.5M15 4.5V9h4.5M4.5 15H9v4.5M15 19.5V15h4.5"/>',
+  ),
+  reset: svg('<path d="M5 12a7 7 0 1 0 2.05-4.95"/><path d="M5 4.5V9h4.5"/>'),
+  archive: svg(
+    '<rect x="4" y="5" width="16" height="4" rx="1"/><path d="M5.5 9v9a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9M10 13h4"/>',
+  ),
+  tidy: svg(
+    '<path d="M12 4.5l1.4 3.6 3.6 1.4-3.6 1.4L12 14.5l-1.4-3.6L7 9.5l3.6-1.4z"/><path d="M18 14l.7 1.8 1.8.7-1.8.7L18 19l-.7-1.8-1.8-.7 1.8-.7z"/>',
+  ),
 };
 
 export function icon(name) {

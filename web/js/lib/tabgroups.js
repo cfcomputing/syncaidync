@@ -54,6 +54,103 @@ export function tidy(layout) {
 }
 
 /**
+ * Tab order across groups, left-to-right then top-to-bottom, then any missing tools.
+ * @param {{ groups?: Array<{ tabs?: string[], rect?: { x?: number, y?: number } }> }|null} layout
+ * @returns {string[]}
+ */
+export function tabsInOrder(layout) {
+  const groups = [...(layout?.groups || [])].sort((a, b) => {
+    const ax = a.rect?.x ?? 0;
+    const ay = a.rect?.y ?? 0;
+    const bx = b.rect?.x ?? 0;
+    const by = b.rect?.y ?? 0;
+    return ax - bx || ay - by;
+  });
+  const out = [];
+  for (const g of groups) {
+    for (const t of g.tabs || []) {
+      if (TOOLS.includes(t) && !out.includes(t)) out.push(t);
+    }
+  }
+  for (const t of TOOLS) {
+    if (!out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+/** The active tool in the topmost group that has one, else the first tab. */
+export function activeTool(layout) {
+  const groups = [...(layout?.groups || [])].sort(
+    (a, b) => (b.rect?.z || 0) - (a.rect?.z || 0),
+  );
+  for (const g of groups) {
+    if (g.active && g.tabs?.includes(g.active)) return g.active;
+  }
+  return groups[0]?.tabs?.[0] || TOOLS[0];
+}
+
+/**
+ * One panel filling the viewport with every tool as a tab — no canvas scrolling.
+ * @param {number} width
+ * @param {number} height
+ * @param {{ active?: string, tabs?: string[], id?: string }} [opts]
+ */
+export function fillLayout(width, height, { active, tabs, id } = {}) {
+  const W = Math.max(Number(width) || 1200, 320);
+  const H = Math.max(Number(height) || 800, 240);
+  const ordered = [];
+  const seen = new Set();
+  for (const t of tabs || TOOLS) {
+    if (TOOLS.includes(t) && !seen.has(t)) {
+      seen.add(t);
+      ordered.push(t);
+    }
+  }
+  for (const t of TOOLS) {
+    if (!seen.has(t)) ordered.push(t);
+  }
+  const act = ordered.includes(active) ? active : ordered[0];
+  return {
+    groups: [
+      {
+        id: typeof id === "string" && id ? id : "g1",
+        tabs: ordered,
+        active: act,
+        rect: { x: 0, y: 0, w: W, h: H, z: 1 },
+        opacity: 1,
+        idleOpacity: 1,
+      },
+    ],
+  };
+}
+
+/**
+ * Collapse every tool into one group (preferring the terminal's group so that
+ * panel stays mounted), then size it to the viewport.
+ */
+export function toFillLayout(layout, width, height, { active } = {}) {
+  const preferActive = active || activeTool(layout);
+  let next = normalize(layout, width, height);
+  const prefer =
+    next.groups.find((g) => g.tabs.includes("terminal")) ||
+    next.groups.find((g) => g.tabs.includes(preferActive)) ||
+    next.groups[0];
+  if (!prefer) return fillLayout(width, height, { active: preferActive });
+  const targetId = prefer.id;
+  for (const tool of TOOLS) {
+    const host = next.groups.find((g) => g.tabs.includes(tool));
+    if (host && host.id !== targetId) {
+      next = moveTab(next, tool, targetId, 999);
+    }
+  }
+  const g = next.groups.find((x) => x.id === targetId) || next.groups[0];
+  next = setActive(next, g.id, preferActive);
+  next = setRect(next, g.id, { x: 0, y: 0, w: width, h: height, z: 1 });
+  next = setOpacity(next, g.id, 1, 1);
+  return next;
+}
+
+/**
  * Default: Terminal left 58% width; Files/Changes/Session tabs on the right, Changes active.
  */
 export function defaultLayout(width, height, { review = false } = {}) {

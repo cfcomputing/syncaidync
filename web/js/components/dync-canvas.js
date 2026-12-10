@@ -222,11 +222,14 @@ export class DyncCanvas extends DyncElement {
         const next = { ...raised, ...r, id, z: raised.z };
         this.#rects.set(id, next);
         this.#paintItem(item, next, false);
+        // Grow past the item so edge auto-scroll has somewhere to go.
+        this.#growSurfaceFor(next);
       },
       onCommit: (r) => {
         const next = clampRect({ ...raised, ...r, id, z: raised.z });
         this.#rects.set(id, next);
         this.#paintItem(item, next, false);
+        this.#growSurfaceFor(next);
         this.#endBusy(item);
         this.#emit("dync-rect-commit", { id, rect: next });
       },
@@ -236,6 +239,32 @@ export class DyncCanvas extends DyncElement {
         this.#endBusy(item);
       },
     });
+  }
+
+  /** Keep a scroll gutter beyond the furthest item so dragging past the viewport can continue. */
+  #growSurfaceFor(rect) {
+    const surface = this.surface;
+    const vp = this.viewport;
+    if (!surface || !vp || !rect) return;
+    // Lead ahead of the item so auto-scroll never runs out of room mid-drag.
+    const pad = 640;
+    const needW = Math.max(
+      vp.clientWidth + pad,
+      Math.round((rect.x || 0) + (rect.w || 0) + pad),
+      Math.round(vp.scrollLeft + vp.clientWidth + pad),
+    );
+    const needH = Math.max(
+      vp.clientHeight + pad,
+      Math.round((rect.y || 0) + (rect.h || 0) + pad),
+      Math.round(vp.scrollTop + vp.clientHeight + pad),
+    );
+    // Prefer style width over offsetWidth: offsetWidth can lag a frame behind.
+    const curW = parseFloat(surface.style.width) || surface.offsetWidth || 0;
+    const curH = parseFloat(surface.style.height) || surface.offsetHeight || 0;
+    if (needW > curW) surface.style.width = `${needW}px`;
+    if (needH > curH) surface.style.height = `${needH}px`;
+    // Force layout so the following scrollLeft write sees the new scrollWidth.
+    void surface.offsetWidth;
   }
 
   #beginResize(ev, item, edge) {
@@ -264,17 +293,20 @@ export class DyncCanvas extends DyncElement {
       startX: ev.clientX,
       startY: ev.clientY,
       rect: raised,
+      scrollEl: this.viewport,
       clampRect,
       onFrame: (r) => {
         const next = { ...raised, ...r, id, z: raised.z };
         this.#rects.set(id, next);
         this.#paintItem(item, next, false);
+        this.#growSurfaceFor(next);
         if (chip) chip.textContent = `${next.w} × ${next.h}`;
       },
       onCommit: (r) => {
         const next = clampRect({ ...raised, ...r, id, z: raised.z });
         this.#rects.set(id, next);
         this.#paintItem(item, next, false);
+        this.#growSurfaceFor(next);
         if (chip) chip.hidden = true;
         this.#endBusy(item);
         this.#emit("dync-rect-commit", { id, rect: next });

@@ -52,73 +52,204 @@ dync-topbar {
   flex: 0 0 auto;
 }
 .brand-name { white-space: nowrap; }
-/* Session controls on a workspace page: back, state, title, agent, usage, actions. */
+/* —— Top-bar buttons: a small icon over a short label —— */
+.tb-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+}
+.tb-group[hidden],
+.tb-group > [hidden] {
+  display: none;
+}
+.tb-group + .tb-group,
+.queue-pill + .tb-group {
+  padding-left: 0.4rem;
+  margin-left: 0.1rem;
+  border-left: var(--border-width) solid var(--border);
+}
+.tb-btn {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 2.85rem;
+  padding: 0.3rem 0.35rem 0.25rem;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  font-weight: 600;
+  line-height: 1;
+}
+.tb-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.3rem;
+  border-radius: 7px;
+  transition: transform 0.2s var(--ease-spring), background-color 0.18s ease, color 0.18s ease;
+}
+.tb-icon svg {
+  width: 1.05rem;
+  height: 1.05rem;
+}
+.tb-label {
+  font-size: 0.62rem;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.tb-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.tb-btn:hover:not(:disabled) .tb-icon {
+  transform: translateY(-1px) scale(1.08);
+}
+.tb-btn:active:not(:disabled) .tb-icon {
+  transform: scale(0.92);
+}
+.tb-btn.active,
+.tb-btn[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.tb-btn.active::after,
+.tb-btn[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  width: 0.9rem;
+  height: 2px;
+  margin-left: -0.45rem;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.tb-btn.tb-primary {
+  color: var(--text);
+}
+.tb-btn.tb-primary .tb-icon {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 28%, transparent), var(--btn-shadow);
+}
+.tb-btn.tb-primary:hover:not(:disabled) .tb-icon {
+  transform: translateY(-1px) rotate(90deg);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 28%, transparent), var(--btn-shadow), var(--glow);
+}
+.tb-btn[data-action="stop"]:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+/* —— Session on a workspace page: back, a two-line title block, actions —— */
 .topbar-session {
-  flex: 1 1 10rem;
-  /* Below this the top bar wraps to a second row instead of squeezing the controls. */
-  min-width: 21rem;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding-left: 0.85rem;
+  padding-left: 0.6rem;
   border-left: var(--border-width) solid var(--border);
 }
 .topbar-session[hidden] {
   display: none;
 }
-.topbar-session .topbar-back svg {
-  width: 1rem;
-  height: 1rem;
-}
-/* The title is what gives way when space is short; the small labels stay whole or hide. */
-.topbar-session .ws-title {
+.tb-session {
   flex: 0 1 auto;
-  min-width: 3rem;
-  max-width: min(26rem, 30vw);
+  min-width: 6rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
 }
-.topbar-session .ws-meta,
-.topbar-session .ws-usage {
-  flex: 0 0 auto;
-}
-.topbar-session-actions {
+.tb-session-top {
   display: flex;
   align-items: center;
   gap: 0.3rem;
-  margin-left: auto;
-  flex: 0 0 auto;
+  min-width: 0;
 }
-.topbar-session-actions [hidden] {
+.topbar-session .ws-title {
+  flex: 0 1 auto;
+  min-width: 3rem;
+  max-width: min(26rem, 32vw);
+  padding: 0.1rem 0.3rem;
+  font-size: 0.92rem;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.topbar-session .ws-title:hover {
+  border-color: var(--border);
+}
+.tb-session-sub {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding-left: calc(0.55rem + 0.6rem);
+  overflow: hidden;
+}
+.tb-session-sub > span {
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+.tb-session-sub > span:empty {
   display: none;
 }
-@media (max-width: 1500px) {
-  .topbar-session .ws-meta { display: none; }
+.tb-session-sub > span:not(:first-child):not(:empty)::before {
+  content: "·";
+  margin-right: 0.35rem;
+  color: var(--text-muted);
 }
-@media (max-width: 1280px) {
-  .topbar-session .ws-usage,
-  .topbar-session .ws-state { display: none; }
+.topbar-session-actions {
+  margin-left: auto;
 }
-@media (max-width: 760px) {
-  .topbar-session { border-left: 0; padding-left: 0; flex-basis: 100%; order: 3; }
+.topbar-session .sc-dot[data-state="working"] {
+  animation: tb-breathe 1.8s ease-in-out infinite;
+}
+@keyframes tb-breathe {
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 22%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .topbar-session .sc-dot[data-state="working"] { animation: none; }
+  .tb-icon { transition: none; }
+  .tb-btn:hover:not(:disabled) .tb-icon,
+  .tb-btn.tb-primary:hover:not(:disabled) .tb-icon { transform: none; }
 }
 
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
-  flex-wrap: wrap;
+  gap: 0.4rem;
+  flex: 0 0 auto;
   justify-content: flex-end;
 }
-.topbar-actions > .sm {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
+
+/* On a workspace the session needs the room: the load summary and wordmark give way first. */
+@media (max-width: 1440px) {
+  .topbar:has(.topbar-session:not([hidden])) .load-chip { display: none; }
 }
-.topbar-actions > .sm svg {
-  width: 1rem;
-  height: 1rem;
+@media (max-width: 1280px) {
+  .topbar:has(.topbar-session:not([hidden])) .brand .wordmark { display: none; }
+  .tb-session-sub .ws-meta { display: none; }
 }
-.topbar-actions > .ghost.sm .label {
-  font-size: 0.8rem;
+@media (max-width: 1080px) {
+  .topbar:has(.topbar-session:not([hidden])) .tb-label { display: none; }
+  .topbar:has(.topbar-session:not([hidden])) .tb-btn { min-width: 2.2rem; padding: 0.35rem 0.3rem; }
+}
+@media (max-width: 900px) {
+  .tb-label { display: none; }
+  .tb-btn { min-width: 2.2rem; padding: 0.35rem 0.3rem; }
+  .brand .wordmark { display: none; }
+}
+@media (max-width: 760px) {
+  .topbar-session { border-left: 0; padding-left: 0; flex-basis: 100%; order: 3; }
 }
 .load-chip {
   font-size: 0.75rem;
@@ -180,12 +311,6 @@ html.theme-easing * {
   transition: background-color 0.45s var(--ease-out), color 0.45s var(--ease-out),
     border-color 0.45s var(--ease-out), box-shadow 0.45s var(--ease-out) !important;
 }
-@media (max-width: 960px) {
-  .topbar-actions > .ghost.sm .label {
-    display: none;
-  }
-}
-
 .shell {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
@@ -425,16 +550,16 @@ dync-terminal .status {
   .brand-sub { display: none; }
 }
 
-.topbar [data-action="settings"] {
-  position: relative;
-}
-
 .update-dot {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
+  top: -1px;
+  right: 0;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.update-dot[hidden] {
+  display: none;
 }

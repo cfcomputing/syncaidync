@@ -13,6 +13,10 @@ import {
 } from "../lib/labels.js";
 import {
   defaultLayout,
+  fillLayout,
+  toFillLayout,
+  tabsInOrder,
+  activeTool,
   normalize,
   moveTab,
   tearOut,
@@ -22,6 +26,7 @@ import {
   TOOLS,
 } from "../lib/tabgroups.js";
 import * as popout from "../lib/popout.js";
+import { tbButton } from "./dync-topbar.js";
 import "./dync-canvas.js";
 import "./dync-panel.js";
 import "./dync-tool-terminal.js";
@@ -33,7 +38,12 @@ export class DyncWorkspace extends DyncElement {
   #sessionId = null;
   #solo = false;
   #soloTool = null;
+  /** Free panel arrangement (always kept, even while Fill is on). */
+  #panelsLayout = null;
+  /** What is on screen right now (panels, or one full-size tab group). */
   #layout = null;
+  /** Fill: every tool as tabs in one panel that fits the viewport. */
+  #fill = false;
   #panels = new Map();
   #activeGroup = null; // the panel you last clicked or typed in
   #dragTool = null;
@@ -71,9 +81,19 @@ export class DyncWorkspace extends DyncElement {
         return;
       }
       if (action === "reset") {
-        this.#layout = defaultLayout(this.#width || 1200, this.#height || 700);
+        this.#panelsLayout = defaultLayout(this.#width || 1200, this.#height || 700);
+        this.#layout = this.#fill
+          ? toFillLayout(this.#panelsLayout, this.#width, this.#height, {
+              active: activeTool(this.#panelsLayout),
+            })
+          : this.#panelsLayout;
         this.#save();
+        this.#syncFillChrome();
         this.#paintLayout(true);
+        return;
+      }
+      if (action === "fill") {
+        this.#setFill(!this.#fill);
         return;
       }
       if (action === "stop") {
@@ -111,12 +131,15 @@ export class DyncWorkspace extends DyncElement {
 
     this.on(this, "dync-panel-activate", (ev) => {
       this.#layout = setActive(this.#layout, ev.detail.groupId, ev.detail.tool);
+      if (!this.#fill) this.#panelsLayout = this.#layout;
       this.#save();
       this.#paintLayout();
     });
     this.on(this, "dync-panel-opacity", (ev) => {
+      if (this.#fill) return;
       const { groupId, opacity, idleOpacity } = ev.detail;
       this.#layout = setOpacity(this.#layout, groupId, opacity, idleOpacity);
+      this.#panelsLayout = this.#layout;
       this.#save();
       this.#paintLayout();
     });
@@ -124,15 +147,19 @@ export class DyncWorkspace extends DyncElement {
     this.on(this, "dync-panel-bring-back", () => this.#paintLayout());
 
     this.on(this, "dync-rect-commit", (ev) => {
+      if (this.#fill) return;
       const { id, rect } = ev.detail || {};
       if (!id || !rect) return;
       this.#layout = setRect(this.#layout, id, rect);
+      this.#panelsLayout = this.#layout;
       this.#save();
     });
     this.on(this, "dync-rect-raise", (ev) => {
+      if (this.#fill) return;
       const { id, rect } = ev.detail || {};
       if (!id || !rect) return;
       this.#layout = setRect(this.#layout, id, rect);
+      this.#panelsLayout = this.#layout;
       this.#save();
     });
 
@@ -185,18 +212,22 @@ export class DyncWorkspace extends DyncElement {
       if (size.width === this.#width && size.height === this.#height) return;
       this.#width = size.width;
       this.#height = size.height;
+      if (this.#fill) {
+        this.#layout = this.#resizeFill(activeTool(this.#layout));
+        this.#paintLayout();
+      }
     });
 
     const unsub = store.subscribe(() => this.#paintHeader());
     this.cleanup(unsub);
 
     const canvas = this.#canvas();
-    canvas.interactive = true;
     const size = canvas.size();
     this.#width = size.width || 1200;
     this.#height = size.height || 700;
     this.#loadLayout();
     this.#paintHeader();
+    this.#syncFillChrome();
     this.#paintLayout(true);
   }
 
@@ -208,19 +239,25 @@ export class DyncWorkspace extends DyncElement {
     const slot = document.querySelector("dync-topbar")?.sessionSlot?.();
     if (!slot) return;
     slot._owner = this;
-    slot.innerHTML = html`<button type="button" class="icon ghost topbar-back" data-action="back"
-        title="Back to the Board" aria-label="Back to the Board">${raw(icon("back"))}</button>
-      <span class="sc-dot" data-el="dot" aria-hidden="true"></span>
-      <span class="ws-state" data-el="state"></span>
-      <button type="button" class="ws-title ghost" data-action="title" data-el="title" title="Rename"></button>
-      <span class="ws-meta" data-el="meta"></span>
-      <span class="ws-usage" data-el="usage"></span>
-      <span class="topbar-session-actions">
-        <button type="button" class="ghost sm" data-action="stop" data-el="stop">Stop</button>
-        <button type="button" class="ghost sm" data-action="archive" data-el="archive" hidden>Archive</button>
-        <button type="button" class="ghost sm" data-action="resume" data-el="resume" hidden>Resume</button>
-        <button type="button" class="ghost sm" data-action="reset" title="Reset layout">Reset layout</button>
-      </span>`.value;
+    slot.innerHTML = html`${raw(tbButton({ icon: "back", label: "Board", title: "Back to the Board", cls: "topbar-back", attrs: 'data-action="back"' }))}
+      <div class="tb-session">
+        <div class="tb-session-top">
+          <span class="sc-dot" data-el="dot" aria-hidden="true"></span>
+          <button type="button" class="ws-title ghost" data-action="title" data-el="title" title="Rename"></button>
+        </div>
+        <div class="tb-session-sub">
+          <span class="ws-state" data-el="state"></span>
+          <span class="ws-meta" data-el="meta"></span>
+          <span class="ws-usage" data-el="usage"></span>
+        </div>
+      </div>
+      <div class="tb-group topbar-session-actions" role="group" aria-label="Session actions">
+        ${raw(tbButton({ icon: "stop", label: "Stop", attrs: 'data-action="stop" data-el="stop"' }))}
+        ${raw(tbButton({ icon: "archive", label: "Archive", attrs: 'data-action="archive" data-el="archive" hidden' }))}
+        ${raw(tbButton({ icon: "play", label: "Resume", attrs: 'data-action="resume" data-el="resume" hidden' }))}
+        ${raw(tbButton({ icon: "expand", label: "Fill", title: "Fill the view with tabs", attrs: 'data-action="fill" data-el="fill" aria-pressed="false"' }))}
+        ${raw(tbButton({ icon: "reset", label: "Reset", title: "Reset layout", attrs: 'data-action="reset"' }))}
+      </div>`.value;
     slot.hidden = false;
     this.#header = slot;
     this.on(slot, "click", onAction);
@@ -290,28 +327,92 @@ export class DyncWorkspace extends DyncElement {
    * Each session keeps its own layout. A session with none yet starts from the last
    * arranged layout (`workspace-seed`); if that is missing too, the product default.
    * Once copied, later seed updates from other sessions do not change this one.
+   * `fill` is remembered per session; the free panel arrangement is always stored.
    */
   #loadLayout() {
     const session = store.sessions.get(this.#sessionId);
     if (session?.pull && route.current().tool === "changes") {
-      this.#layout = defaultLayout(this.#width, this.#height, { review: true });
+      this.#panelsLayout = defaultLayout(this.#width, this.#height, { review: true });
+      this.#fill = false;
+      this.#layout = this.#panelsLayout;
       return;
     }
     const raw = prefs.get(this.#prefsKey(), null);
     if (raw) {
-      this.#layout = normalize(raw, this.#width, this.#height);
+      this.#fill = !!raw.fill;
+      this.#panelsLayout = normalize(raw, this.#width, this.#height);
+      this.#layout = this.#fill
+        ? toFillLayout(this.#panelsLayout, this.#width, this.#height, {
+            active:
+              typeof raw.fillActive === "string"
+                ? raw.fillActive
+                : activeTool(this.#panelsLayout),
+          })
+        : this.#panelsLayout;
       return;
     }
     const seed = prefs.get("workspace-seed", null);
-    this.#layout = normalize(seed, this.#width, this.#height);
+    this.#fill = false;
+    this.#panelsLayout = normalize(seed, this.#width, this.#height);
+    this.#layout = this.#panelsLayout;
     // Own a copy so this session stays independent of later seed changes.
-    prefs.set(this.#prefsKey(), this.#layout);
+    this.#save();
   }
 
   #save() {
-    prefs.set(this.#prefsKey(), this.#layout);
-    // Next new session starts from whatever was last arranged (including Reset layout).
-    prefs.set("workspace-seed", this.#layout);
+    const payload = {
+      ...this.#panelsLayout,
+      fill: this.#fill,
+      fillActive: this.#fill ? activeTool(this.#layout) : undefined,
+    };
+    prefs.set(this.#prefsKey(), payload);
+    // Next new session starts from the free arrangement (not Fill).
+    prefs.set("workspace-seed", this.#panelsLayout);
+  }
+
+  /** Resize the current fill panel in place (keeps the same group id / mounted tools). */
+  #resizeFill(active) {
+    const g = this.#layout?.groups?.[0];
+    if (!g) {
+      return toFillLayout(this.#panelsLayout, this.#width, this.#height, { active });
+    }
+    return fillLayout(this.#width || 1200, this.#height || 700, {
+      id: g.id,
+      tabs: g.tabs,
+      active: active || g.active,
+    });
+  }
+
+  #setFill(on) {
+    if (!!on === this.#fill) return;
+    if (on) {
+      // Keep the free arrangement; merge tools into the terminal's panel so it stays mounted.
+      this.#panelsLayout = this.#layout;
+      this.#fill = true;
+      this.#layout = toFillLayout(this.#panelsLayout, this.#width, this.#height, {
+        active: activeTool(this.#layout),
+      });
+    } else {
+      this.#fill = false;
+      this.#layout = this.#panelsLayout;
+    }
+    this.#save();
+    this.#syncFillChrome();
+    this.#paintLayout(true);
+  }
+
+  #syncFillChrome() {
+    this.classList.toggle("is-fill", this.#fill);
+    const canvas = this.#canvas();
+    if (canvas) canvas.interactive = !this.#fill;
+    const btn = this.#hq('[data-el="fill"]');
+    if (!btn) return;
+    const title = this.#fill ? "Back to panels" : "Fill the view with tabs";
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
+    btn.setAttribute("aria-pressed", this.#fill ? "true" : "false");
+    btn.querySelector(".tb-icon").innerHTML = icon(this.#fill ? "compress" : "expand");
+    btn.querySelector(".tb-label").textContent = this.#fill ? "Panels" : "Fill";
   }
 
   async confirmLeave() {
@@ -344,7 +445,9 @@ export class DyncWorkspace extends DyncElement {
       if (canvas) canvas.hidden = true;
       const header = this.#header;
       if (header && !this.#solo) {
-        for (const el of header.querySelectorAll("[data-el], [data-action='reset']")) {
+        for (const el of header.querySelectorAll(
+          "[data-el], [data-action='reset'], [data-action='fill']",
+        )) {
           el.hidden = true;
         }
       }
@@ -354,7 +457,7 @@ export class DyncWorkspace extends DyncElement {
     if (canvas) canvas.hidden = false;
     if (this.#header && !this.#solo) {
       for (const el of this.#header.querySelectorAll(
-        "[data-el=dot], [data-el=state], [data-el=title], [data-el=meta], [data-action='reset']",
+        "[data-el=dot], [data-el=state], [data-el=title], [data-el=meta], [data-action='reset'], [data-action='fill']",
       )) {
         el.hidden = false;
       }
@@ -384,7 +487,11 @@ export class DyncWorkspace extends DyncElement {
     const archive = this.#hq('[data-el="archive"]');
     if (archive) {
       archive.hidden = !!s.live || s.state !== "ended";
-      archive.textContent = s.archived ? "Restore" : "Archive";
+      const label = s.archived ? "Restore" : "Archive";
+      archive.title = label;
+      archive.setAttribute("aria-label", label);
+      const text = archive.querySelector(".tb-label");
+      if (text) text.textContent = label;
     }
   }
 
@@ -405,10 +512,14 @@ export class DyncWorkspace extends DyncElement {
       maxX = Math.max(maxX, r.x + r.w);
       maxY = Math.max(maxY, r.y + r.h);
     }
+    // Fill: canvas matches the viewport so nothing scrolls. Panels: keep a gutter for dragging.
+    const canvasSize = this.#fill
+      ? { w: this.#width, h: this.#height }
+      : { w: maxX + 400, h: maxY + 400 };
     canvas.applyLayout({
       items,
-      canvas: { w: maxX + 400, h: maxY + 400 },
-      animate,
+      canvas: canvasSize,
+      animate: animate && !this.#fill,
     });
 
     const seen = new Set();
@@ -424,6 +535,7 @@ export class DyncWorkspace extends DyncElement {
       panel.sessionId = this.#sessionId;
       panel.group = g;
       panel.classList.toggle("is-active", g.id === this.#activeGroup);
+      panel.classList.toggle("is-fill-panel", this.#fill);
       for (const tool of g.tabs) {
         if (popout.isPoppedOut(this.#sessionId, tool)) panel.setPopped(tool, true);
       }
@@ -446,9 +558,18 @@ export class DyncWorkspace extends DyncElement {
 
   focusTool(tool) {
     if (!this.#layout) return;
+    if (this.#fill) {
+      this.#layout = this.#resizeFill(tool);
+      this.#activeGroup = this.#layout.groups[0]?.id || null;
+      this.classList.add("has-active-panel");
+      this.#save();
+      this.#paintLayout();
+      return;
+    }
     for (const g of this.#layout.groups) {
       if (g.tabs.includes(tool)) {
         this.#layout = setActive(this.#layout, g.id, tool);
+        this.#panelsLayout = this.#layout;
         this.#activeGroup = g.id;
         this.classList.add("has-active-panel");
         this.#save();
@@ -476,19 +597,31 @@ export class DyncWorkspace extends DyncElement {
     this.#dragTool = null;
     const hit = this.#hitTest(x, y);
     if (!hit) {
-      // Tear out at pointer, mapped into canvas coords
+      // Fill keeps one panel — ignore tear-out. Free mode tears out at the pointer.
+      if (this.#fill) return;
       const canvas = this.#canvas();
       const vp = canvas?.viewport;
       const bounds = vp?.getBoundingClientRect();
       const cx = bounds ? x - bounds.left + vp.scrollLeft : 40;
       const cy = bounds ? y - bounds.top + vp.scrollTop : 40;
       this.#layout = tearOut(this.#layout, tool, { x: cx, y: cy, w: 520, h: 360 });
+      this.#panelsLayout = this.#layout;
       this.#save();
       this.#paintLayout(true);
       return;
     }
     if (hit.kind === "tabs" || hit.kind === "body") {
       this.#layout = moveTab(this.#layout, tool, hit.groupId, hit.index ?? 999);
+      if (this.#fill) {
+        // Stay as one full panel; only the tab order / active tool changed.
+        this.#layout = fillLayout(this.#width, this.#height, {
+          id: this.#layout.groups[0]?.id,
+          active: activeTool(this.#layout),
+          tabs: tabsInOrder(this.#layout),
+        });
+      } else {
+        this.#panelsLayout = this.#layout;
+      }
       this.#save();
       this.#paintLayout(true);
     }

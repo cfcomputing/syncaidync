@@ -98,6 +98,32 @@ dync-workspace {
   min-height: 0;
 }
 
+/* Fill: one tabbed panel, viewport-sized — no free-canvas scroll gutter. */
+dync-workspace.is-fill .ws-canvas {
+  --canvas-inset: 0px;
+}
+
+dync-workspace.is-fill .canvas-viewport {
+  overflow: hidden;
+}
+
+dync-workspace.is-fill dync-panel.is-fill-panel {
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+dync-workspace.is-fill dync-panel.is-fill-panel.is-active {
+  box-shadow: none;
+  border-color: var(--border);
+}
+
+dync-workspace.is-fill dync-panel.is-fill-panel .panel-header {
+  cursor: default;
+}
+
 .ws-gone {
   flex: 1;
   display: grid;
