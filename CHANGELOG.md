@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.4
+
+- Margins show as a brace rail beside their lines in Files View and Source, with a peek card on
+  hover. Add a margin from any block in View, or take its lines from the selection in Source.
+  The margin card floats over the file and closes on Esc, asking first if you have unsaved edits.
+  Margins keep their full line range when the file around them moves.
+- Changes compares against the base branch when a session’s start commit is gone, and says so.
+- The top bar uses small icons with labels, and a workspace shows the session as a two-line title.
+- **Fill** puts every tool as tabs in one panel that fills the window. **Panels** brings your
+  arrangement back.
+- Dragging or resizing a panel near the edge of the workspace keeps scrolling and makes room.
+
 ## 0.1.3
 
 - Your move labels activity-based readiness. Quiet terminals can appear in the queue without

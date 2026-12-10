@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "syncaidync"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bytes",
  "futures-util",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "syncaidync-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
