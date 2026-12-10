@@ -23,6 +23,14 @@ scripts/check.sh
 
 Use `mac/build.sh --build-only` to typecheck and build the macOS bundle.
 
+## Git and GitHub
+
+- `origin` is `git@github-cf:cfcomputing/syncaidync.git`: SSH through the `github-cf` host alias
+  (the `cfcomputing` key, post-quantum key exchange). Keep it on SSH.
+- Commits and tags are SSH-signed (`commit.gpgsign`, `tag.gpgsign`). Never pass `--no-gpg-sign`.
+- `gh` may be signed in to another account. For `gh` calls on this repo (releases, pull requests,
+  Actions), run `gh auth switch -h github.com -u cfcomputing` first and switch back when done.
+
 ## Words
 
 Use the vocabulary in `docs/plan/00-ground-rules.md` section 5. Do not invent synonyms for
