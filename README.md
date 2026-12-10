@@ -1,5 +1,10 @@
 # SyncAiDync
 
+[![Checks](https://github.com/cfcomputing/syncaidync/actions/workflows/check.yml/badge.svg)](https://github.com/cfcomputing/syncaidync/actions/workflows/check.yml)
+[![Latest release](https://img.shields.io/github/v/release/cfcomputing/syncaidync)](https://github.com/cfcomputing/syncaidync/releases/latest)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
+
 See which coding agent needs you next. SyncAiDync runs Claude Code, Codex, Pi, and Cursor Agent
 on one local board. Open **Your move** to answer a question or approve the next step, then review
 the changes beside the terminal.
@@ -93,8 +98,8 @@ leave a note for the agent. The terminal stays within reach while you review.
   workspace or use its terminal from the card.
 - **Your move** puts sessions that need you in one place. Snooze a session to hide it from
   Your move and Wake it when you want it back.
-- **Workspace** opens Terminal, Files, Changes, and Session. Tools can be rearranged or opened
-  in a separate window.
+- **Workspace** opens Terminal, Files, Changes, and Session. Tools can be rearranged, opened
+  in a separate window, or put together as tabs in one full-size panel with **Fill**.
 - **Changes** compares the workspace with its starting point. Mark files as reviewed, add notes,
   follow the change map, or ask an agent to plan a read-through.
 - **Pull requests** opens a GitHub pull request by URL or `owner/repo#number`. Start a review
@@ -156,8 +161,8 @@ and a global hotkey.
 ## Development
 
 The Rust server is in `crates/syncaidync`, pure logic is in `crates/syncaidync-core`, and the
-browser UI is in `web/`. Run `scripts/dev.sh` to serve `web/` from disk. Reload the browser after an edit. Run `scripts/check.sh` for the test suite,
-formatting, lints, and licence checks. See the [work orders](docs/plan/) for the project spec.
+browser UI is in `web/`. Run `scripts/dev.sh` to serve `web/` from disk, and reload the browser
+after an edit. Run `scripts/check.sh` for the test suite, formatting, lints, and licence checks. See the [work orders](docs/plan/) for the project spec.
 
 SyncAiDync is [MIT licensed](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md)
 for vendored libraries.
