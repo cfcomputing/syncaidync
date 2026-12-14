@@ -6,6 +6,8 @@ import * as appearance from "../lib/appearance.js";
 import { playTest } from "../lib/sound.js";
 import { store } from "../lib/store.js";
 import { DEFAULT_ALERTS } from "../lib/alerts.js";
+import { api } from "../lib/api.js";
+import { showToast } from "../lib/toast.js";
 
 export class DyncSettings extends DyncElement {
   #dialog = null;
@@ -22,6 +24,21 @@ export class DyncSettings extends DyncElement {
               <input type="checkbox" name="show_archived_sessions" />
               <span>Show archived sessions</span>
             </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Work</legend>
+            <label class="row">
+              <input type="checkbox" name="auto_accept_cleanup" />
+              <span>Auto-accept cleanup gates</span>
+            </label>
+            <p class="muted sm">When on, cleanup undo gates clear themselves. No-undo gates still need you.</p>
+            <label class="row">
+              <input type="checkbox" name="auto_merge_when_done" />
+              <span>Auto-merge into base when work is done</span>
+            </label>
+            <p class="muted sm">Worktree nodes only. Merges frozen branches into the base with merge commits. Nothing is pushed. Skips when the repo is not on that base.</p>
+            <p class="muted sm">Both run in SyncAiDync itself, so they act even with no tab open.</p>
           </fieldset>
 
           <fieldset>
@@ -122,6 +139,10 @@ export class DyncSettings extends DyncElement {
         window.dispatchEvent(new Event("dync-show-archived-sessions"));
         return;
       }
+      if (ev.target.name === "auto_accept_cleanup" || ev.target.name === "auto_merge_when_done") {
+        this.#saveWorkSettings(form);
+        return;
+      }
       this.#saveFromForm();
     });
 
@@ -165,6 +186,32 @@ export class DyncSettings extends DyncElement {
     openDialog(this.#dialog);
   }
 
+  async #loadWorkSettings(form) {
+    const boxes = [form.elements.auto_accept_cleanup, form.elements.auto_merge_when_done];
+    for (const b of boxes) b.disabled = true;
+    try {
+      const s = await api.get("/works/settings");
+      form.elements.auto_accept_cleanup.checked = !!s.auto_accept_cleanup;
+      form.elements.auto_merge_when_done.checked = !!s.auto_merge_when_done;
+      for (const b of boxes) b.disabled = false;
+    } catch {
+      /* stays disabled: the server could not be reached */
+    }
+  }
+
+  async #saveWorkSettings(form) {
+    const body = {
+      auto_accept_cleanup: form.elements.auto_accept_cleanup.checked,
+      auto_merge_when_done: form.elements.auto_merge_when_done.checked,
+    };
+    try {
+      await api.put("/works/settings", body);
+    } catch (e) {
+      showToast(e?.message || "Could not save work settings", { kind: "error" });
+      this.#loadWorkSettings(form);
+    }
+  }
+
   #paintUpdate() {
     const update = store.update;
     this.querySelector("[data-update]").hidden = !update?.newer;
@@ -176,6 +223,7 @@ export class DyncSettings extends DyncElement {
   #hydrate() {
     const form = this.querySelector("[data-form]");
     form.elements.show_archived_sessions.checked = prefs.get("show-archived-sessions", false);
+    this.#loadWorkSettings(form);
     const a = prefs.get("alerts", DEFAULT_ALERTS) || DEFAULT_ALERTS;
     form.elements.sound.checked = !!a.sound;
     form.elements.volume.value = String(a.volume ?? 0.7);

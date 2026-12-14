@@ -22,6 +22,9 @@ export const icons = {
   grid: svg(
     '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
   ),
+  graph: svg(
+    '<rect x="9" y="3.5" width="6" height="4.5" rx="1.2"/><rect x="3.5" y="16" width="6" height="4.5" rx="1.2"/><rect x="14.5" y="16" width="6" height="4.5" rx="1.2"/><path d="M12 8v3.5M6.5 16v-2a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v2"/>',
+  ),
   rows: svg(
     '<path d="M4 7h16M4 12h16M4 17h16"/>',
   ),

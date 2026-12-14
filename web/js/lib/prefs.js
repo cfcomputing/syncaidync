@@ -27,6 +27,7 @@ const validators = {
       ? v
       : null,
   "new-session": (v) => (v && typeof v === "object" ? v : null),
+  "new-work": (v) => (v && typeof v === "object" ? v : null),
   // Last arranged workspace layout; new sessions copy this until they get their own.
   "workspace-seed": (v) => (v && typeof v === "object" && Array.isArray(v.groups) ? v : null),
   "goal-defaults": (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : null),

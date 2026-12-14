@@ -27,6 +27,9 @@ export function parse(hash) {
       solo: solo && !!parts[2],
     };
   }
+  if (parts[0] === "w" && parts[1]) {
+    return { name: "work", id: parts[1], tool: null, solo: false };
+  }
   return { name: "board", id: null, tool: null, solo: false };
 }
 
@@ -34,6 +37,7 @@ export function format(route) {
   if (!route || route.name === "board") return "#/";
   if (route.name === "pulls") return "#/pulls";
   if (route.name === "pull" && route.id) return `#/p/${route.id}`;
+  if (route.name === "work" && route.id) return `#/w/${route.id}`;
   if (route.name === "session" && route.id) {
     let h = `#/s/${route.id}`;
     if (route.tool) {

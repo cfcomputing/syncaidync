@@ -8,6 +8,7 @@ export const store = {
   sessions: new Map(),
   hasSessionSnapshot: false,
   pulls: new Map(),
+  works: new Map(),
   meta: null,
   update: null,
   connected: false,
@@ -36,6 +37,7 @@ function applyEvent(type, data) {
       if (!Array.isArray(data?.sessions)) return;
       store.sessions = new Map(data.sessions.map((s) => [s.id, s]));
       store.pulls = new Map((data.pulls || []).map((p) => [p.id, p]));
+      store.works = new Map((data.works || []).map((w) => [w.id, w]));
       store.hasSessionSnapshot = true;
       break;
     }
@@ -51,6 +53,19 @@ function applyEvent(type, data) {
     case "pull_gone":
       if (data?.id) store.pulls.delete(data.id);
       break;
+    case "work":
+      if (data?.id) store.works.set(data.id, data);
+      break;
+    case "work_gone":
+      if (data?.id) store.works.delete(data.id);
+      break;
+    case "work_notice":
+      if (data?.message) {
+        window.dispatchEvent(
+          new CustomEvent("dync-toast", { detail: { message: data.message, kind: data.kind || "" } }),
+        );
+      }
+      return;
     default:
       return;
   }
@@ -73,7 +88,16 @@ function connect() {
       emit();
     }
   };
-  for (const type of ["state", "session", "session_gone", "pull", "pull_gone"]) {
+  for (const type of [
+    "state",
+    "session",
+    "session_gone",
+    "pull",
+    "pull_gone",
+    "work",
+    "work_gone",
+    "work_notice",
+  ]) {
     source.addEventListener(type, (ev) => {
       try {
         applyEvent(type, JSON.parse(ev.data));

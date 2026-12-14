@@ -9,6 +9,7 @@ import { listenForToastEvents } from "./lib/toast.js";
 import { mountBackdrop } from "./lib/backdrop.js";
 import "./components/dync-app.js";
 import "./components/dync-new-session.js";
+import "./components/dync-new-work.js";
 import "./components/dync-remove-session.js";
 import "./components/dync-close-out.js";
 import "./components/dync-settings.js";

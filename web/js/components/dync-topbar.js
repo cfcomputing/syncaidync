@@ -4,10 +4,12 @@ import { icon } from "../lib/icons.js";
 import * as themes from "../lib/themes.js";
 import * as prefs from "../lib/prefs.js";
 import { openNewSession } from "./dync-new-session.js";
+import { openNewWork } from "./dync-new-work.js";
 import { openImport } from "./dync-import.js";
 import { openSettings } from "./dync-settings.js";
 import { store } from "../lib/store.js";
 import { queueCounts, queueSessions } from "../lib/queue.js";
+import { gateClassLabel, queueWithGates, strictestGate } from "../lib/work.js";
 import { openMenuBelow, closeMenu } from "../lib/menu.js";
 import { stateLabel } from "../lib/labels.js";
 import * as route from "../lib/route.js";
@@ -84,6 +86,7 @@ export class DyncTopbar extends DyncElement {
 
           <div class="tb-group" role="group" aria-label="App">
             ${raw(tbButton({ icon: "plus", label: "New", title: "New session", cls: "tb-primary", attrs: 'data-action="new-session"' }))}
+            ${raw(tbButton({ icon: "graph", label: "Work", title: "New work: draft a graph of sessions from one task", attrs: 'data-action="new-work"' }))}
             ${raw(tbButton({ icon: "pull-request", label: "Pulls", title: "Pull requests", attrs: 'data-action="pulls"' }))}
             ${raw(tbButton({ icon: "import", label: "Import", title: "Import history", attrs: 'data-action="import" data-board-only' }))}
             <button type="button" class="tb-btn" data-action="settings" title="Settings: appearance, accent theme, alerts" aria-label="Settings">
@@ -115,6 +118,11 @@ export class DyncTopbar extends DyncElement {
       if (action === "new-session") {
         ev.preventDefault();
         openNewSession();
+        return;
+      }
+      if (action === "new-work") {
+        ev.preventDefault();
+        openNewWork();
         return;
       }
       if (action === "tidy") {
@@ -193,28 +201,44 @@ export class DyncTopbar extends DyncElement {
   }
 
   #openQueueMenu(pill) {
-    const queue = queueSessions(store.sessions);
-    if (!queue.length) return;
+    const merged = queueWithGates(queueSessions(store.sessions), store.works);
+    if (!merged.length) return;
     if (pill.getAttribute("aria-expanded") === "true") {
       closeMenu();
       pill.setAttribute("aria-expanded", "false");
       return;
     }
-    const items = queue.map((s) => ({ id: s.id, label: queueItemLabel(s) }));
-    const menu = openMenuBelow(pill, items, (id) => this.#pickQueueSession(id));
+    const items = merged.map((item) => {
+      if (item.kind === "work") {
+        const n = item.work.gates?.length || 0;
+        const cls = strictestGate(item.work);
+        const gate = n > 1 ? `${n} gates` : cls ? `${gateClassLabel(cls)} gate` : "Gate";
+        return {
+          id: `work:${item.id}`,
+          label: `${item.work.title || "Work"} · ${gate}`,
+        };
+      }
+      return { id: `session:${item.id}`, label: queueItemLabel(item.session) };
+    });
+    const menu = openMenuBelow(pill, items, (id) => this.#pickQueueItem(id));
     menu.classList.add("queue-menu");
     pill.setAttribute("aria-expanded", "true");
     menu._onClose = () => pill.setAttribute("aria-expanded", "false");
   }
 
-  /** Board: jump to the card. Elsewhere: open that session's workspace. */
-  #pickQueueSession(id) {
+  /** Board: jump to the card or work. Elsewhere: open that session's workspace. */
+  #pickQueueItem(id) {
     if (!id) return;
-    if (route.current().name === "board") {
-      this.#navigate({ name: "board" }, id);
+    if (id.startsWith("work:")) {
+      this.#navigate({ name: "work", id: id.slice(5) });
       return;
     }
-    this.#navigate({ name: "session", id });
+    const sessionId = id.startsWith("session:") ? id.slice(8) : id;
+    if (route.current().name === "board") {
+      this.#navigate({ name: "board" }, sessionId);
+      return;
+    }
+    this.#navigate({ name: "session", id: sessionId });
   }
 
   /** The empty area after the brand that the workspace fills with its session controls. */
@@ -242,8 +266,12 @@ export class DyncTopbar extends DyncElement {
     const pill = this.querySelector('[data-slot="queue"]');
     if (!pill) return;
     const counts = queueCounts(store.sessions);
+    const gatedWorks = queueWithGates([], store.works);
+    const gates = gatedWorks.length;
+    const gateCount = gatedWorks.reduce((n, item) => n + (item.work.gates?.length || 0), 0);
+    const total = counts.total + gates;
     const label = pill.querySelector("[data-queue-label]");
-    if (counts.total === 0) {
+    if (total === 0) {
       if (pill.getAttribute("aria-expanded") === "true") closeMenu();
       pill.hidden = true;
       pill.classList.remove("has-count");
@@ -254,15 +282,13 @@ export class DyncTopbar extends DyncElement {
     }
     pill.hidden = false;
     pill.classList.add("has-count");
-    const text =
-      counts.total === 1 ? "Your move · 1" : `Your move · ${counts.total}`;
+    const text = total === 1 ? "Your move · 1" : `Your move · ${total}`;
     if (label) label.textContent = text;
-    pill.title =
-      counts.blocked && counts.ready
-        ? `${counts.blocked} blocked, ${counts.ready} ready`
-        : counts.blocked
-          ? `${counts.blocked} blocked`
-          : `${counts.ready} ready`;
+    const parts = [];
+    if (counts.blocked) parts.push(`${counts.blocked} blocked`);
+    if (counts.ready) parts.push(`${counts.ready} ready`);
+    if (gateCount) parts.push(`${gateCount} gate${gateCount === 1 ? "" : "s"}`);
+    pill.title = parts.join(", ") || "Your move";
   }
 
   setConnected(connected) {

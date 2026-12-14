@@ -152,6 +152,13 @@ export class DyncToolSession extends DyncElement {
       ["Created", absoluteTime(s.created_at)],
       ["Session id", s.id],
     ];
+    if (s.work) {
+      const work = store.works.get(s.work);
+      facts.splice(3, 0, [
+        "Work",
+        work ? `${work.title || s.work} · node ${s.node || "—"}` : `${s.work} · ${s.node || "—"}`,
+      ]);
+    }
 
     const factRows = facts
       .map(([k, v]) => {

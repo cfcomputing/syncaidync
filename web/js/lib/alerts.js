@@ -2,6 +2,7 @@
 
 import { store } from "./store.js";
 import { queueCounts, queueSessions, diffQueue } from "./queue.js";
+import { gatedWorks } from "./work.js";
 import { blockedLabel } from "./labels.js";
 import { pillText } from "./goal.js";
 import { play, unlock } from "./sound.js";
@@ -156,7 +157,8 @@ function tick() {
 
   const sessions = store.sessions;
   const counts = queueCounts(sessions);
-  applyChrome(counts.total);
+  // Pending work gates are part of Your move, so the tab title counts them too.
+  applyChrome(counts.total + gatedWorks(store.works).length);
 
   const first = previous == null;
   const diffs = diffQueue(previous, sessions);

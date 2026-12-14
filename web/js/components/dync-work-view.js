@@ -1,0 +1,526 @@
+import { DyncElement, html, escapeText } from "../lib/element.js";
+import { api, ApiError } from "../lib/api.js";
+import { store } from "../lib/store.js";
+import { stateLabel } from "../lib/labels.js";
+import {
+  gateClassLabel,
+  layoutDraftGraph,
+  nodeCounts,
+  nodeNeedsRetry,
+  nodeStatusLabel,
+  topologyEditable,
+  workStatusLabel,
+  workTopologyEditable,
+} from "../lib/work.js";
+import { askConfirm } from "../lib/prompt.js";
+import { showToast } from "../lib/toast.js";
+import * as route from "../lib/route.js";
+import { acceptGate, dropWork, retryNode, workAlertsHtml } from "./dync-work-group.js";
+
+const KINDS = ["fix", "audit", "docs", "review", "other"];
+const NODE_W = 208;
+const NODE_H = 88;
+
+/** Full work surface: the graph on the left, gates and node detail on the right. */
+export class DyncWorkView extends DyncElement {
+  static get observedAttributes() {
+    return ["work-id"];
+  }
+
+  #workId = "";
+  /** The work object last painted; the store swaps in a new one on every `work` event. */
+  #work = null;
+  #session = null;
+  #selectedId = null;
+  #editOpen = false;
+
+  mount() {
+    this.#workId = this.getAttribute("work-id") || "";
+    this.render(
+      html`<div class="work-view">
+        <header class="work-view-bar" data-bar></header>
+        <div class="work-view-body" data-body>
+          <div class="work-view-main" data-main></div>
+          <aside class="work-view-side">
+            <div data-alerts></div>
+            <div data-detail></div>
+            <div data-edit></div>
+            <div class="work-lessons" data-lessons hidden></div>
+          </aside>
+        </div>
+        <div class="work-view-gone" data-gone hidden>
+          <p>That work is gone.</p>
+          <button type="button" class="sm" data-action="back">Back to the board</button>
+        </div>
+      </div>`,
+    );
+    this.on(this, "click", (ev) => this.#onClick(ev));
+    this.cleanup(store.subscribe(() => this.#sync()));
+    this.#sync();
+  }
+
+  attributeChangedCallback(name, _old, value) {
+    if (name !== "work-id" || value === this.#workId) return;
+    this.#workId = value || "";
+    this.#work = null;
+    this.#selectedId = null;
+    this.#editOpen = false;
+    const lessons = this.querySelector("[data-lessons]");
+    if (lessons) {
+      lessons.hidden = true;
+      lessons.innerHTML = "";
+    }
+    this.#sync();
+  }
+
+  #selected() {
+    return (this.#work?.nodes || []).find((n) => n.id === this.#selectedId) || null;
+  }
+
+  /** Repaint only what changed: most store events are about other sessions. */
+  #sync() {
+    const work = store.works.get(this.#workId);
+    const gone = this.querySelector("[data-gone]");
+    const body = this.querySelector("[data-body]");
+    if (!gone || !body) return;
+    if (!work || work.status === "dropped") {
+      this.#work = null;
+      gone.hidden = false;
+      body.hidden = true;
+      this.querySelector("[data-bar]").innerHTML = "";
+      return;
+    }
+    gone.hidden = true;
+    body.hidden = false;
+    const workChanged = work !== this.#work;
+    this.#work = work;
+    if (workChanged) {
+      const live = (work.nodes || []).filter((n) => n.status !== "dropped");
+      if (!live.some((n) => n.id === this.#selectedId)) {
+        // Open on the node that needs you, else the first one.
+        const gate = (work.gates || [])[0]?.node;
+        this.#selectedId = gate || live.find(nodeNeedsRetry)?.id || live[0]?.id || null;
+      }
+      this.#paintBar();
+      this.#paintGraph();
+      this.#paintAlerts();
+      this.#paintEdit();
+    }
+    const sid = this.#selected()?.session;
+    const session = sid ? store.sessions.get(sid) || null : null;
+    if (workChanged || session !== this.#session) {
+      this.#session = session;
+      this.#paintDetail();
+    }
+  }
+
+  #select(id) {
+    if (id === this.#selectedId) return;
+    this.#selectedId = id;
+    const sid = this.#selected()?.session;
+    this.#session = sid ? store.sessions.get(sid) || null : null;
+    for (const el of this.querySelectorAll("[data-node-id]")) {
+      el.classList.toggle("is-selected", el.dataset.nodeId === id);
+    }
+    this.#paintDetail();
+  }
+
+  #onClick(ev) {
+    const action = ev.target.closest("[data-action]")?.dataset.action;
+    const w = this.#work;
+    if (action === "back") {
+      route.go({ name: "board" });
+      return;
+    }
+    if (!w) return;
+    if (action === "edit") {
+      this.#editOpen = !this.#editOpen;
+      this.#paintBar();
+      this.#paintEdit();
+      return;
+    }
+    if (action === "lessons") return void this.#lessons();
+    if (action === "save-lessons") return void this.#saveLessons();
+    if (action === "merge") return void this.#merge();
+    if (action === "drop") {
+      dropWork(w).then((dropped) => dropped && route.go({ name: "board" }));
+      return;
+    }
+    const accept = ev.target.closest("[data-accept]");
+    if (accept) return void acceptGate(w, accept.dataset.accept);
+    const retry = ev.target.closest("[data-retry]");
+    if (retry) return void retryNode(w, retry.dataset.retry);
+    const dropNode = ev.target.closest("[data-drop-node]");
+    if (dropNode) return void this.#dropNode(dropNode.dataset.dropNode);
+    const saveDeps = ev.target.closest("[data-save-deps]");
+    if (saveDeps) return void this.#saveDeps(saveDeps.dataset.saveDeps);
+    if (ev.target.closest("[data-add-node]")) return void this.#addNode();
+    const open = ev.target.closest("[data-open-session]");
+    if (open) {
+      route.go({ name: "session", id: open.dataset.openSession });
+      return;
+    }
+    const pick = ev.target.closest("[data-node-id]");
+    if (pick) this.#select(pick.dataset.nodeId);
+  }
+
+  #paintBar() {
+    const bar = this.querySelector("[data-bar]");
+    const w = this.#work;
+    if (!bar || !w) return;
+    const counts = nodeCounts(w);
+    const canEdit = workTopologyEditable(w.status);
+    const done = w.status === "done";
+    bar.innerHTML = `
+      <button type="button" class="ghost sm" data-action="back">← Board</button>
+      <div class="work-view-heading">
+        <h1 title="${escapeText(w.title || "Work")}">${escapeText(w.title || "Work")}</h1>
+        <span class="work-badge" data-status="${escapeText(w.status)}">${escapeText(workStatusLabel(w.status))}</span>
+        ${w.merged_at ? `<span class="work-badge" data-status="merged">Merged</span>` : ""}
+        <span class="muted sm">${counts.frozen} of ${counts.total} frozen</span>
+      </div>
+      <div class="work-view-actions">
+        ${canEdit ? `<button type="button" class="ghost sm" data-action="edit" aria-pressed="${this.#editOpen}">${this.#editOpen ? "Done editing" : "Edit graph"}</button>` : ""}
+        <button type="button" class="ghost sm" data-action="lessons">Compile lessons</button>
+        ${done && !w.merged_at && w.workspace?.kind !== "scratch" ? `<button type="button" class="sm" data-action="merge">Merge into base…</button>` : ""}
+        <button type="button" class="ghost sm" data-action="drop">Drop work</button>
+      </div>`;
+  }
+
+  #paintGraph() {
+    const main = this.querySelector("[data-main]");
+    const w = this.#work;
+    if (!main || !w) return;
+    const nodes = (w.nodes || []).filter((n) => n.status !== "dropped");
+    const gated = new Set((w.gates || []).map((g) => g.node));
+    const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+    const layout = layoutDraftGraph(nodes, {
+      nodeW: NODE_W,
+      nodeH: NODE_H,
+      gapX: 40,
+      gapY: 56,
+      pad: 24,
+    });
+
+    const edges = layout.edges
+      .map((e) => {
+        const a = layout.positions[e.from];
+        const b = layout.positions[e.to];
+        if (!a || !b) return "";
+        const from = byId[e.from]?.status || "waiting";
+        const x1 = a.x + NODE_W / 2;
+        const y1 = a.y + NODE_H;
+        const x2 = b.x + NODE_W / 2;
+        const y2 = b.y;
+        const mid = (y1 + y2) / 2;
+        return `<g class="wg-edge" data-from="${escapeText(from)}">
+          <path d="M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2 - 4}" />
+          <circle cx="${x2}" cy="${y2 - 3}" r="3" />
+        </g>`;
+      })
+      .join("");
+
+    const cards = nodes
+      .map((n) => {
+        const p = layout.positions[n.id] || { x: 0, y: 0 };
+        const st = n.status || "waiting";
+        const gate = gated.has(n.id);
+        const sel = n.id === this.#selectedId ? " is-selected" : "";
+        return `<button type="button" class="ghost wg-node${sel}" data-node-id="${escapeText(n.id)}" data-status="${escapeText(st)}"${gate ? " data-gate" : ""} style="left:${p.x}px;top:${p.y}px;width:${NODE_W}px;height:${NODE_H}px">
+          <span class="wg-node-top">
+            <span class="work-kind" data-kind="${escapeText(n.kind || "other")}">${escapeText(n.kind || "other")}</span>
+            <span class="wg-node-fit">${escapeText(n.fit?.agent || "")}</span>
+          </span>
+          <span class="wg-node-title">${escapeText(n.title || n.id)}</span>
+          <span class="wg-node-foot">
+            <span class="work-dot" data-status="${escapeText(gate ? "gate" : st)}"></span>
+            ${escapeText(gate ? "Waiting at a gate" : nodeStatusLabel(st))}
+          </span>
+        </button>`;
+      })
+      .join("");
+
+    main.innerHTML = `
+      <div class="wg-canvas" style="width:${layout.width}px;height:${layout.height}px">
+        <svg class="wg-svg" width="${layout.width}" height="${layout.height}" aria-hidden="true">${edges}</svg>
+        ${cards}
+      </div>`;
+  }
+
+  #paintAlerts() {
+    const host = this.querySelector("[data-alerts]");
+    if (host && this.#work) host.innerHTML = workAlertsHtml(this.#work, { paths: true });
+  }
+
+  #paintDetail() {
+    const host = this.querySelector("[data-detail]");
+    const w = this.#work;
+    if (!host || !w) return;
+    const n = this.#selected();
+    if (!n) {
+      host.innerHTML = `<p class="muted sm">Pick a node on the graph to see its goal and session.</p>`;
+      return;
+    }
+    const titleOf = (id) => (w.nodes || []).find((x) => x.id === id)?.title || id;
+    const deps = (n.depends_on || []).map((d) => escapeText(titleOf(d))).join(", ");
+    const criteria = (n.goal?.criteria || [])
+      .map((c) => `<li>${escapeText(c.text || c.id)}</li>`)
+      .join("");
+    const gate = n.gate;
+    const s = this.#session;
+    const sessionLine = n.session
+      ? s
+        ? `<span class="sc-dot" data-state="${escapeText(s.state)}"></span> ${escapeText(stateLabel(s))}`
+        : "Session removed"
+      : "Not started";
+    host.innerHTML = `<section class="work-detail">
+      <header class="work-detail-head">
+        <span class="work-kind" data-kind="${escapeText(n.kind || "other")}">${escapeText(n.kind || "other")}</span>
+        <h2>${escapeText(n.title || n.id)}</h2>
+      </header>
+      <dl class="work-facts">
+        <dt>Status</dt><dd><span class="work-dot" data-status="${escapeText(n.status)}"></span> ${escapeText(nodeStatusLabel(n.status))}</dd>
+        <dt>Fit</dt><dd>${escapeText(n.fit?.agent || "")}${n.fit?.model ? ` · ${escapeText(n.fit.model)}` : ""}</dd>
+        <dt>Session</dt><dd>${sessionLine}</dd>
+        <dt>Depends on</dt><dd>${deps || `<span class="muted">nothing</span>`}</dd>
+        ${gate ? `<dt>Gate</dt><dd>${escapeText(gateClassLabel(gate.class))}${gate.accepted ? " · accepted" : " · waiting for you"}</dd>` : ""}
+        ${n.frozen ? `<dt>Frozen at</dt><dd><code>${escapeText(String(n.frozen.fingerprint || "").slice(0, 12))}</code></dd>` : ""}
+      </dl>
+      ${n.goal?.text ? `<h3>Goal</h3><p>${escapeText(n.goal.text)}</p>` : ""}
+      ${criteria ? `<h3>Done when</h3><ul class="work-criteria">${criteria}</ul>` : ""}
+      ${n.brief ? `<h3>Brief</h3><p class="muted">${escapeText(n.brief)}</p>` : ""}
+      <div class="work-detail-actions">
+        ${n.session && s ? `<button type="button" class="sm" data-open-session="${escapeText(n.session)}">Open session</button>` : ""}
+        ${nodeNeedsRetry(n) ? `<button type="button" class="ghost sm" data-retry="${escapeText(n.id)}">Retry</button>` : ""}
+        ${workTopologyEditable(w.status) && topologyEditable(n.status) ? `<button type="button" class="ghost sm" data-drop-node="${escapeText(n.id)}">Remove node</button>` : ""}
+      </div>
+    </section>`;
+  }
+
+  #paintEdit() {
+    const host = this.querySelector("[data-edit]");
+    const w = this.#work;
+    if (!host) return;
+    if (!w || !this.#editOpen || !workTopologyEditable(w.status)) {
+      host.innerHTML = "";
+      return;
+    }
+    // Keep what was typed into Add node across a repaint.
+    const kept = {};
+    for (const el of host.querySelectorAll("[name^='add-']")) kept[el.name] = el.value;
+    const keptDeps = new Set(
+      [...host.querySelectorAll("[data-add-deps] input:checked")].map((el) => el.value),
+    );
+
+    const active = (w.nodes || []).filter((n) => n.status !== "dropped");
+    const depBox = (owner, d, on) =>
+      `<label class="work-dep"><input type="checkbox" ${owner ? `data-dep-for="${escapeText(owner)}"` : ""} value="${escapeText(d.id)}"${on ? " checked" : ""} /> ${escapeText(d.title || d.id)}</label>`;
+    const rows = active
+      .filter((n) => topologyEditable(n.status))
+      .map((n) => {
+        const deps = active
+          .filter((d) => d.id !== n.id)
+          .map((d) => depBox(n.id, d, (n.depends_on || []).includes(d.id)))
+          .join("");
+        return `<div class="work-edit-row">
+          <div class="work-edit-row-head">
+            <strong>${escapeText(n.title || n.id)}</strong>
+            <button type="button" class="ghost sm" data-save-deps="${escapeText(n.id)}">Save edges</button>
+          </div>
+          <div class="work-deps">${deps || `<span class="muted sm">No other nodes</span>`}</div>
+        </div>`;
+      })
+      .join("");
+    const agents = (store.meta?.agents || []).filter((a) => a.installed && a.id !== "shell");
+    const agentOpts = agents
+      .map((a) => `<option value="${escapeText(a.id)}">${escapeText(a.label || a.id)}</option>`)
+      .join("");
+    const kindOpts = KINDS.map((k) => `<option value="${k}">${k}</option>`).join("");
+    const used = new Set(active.map((n) => n.id));
+    let nextId = "n1";
+    for (let i = 1; i <= 64; i++) {
+      if (!used.has(`n${i}`)) {
+        nextId = `n${i}`;
+        break;
+      }
+    }
+    host.innerHTML = `<section class="work-edit">
+      <h3>Edges</h3>
+      <p class="muted sm">Only waiting, ready and failed nodes can be rewired or removed. Working and frozen nodes stay fixed.</p>
+      ${rows || `<p class="muted sm">No node can be rewired right now.</p>`}
+      <h3>Add node</h3>
+      <div class="work-edit-grid">
+        <label><span>Title</span><input name="add-title" placeholder="What this node does" autocomplete="off" /></label>
+        <label><span>Kind</span><select name="add-kind">${kindOpts}</select></label>
+        <label><span>Fit</span><select name="add-agent">${agentOpts || "<option value='claude'>claude</option>"}</select></label>
+        <label><span>Id</span><input name="add-id" value="${escapeText(nextId)}" autocomplete="off" spellcheck="false" /></label>
+      </div>
+      <label class="work-edit-wide"><span>Done when</span><input name="add-goal" placeholder="One thing that must be true" autocomplete="off" /></label>
+      <div class="work-deps" data-add-deps>${active.map((d) => depBox(null, d, keptDeps.has(d.id))).join("")}</div>
+      <button type="button" class="sm" data-add-node>Add node</button>
+    </section>`;
+    for (const [name, value] of Object.entries(kept)) {
+      const el = host.querySelector(`[name="${name}"]`);
+      if (el && value) el.value = value;
+    }
+  }
+
+  async #dropNode(node) {
+    const title = this.#work?.nodes?.find((n) => n.id === node)?.title || node;
+    const ok = await askConfirm({
+      title: "Remove this node?",
+      message: `${title} is dropped from the work. Nodes that depend on it lose that edge.`,
+      confirmLabel: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.post(`/works/${this.#workId}/nodes/drop`, { node });
+    } catch (e) {
+      showToast(e instanceof ApiError ? e.message : "Could not remove the node");
+    }
+  }
+
+  async #saveDeps(node) {
+    const boxes = [
+      ...this.querySelectorAll(`input[data-dep-for="${CSS.escape(node)}"]:checked`),
+    ];
+    try {
+      await api.post(`/works/${this.#workId}/nodes/deps`, {
+        node,
+        depends_on: boxes.map((el) => el.value),
+      });
+      showToast("Edges saved");
+    } catch (e) {
+      showToast(e instanceof ApiError ? e.message : "Could not save the edges");
+    }
+  }
+
+  async #addNode() {
+    const host = this.querySelector("[data-edit]");
+    if (!host) return;
+    const val = (name) => (host.querySelector(`[name="${name}"]`)?.value || "").trim();
+    const id = val("add-id");
+    const title = val("add-title");
+    const goalText = val("add-goal") || title;
+    if (!id || !title) {
+      showToast("A new node needs a title and an id");
+      return;
+    }
+    const depends_on = [...host.querySelectorAll("[data-add-deps] input:checked")].map(
+      (el) => el.value,
+    );
+    try {
+      await api.post(`/works/${this.#workId}/nodes`, {
+        node: {
+          id,
+          title,
+          kind: val("add-kind") || "other",
+          brief: "",
+          depends_on,
+          fit: { agent: val("add-agent") || "claude", model: null },
+          goal: {
+            text: goalText,
+            criteria: [{ id: "k1", text: goalText }],
+            checks: [],
+            limits: { rounds: 3, cost_usd: null, minutes: null },
+            baseline_on: true,
+            reviewer: { on: false, agent: null, model: null },
+          },
+          status: "waiting",
+        },
+      });
+      for (const el of host.querySelectorAll("[name='add-title'], [name='add-goal']")) el.value = "";
+      this.#selectedId = id;
+      showToast(`Added ${title}`);
+    } catch (e) {
+      showToast(e instanceof ApiError ? e.message : "Could not add the node");
+    }
+  }
+
+  async #lessons() {
+    const panel = this.querySelector("[data-lessons]");
+    const agents = (store.meta?.agents || []).filter((a) => a.installed && a.id !== "shell");
+    const used = new Set((this.#work?.nodes || []).map((n) => n.fit?.agent));
+    const agent = agents.find((a) => used.has(a.id))?.id || agents[0]?.id;
+    if (!panel) return;
+    if (!agent) {
+      showToast("Install an agent CLI to compile lessons");
+      return;
+    }
+    panel.hidden = false;
+    panel.innerHTML = `<h3>Upgrades</h3><p class="muted sm">Compiling lessons from this work…</p>`;
+    try {
+      const data = await api.post(`/works/${this.#workId}/lessons/suggest`, { agent, model: null });
+      const list = data.takeaways || [];
+      this.#lessonList = list;
+      if (!list.length) {
+        panel.innerHTML = `<h3>Upgrades</h3><p class="muted sm">No upgrades suggested.</p>`;
+        return;
+      }
+      panel.innerHTML = `<h3>Upgrades</h3>
+        <p class="muted sm">Saved like session takeaways, to the scope each one names.</p>
+        ${list
+          .map(
+            (t, i) => `<label class="work-lesson">
+              <input type="checkbox" data-lesson="${i}" checked />
+              <span><strong>${escapeText(t.title || "")}</strong> <span class="work-badge">${escapeText(t.scope || "project")}</span><br /><span class="muted">${escapeText(t.body || "")}</span></span>
+            </label>`,
+          )
+          .join("")}
+        <button type="button" class="sm" data-action="save-lessons">Save upgrades</button>`;
+    } catch (e) {
+      panel.innerHTML = `<h3>Upgrades</h3><p class="error">${escapeText(e instanceof ApiError ? e.message : "Could not compile lessons.")}</p>`;
+    }
+  }
+
+  #lessonList = [];
+
+  async #saveLessons() {
+    const panel = this.querySelector("[data-lessons]");
+    const selected = [...panel.querySelectorAll("[data-lesson]:checked")]
+      .map((el) => this.#lessonList[Number(el.dataset.lesson)])
+      .filter(Boolean);
+    if (!selected.length) {
+      showToast("Pick at least one upgrade");
+      return;
+    }
+    try {
+      await api.post(`/works/${this.#workId}/lessons/save`, { takeaways: selected });
+      showToast(selected.length === 1 ? "Upgrade saved" : `${selected.length} upgrades saved`);
+      panel.hidden = true;
+      panel.innerHTML = "";
+    } catch (e) {
+      showToast(e instanceof ApiError ? e.message : "Could not save the upgrades");
+    }
+  }
+
+  async #merge() {
+    try {
+      const preview = await api.get(`/works/${this.#workId}/merge`);
+      if (preview.blocked) {
+        showToast(preview.blocked);
+        return;
+      }
+      const lines = (preview.branches || [])
+        .map((b) => {
+          const n = (b.commits || []).length;
+          return `${b.branch} (${n} commit${n === 1 ? "" : "s"})`;
+        })
+        .join("\n");
+      const ok = await askConfirm({
+        title: `Merge into ${preview.base}?`,
+        message: `Each frozen node's branch is merged into ${preview.base} in ${preview.repo} with a merge commit. Nothing is pushed.\n\n${lines}`,
+        confirmLabel: "Merge",
+      });
+      if (!ok) return;
+      const result = await api.post(`/works/${this.#workId}/merge`);
+      const n = (result.merged || []).length;
+      showToast(n === 0 ? "Nothing new to merge" : n === 1 ? "Merged 1 branch" : `Merged ${n} branches`);
+    } catch (e) {
+      showToast(e instanceof ApiError ? e.message : "Could not merge");
+    }
+  }
+}
+
+customElements.define("dync-work-view", DyncWorkView);

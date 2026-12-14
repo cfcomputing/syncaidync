@@ -390,7 +390,8 @@ dync-empty-board[hidden] {
   flex-direction: column;
 }
 
-.shell-main > dync-board {
+.shell-main > dync-board,
+.shell-main > dync-work-view {
   flex: 1;
   min-height: 0;
   display: block;

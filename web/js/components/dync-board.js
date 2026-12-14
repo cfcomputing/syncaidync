@@ -17,6 +17,7 @@ import "./dync-session-card.js";
 import "./dync-session-strip.js";
 import "./dync-empty-board.js";
 import "./dync-canvas.js";
+import "./dync-work-group.js";
 
 const DEFAULT_BOARD = { layout: "rows", collapsed: [], free: {} };
 
@@ -37,7 +38,13 @@ export class DyncBoard extends DyncElement {
 
     this.render(
       html`<div class="board">
-        <div class="board-toolbar">
+        <div class="board-works" data-works hidden>
+          <div class="board-toolbar board-works-head">
+            <h2>Works</h2>
+          </div>
+          <div data-works-list></div>
+        </div>
+        <div class="board-toolbar" data-sessions-head>
           <h2>Sessions</h2>
         </div>
         <dync-canvas data-canvas></dync-canvas>
@@ -380,14 +387,38 @@ export class DyncBoard extends DyncElement {
     }
   }
 
+  #syncWorks() {
+    const host = this.querySelector("[data-works]");
+    const list = this.querySelector("[data-works-list]") || host;
+    if (!host || !list) return;
+    const works = [...store.works.values()].filter((w) => w.status !== "dropped");
+    host.hidden = works.length === 0;
+    const seen = new Set();
+    for (const w of works) {
+      seen.add(w.id);
+      let el = list.querySelector(`dync-work-group[work-id="${CSS.escape(w.id)}"]`);
+      if (!el) {
+        el = document.createElement("dync-work-group");
+        el.setAttribute("work-id", w.id);
+        list.appendChild(el);
+      }
+      el.setWork(w);
+    }
+    for (const el of [...list.querySelectorAll("dync-work-group")]) {
+      if (!seen.has(el.getAttribute("work-id"))) el.remove();
+    }
+  }
+
   update() {
     const canvas = this.#canvas();
     const empty = this.querySelector("[data-empty]");
     const sessions = this.#visibleSessions();
 
     this.#pruneStalePrefs();
+    this.#syncWorks();
 
-    if (empty) empty.hidden = sessions.length > 0;
+    const hasWorks = [...store.works.values()].some((w) => w.status !== "dropped");
+    if (empty) empty.hidden = sessions.length > 0 || hasWorks;
     if (canvas) canvas.hidden = sessions.length === 0;
 
     const seen = new Set();
