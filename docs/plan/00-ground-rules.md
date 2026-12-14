@@ -138,6 +138,20 @@ word for it.
 | Commit the work from the finish report | — | Commit… |
 | Merge a worktree session's branch into its base | `merge` | Merge into main… |
 | Send another instruction to a met goal | `more` | Keep working… |
+| A multi-node effort from one task prompt | `work` | Work |
+| One bounded job in a work graph | `node` | Node |
+| A dependency between nodes | `edge` | (lines on the graph) |
+| The suggested agent and model for a node | `fit` | Fit |
+| Lock a node's output after its goal is met | `freeze`, `frozen` | Freeze / Frozen |
+| A human stop priced by the cost of undoing the change | `gate` | Gate |
+| Gate class: cheap to undo | `one_click` | One-click undo |
+| Gate class: needs green checks and a look | `cleanup` | Cleanup undo |
+| Gate class: expensive or irreversible | `no_undo` | No undo |
+| Where a work stands | `drafting`, `running`, `gated`, `done`, `dropped` | Drafting / Running / Gated / Done / Dropped |
+| Where a node stands | `waiting`, `ready`, `working`, `frozen`, `failed`, `dropped` | Waiting / Ready / Working / Frozen / Failed / Dropped |
+| A lesson compiled from finished work into a lasting rule | `upgrade` | Upgrade |
+| Suggest upgrades from a work's outcomes | — | Compile lessons |
+| Merge frozen node branches into the base | `merge` (work) | Merge into base… |
 
 ## 6. Code conventions
 

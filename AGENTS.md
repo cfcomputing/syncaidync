@@ -34,7 +34,7 @@ Use `mac/build.sh --build-only` to typecheck and build the macOS bundle.
 ## Words
 
 Use the vocabulary in `docs/plan/00-ground-rules.md` section 5. Do not invent synonyms for
-session states, the queue, snooze, changes, checkpoints, or takeaways.
+session states, the queue, snooze, changes, checkpoints, takeaways, or work/node/fit/freeze/gate.
 
 ## Security that never bends
 

@@ -49,12 +49,14 @@ crates/
     src/transcript.rs         transcript condenser
     src/version.rs            version compare
     src/time.rs               civil date from epoch millis
+    src/goal.rs               Goal, checks, rounds, decide
+    src/work.rs               Work, Node, Fit, Gate; draft parse; fit and freeze decide
   syncaidync/                 the binary
     build.rs                  rerun-if-changed for ../../web
     src/main.rs               argument parsing, subcommands
     src/config.rs             home, port, key, roots
     src/http/{mod,router,auth,sse,ws,static_files,error,json}.rs
-    src/api/{sessions,files,changes,pulls,takeaways,discovery,misc,agent,margins}.rs
+    src/api/{sessions,files,changes,pulls,takeaways,discovery,misc,agent,margins,works}.rs
     src/registry.rs
     src/pty.rs
     src/store.rs              atomic JSON files
@@ -66,6 +68,7 @@ crates/
     src/changes.rs            gathers a ChangeSet from a folder or a commit
     src/pulls.rs              pull request list, fetch, draft review
     src/takeaways.rs          destinations, reading transcripts, writing files
+    src/works.rs              work graph: draft, start, freeze, gates
     src/oneshot.rs            run an agent once, get text back
     src/hookcli.rs            `signal` and `usage` subcommands
     src/links.rs  src/update.rs  src/markdown.rs  src/ids.rs  src/load.rs
@@ -182,6 +185,7 @@ Set for every process started inside a session terminal:
   logs/<session-id>.log        raw terminal output, capped at 16 MiB (oldest half dropped)
   logs/signals.jsonl           only with SYNCAIDYNC_DEBUG_SIGNALS=1
   goals/<session-id>.json      GoalRecord rounds and check output (WO-21)
+  works.json                   { "version": 1, "works": [Work, ...], "settings": WorkSettings } (WO-29+)
   run/<session-id>/            per-session generated files (for example claude-settings.json)
 ```
 
@@ -257,7 +261,9 @@ All JSON is `snake_case`. All times are integer milliseconds since the Unix epoc
   "agent_session": "the id the agent CLI uses to resume",
   "transcript": "/Users/me/.claude/projects/.../abc.jsonl",
   "pull": null,
-  "goal": null
+  "goal": null,
+  "work": null,
+  "node": null
 }
 ```
 
@@ -276,6 +282,7 @@ All JSON is `snake_case`. All times are integer milliseconds since the Unix epoc
   that report them (Claude). `tokens` is a running sum of per-request token counts (Codex, Pi).
 - `pull` is the id of a Pull when the session was started from one.
 - `goal` is a Goal (section 7.9) when the session was started with one.
+- `work` and `node` are set when the session was spawned from a Work graph (section 7.10).
 
 ### 7.2 Meta
 
@@ -516,6 +523,96 @@ that changed; `created` those of them that did not exist when the goal started. 
 after accepting a guard replaces that round.
 `output` keeps the last 16 KiB.
 
+### 7.10 Work
+
+A multi-node effort. Edges are the `depends_on` lists on nodes (never stored twice).
+
+```json
+{
+  "id": "a1b2c3d4-…",
+  "title": "Fix webhook double-credit and audit ledger",
+  "prompt": "Issue #1047: …",
+  "status": "running",
+  "autonomy": false,
+  "workspace": {
+    "kind": "worktree",
+    "repo": "/Users/me/code/shop",
+    "base": "main"
+  },
+  "nodes": [
+    {
+      "id": "n1",
+      "title": "Fix webhook idempotency",
+      "kind": "fix",
+      "brief": "Patch billing/webhooks.py and add a concurrency test.",
+      "depends_on": [],
+      "fit": { "agent": "claude", "model": null },
+      "goal": {
+        "text": "Webhook retries no longer double-credit",
+        "criteria": [{ "id": "k1", "text": "Concurrency test fails on main and passes after the patch" }],
+        "checks": [],
+        "limits": { "rounds": 3, "cost_usd": null, "minutes": null },
+        "baseline_on": true,
+        "reviewer": { "on": false, "agent": null, "model": null }
+      },
+      "session": null,
+      "status": "working",
+      "frozen": null,
+      "gate": null
+    }
+  ],
+  "gates": [],
+  "merged_at": null,
+  "created_at": 1795000000000,
+  "updated_at": 1795000050000
+}
+```
+
+- `status`: `drafting` (only while the dialog holds an unsaved draft — not persisted), `running`,
+  `gated`, `done`, `dropped`. Persisted works start as `running`.
+- `merged_at` is set after a successful Merge into base (manual or Settings auto-merge).
+  Auto-merge runs on the server when a worktree work becomes `done` with `auto_merge_when_done`
+  on; it is tried once per work per run and skipped (with a `work_notice`) when blocked.
+- A `failed` node whose own session is resumed goes back to `working`.
+- Node `kind`: `fix`, `audit`, `docs`, `review`, `other`.
+- Node `status`: `waiting`, `ready`, `working`, `frozen`, `failed`, `dropped`.
+- `fit.agent` is an AgentId (`claude`, `codex`, `pi`, `cursor`); never `shell` for a work node.
+- `goal` on a node is the NewGoal payload used when the session starts (same fields as
+  NewSession's `goal`). Empty `checks` is allowed at draft time; Start requires every node to
+  have at least one criterion and SyncAiDync may leave checks empty only when the person will
+  rely on the node's brief — prefer at least one check. Validation: 1–12 nodes; each id unique;
+  `depends_on` names existing ids and forms a DAG (no cycles); title 1–80; brief ≤ 500.
+- `frozen` when status is `frozen`: `{ at, fingerprint, paths: [rel] }`. `fingerprint` is the
+  tip commit sha when known, else a sha256 of the sorted `path NUL` list. When the changed paths
+  cannot be known (a workspace without git), `paths` is empty and the gate is `cleanup`, never
+  `one_click`.
+- Worktree nodes get the branch `dync/<work-slug>-<6 hex of the work id>/<node-id>`; a retried
+  node whose old branch still exists gets `-2`, `-3`, … appended.
+- `gate` on a node after freeze (before accept): `{ class, paths, accepted: false, at }`.
+  `class`: `one_click`, `cleanup`, `no_undo`. Accepted gates keep `accepted: true`.
+- `gates` on the work is the list of pending (not yet accepted) gates: `{ node, class, paths, at }`.
+- Default path globs for `classify_gate` (first match wins, highest severity):
+  - `no_undo`: `migrations/**`, `**/migrations/**`, `infra/**`, `**/terraform/**`,
+    `**/refunds.*`, `.env*`
+  - `cleanup`: `src/**`, `lib/**`, `crates/**`, `app/**`, `billing/**`, `auth/**`,
+    `schemas/**`, `*.rs`, `*.py`, `*.go`, `*.ts`, `*.js`
+  - else `one_click`
+
+Work decide rules (pure):
+
+1. A node with every `depends_on` frozen (or empty) and status `waiting` becomes `ready`.
+2. Spawning a session moves it to `working` and sets `session`.
+3. On goal met: freeze (set `frozen`, status `frozen`), run `classify_gate` on `paths`;
+   `one_click` is auto-accepted; `cleanup` and `no_undo` append to `gates`. With the
+   `auto_accept_cleanup` work setting on, the server accepts `cleanup` gates as they appear;
+   `no_undo` always waits for a person.
+4. Freezing never unfreezes other nodes. A failed or dropped node does not reopen frozen ones.
+5. Work `status` is `done` when every node is `frozen` or `dropped` and `gates` is empty;
+   `gated` when `gates` is non-empty and no node is still `waiting`/`ready`/`working` (or when
+   every remaining non-frozen node is blocked only on gates — v1: `gated` whenever `gates` is
+   non-empty and nothing is `working`/`ready`); otherwise `running` while active; `dropped`
+   after Drop.
+
 ## 8. HTTP API
 
 Base path `/api/v1`. JSON in, JSON out, unless noted. `{id}` is a session id, `{pid}` a pull id.
@@ -585,6 +682,32 @@ server fills in the rest of the Goal. With `baseline_on`, the response comes bac
 | `POST /sessions/{id}/goal/more` | `{ text, rounds }` | Session; sends `text` to the agent and sets the goal back to `working` with `limits.rounds = rounds` (default: rounds used + 2, at most 10). 409 unless met; 422 if the session is not live |
 
 All goal routes on a session without a goal → 404.
+
+### Works
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /works` | | `{ works: [Work] }` |
+| `POST /works/draft` | `{ agent, model, prompt, workspace }` (`workspace` as in NewSession; `agent`/`model` for the planner one-shot) | `{ title, nodes }` draft (not persisted); nodes include fit clamped to installed agents |
+| `POST /works` | `{ title, prompt, autonomy, workspace, nodes }` | 201 Work (`running`); starts ready nodes as sessions |
+| `GET /works/settings` | | WorkSettings `{ auto_accept_cleanup, auto_merge_when_done }` (both default false) |
+| `PUT /works/settings` | WorkSettings (both fields required) | WorkSettings; applied to every work at once (waiting cleanup gates clear, finished works merge) |
+| `GET /works/{id}` | | Work |
+| `POST /works/{id}/accept` | `{ node }` | Work; accepts that node's pending gate; may unlock `done` |
+| `POST /works/{id}/retry` | `{ node }` | Work; failed node → waiting/ready and spawn again |
+| `POST /works/{id}/nodes` | `{ node }` | Work; add a waiting node to a running/gated/done work; may spawn |
+| `POST /works/{id}/nodes/drop` | `{ node }` | Work; drop a waiting/ready/failed node (not working/frozen) |
+| `POST /works/{id}/nodes/deps` | `{ node, depends_on }` | Work; rewire edges for a waiting/ready/failed node |
+| `POST /works/{id}/drop` | | Work (`dropped`); drops unfinished node goals |
+| `POST /works/{id}/lessons/suggest` | `{ agent, model }` | `{ takeaways }` — Stage 7 upgrades from the work summary |
+| `POST /works/{id}/lessons/save` | `{ takeaways }` | `{ written }` — same destinations as session takeaways |
+| `GET /works/{id}/merge` | | `{ repo, base, branches, blocked }` for frozen worktree nodes; 422 if not `done` |
+| `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
+| `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |
+
+Starting a work creates one session per initially ready node with that node's fit and goal,
+`work`/`node` set on the Session. Further nodes start when their dependencies freeze (server
+hook on goal `met`).
 
 ### Files (session workspace only)
 
@@ -716,11 +839,15 @@ Base path `/agent/v1`. Bearer signal token.
 
 | Event | Data |
 |---|---|
-| `state` | `{ sessions: [Session], pulls: [Pull] }`, sent first on every connection |
+| `state` | `{ sessions: [Session], pulls: [Pull], works: [Work] }`, sent first on every connection |
 | `session` | Session (created or changed) |
 | `session_gone` | `{ id }` |
 | `pull` | Pull |
 | `pull_gone` | `{ id }` |
+| `work` | Work (created or changed) |
+| `work_gone` | `{ id }` |
+| `work_settings` | WorkSettings |
+| `work_notice` | `{ id, kind, message }` — auto-merge outcome for a toast (`kind`: `ok`, `error`, or empty) |
 
 A comment line `: ping` goes out every 20 seconds. Events are fanned out through one
 `tokio::sync::broadcast` channel of pre-serialized strings. If a subscriber falls behind

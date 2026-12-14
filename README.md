@@ -77,7 +77,8 @@ with a stable Rust toolchain.
 
 Choose **New session → Shell → Scratch folder** to try the terminal. For a first AI task,
 choose an installed agent and **Existing folder**, select a repository, and ask
-“Find where this repo parses command-line arguments and explain the flow.”
+“Find where this repo parses command-line arguments and explain the flow.” Or open **Work**,
+describe a larger task, **Draft graph**, edit the nodes, and **Start**.
 
 Open **Your move** when a session needs attention. Claude Code reports state through hooks.
 Codex also uses turn signals. For Codex, Pi, and Cursor Agent, a quiet terminal can suggest
@@ -107,6 +108,9 @@ leave a note for the agent. The terminal stays within reach while you review.
   submit on GitHub.
 - **Goals** let you set checks for a session and review its report when it meets them. The report
   offers a local commit and, for a worktree, a merge into its base branch.
+- **Work** drafts a graph of nodes from one task, picks a fit (agent) per node, and runs each as
+  a goal-backed session. Frozen nodes stop at undo-priced gates; you can compile lessons, edit
+  waiting nodes, and merge worktree branches into the base when the work is done.
 - **Close out** lets you write or suggest takeaways, choose where to save them, and stop, remove,
   or leave the session running.
 - **Import** brings an existing Claude Code conversation onto the board as an ended session that

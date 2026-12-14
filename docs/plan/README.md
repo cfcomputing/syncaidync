@@ -61,7 +61,11 @@ was deferred.
 | WO-25 | Check stages and the reviewer | [21](21-phase-11-goals.md) | 21 | server | done |
 | WO-26 | Goal pipeline view and a goal-aware queue | [21](21-phase-11-goals.md) | 22 | web | done |
 | WO-27 | Finishing a goal | [21](21-phase-11-goals.md) | 21, 26 | both | done |
-| WO-20 | Release pass | [20](20-phase-10-release.md) | all, including 21–27 | — | doing (release artifacts smoke-tested; independent newcomer pass pending) |
+| WO-20 | Release pass | [20](20-phase-10-release.md) | all, including 21–27 | — | done (check green; README covers Work; independent timed newcomer still welcome) |
+| WO-28 | Spec: work graphs | [24](24-phase-14-work-graphs.md) | 20 | docs | done |
+| WO-29 | Core: Work types, draft, fit, freeze, gate | [24](24-phase-14-work-graphs.md) | 28 | server | done |
+| WO-30 | Server: works routes and freeze hook | [24](24-phase-14-work-graphs.md) | 29, 21, 14, 06 | server | done |
+| WO-31 | UI: New work, graph, board, gates | [24](24-phase-14-work-graphs.md) | 30, 07, 09 | web | done |
 
 ## What can run side by side
 

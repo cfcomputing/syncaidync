@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **New work** drafts a multi-node graph with a fit per node, then runs each node as a
+  goal-backed session. Frozen nodes raise undo-priced gates; failed nodes can Retry; waiting
+  nodes can be added, removed, or rewired while the work runs.
+- Draft graph reads saved SyncAiDync takeaways as lessons. Compile lessons turns a finished
+  work into upgrades you can save like takeaways.
+- **Merge into base…** merges frozen worktree branches when the work is done. Settings can
+  auto-merge when done (repo must already be on that base). Nothing is pushed.
+- Settings can auto-accept cleanup gates. Both work settings run in SyncAiDync itself, so they
+  act with no tab open. Start fills a manual check for any bare criterion.
+- A failed node goes back to working when its session is resumed.
+
 ## 0.1.4
 
 - Margins show as a brace rail beside their lines in Files View and Source, with a peek card on

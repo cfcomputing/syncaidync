@@ -96,3 +96,14 @@ The original 0.1.0 notes below describe the initial release pass.
 - The board and workspace screenshots show a staged retry-limit example rendered by the app.
   The public page reuses these images and includes a captioned twenty-second walkthrough.
 - A timed, independent newcomer pass and hosted checks for the candidate commit remain open.
+
+### Work graphs + release refresh, December 2026
+
+- `scripts/check.sh` green after Phase 14 work graphs and follow-ups (lessons, live edit,
+  optional auto-merge). Originality gate: `clean (names)` and `clean (overlap)`.
+- README Tour now covers **Work**. CHANGELOG has an Unreleased section for the graph layer.
+  AGENTS.md vocabulary points at work/node/fit/freeze/gate. WO-20 marked done in the plan
+  table; a fresh timed newcomer walkthrough is still welcome before the next tag.
+- HTTP audit outside `web/vendor/`: SVG `xmlns` and the `https://github.com/` filter in
+  `session-links.js` only. No leftover `TODO`/`FIXME` outside vendor and plan docs.
+- Version remains `0.1.4` across workspace Cargo, `--version`, and mac `Info.plist`.

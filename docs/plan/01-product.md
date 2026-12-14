@@ -127,6 +127,79 @@ reads the diff and the transcript, and a drafted commit message. Then:
   rounds (two more by default).
 - **Close out** opens the usual close-out (takeaways, archive).
 
+### 2.4 Work (graphs of sessions)
+
+A **work** is one task that SyncAiDync splits into a graph of **nodes**. Each node becomes a
+session with a goal; SyncAiDync picks a **fit** (agent and optional model) per node; you approve
+the graph before anything starts. Goals stay the Loop inside each node. The work owns topology,
+fit, freeze, and gates.
+
+#### Starting work
+
+The "New work" dialog asks for:
+
+1. **Task.** Multi-line prompt describing the whole effort.
+2. **Where to run:** same choices as a session (new worktree from a repo, existing folder, or
+   scratch), including the folder/repo picker. New worktree and git folders spawn an isolated
+   worktree per node. A non-git existing folder shares that path across nodes (prefer edges so
+   they stay serial, or New worktree for parallel isolation). Scratch still gets one folder per
+   node.
+3. **Draft graph.** "Draft graph" runs a one-shot model and returns nodes: title, kind
+   (`fix`, `audit`, `docs`, `review`, `other`), brief, depends-on (edges), fit, and a starter
+   goal (text, criteria, and a check per criterion). Saved SyncAiDync takeaways from project /
+   everywhere / note files are passed in as lessons so the planner avoids repeating past
+   failures. You edit the graph: add or remove nodes, rewire edges, change fit, tweak each
+   node's goal. No edge means the nodes may run in parallel.
+4. **Autonomy** for spawned sessions (off by default), same warning as New session.
+5. **Start** creates the work and starts every node whose dependencies are already frozen (or
+   that has none).
+
+Fit is clamped by SyncAiDync, not left to the model alone:
+
+- `fix` prefers Claude, else Cursor, else the first installed agent.
+- `audit` and `review` prefer a different installed agent than the node they depend on.
+- `docs` prefers Pi, else the lightest installed agent.
+- The draft may suggest fit; core overwrites illegal picks.
+
+#### While a work runs
+
+- A node is **waiting** until every dependency is **frozen**, then **ready**, then **working**
+  (its session is live with a goal).
+- When that goal is **met**, SyncAiDync **freezes** the node: the output fingerprint (tip
+  commit when known, else a digest of changed paths) becomes read-only for the graph. Only that
+  node re-runs if you retry it; siblings stay frozen.
+- Freezing unlocks dependents immediately. A pending gate does not block dependents from
+  starting.
+- SyncAiDync classifies a **gate** from the frozen node's changed paths (never from model
+  confidence):
+  - **No undo** — paths matching migrations, infra, refunds and similar (defaults in
+    architecture): Your move until you Accept.
+  - **Cleanup undo** — app code paths: Your move until you Accept, unless Settings → Work gates
+    → Auto-accept cleanup gates is on.
+  - **One-click undo** — docs and similar: auto-accepted.
+- A node that ends without meeting its goal is **failed**; Retry on the work group spawns it
+  again.
+- **Edit graph** on a running, gated, or done work lets you add a waiting node, remove a
+  waiting/ready/failed node, or rewire its depends-on. Working and frozen nodes stay fixed.
+- **Compile lessons** (Stage 7) asks a model to turn the work's outcomes into upgrades
+  (takeaways) you can save to project / everywhere / note files.
+- When the work is **done** and nodes used worktrees, **Merge into base…** merges each frozen
+  node's branch into the base in the repo folder (merge commits, nothing pushed). Settings →
+  Work → **Auto-merge into base when work is done** does the same automatically when the
+  repository folder is already on that base.
+- The work is **gated** while any gate is pending after the runnable graph has settled enough
+  that gates are the blocker; it is **done** only when every node is frozen or dropped and every
+  gate is accepted. **Drop work** drops unfinished nodes (their goals) and marks the work
+  dropped.
+
+#### On the board
+
+A work appears as a compact card above Sessions: title, status, node chips, and Accept / Retry
+for gates. **Open** (or the card) goes to a full work view — wide graph, side detail, Edit
+graph, Compile lessons, Merge — like opening a session workspace. Opening a node with a
+session opens that session. Sessions started from a work show which work and node they belong
+to in the Session tool.
+
 ## 3. The board
 
 The home screen. Top to bottom:
@@ -136,9 +209,10 @@ The home screen. Top to bottom:
 - Brand mark and name on the left.
 - Load chip (live, not stored): SyncAiDync CPU and memory, the sum for live agent process
   groups, and total reported cost when known. Hidden on narrow widths.
-- "Your move" count: a pill that shows how many sessions need you. Clicking it jumps to the
-  first one.
+- "Your move" count: a pill that shows how many sessions need you, plus pending work gates.
+  Clicking it jumps to the first one.
 - "New session" button.
+- "New work" button (section 2.4).
 - "Pull requests" button (opens the pull request list, section 7).
 - "Import" button (history import, section 8.1).
 - Layout switch: Rows, Grid, Free.
@@ -151,12 +225,14 @@ The home screen. Top to bottom:
 
 ### 3.2 Your-move queue
 
-Sessions that are `blocked`, or `ready`, and not snoozed. Blocked first, then ready; within each,
-the one that has waited longest first. This order is the same everywhere it appears (the Your-move
-menu, keyboard cycling, the browser tab title).
+Sessions that are `blocked`, or `ready`, and not snoozed, plus works that have a pending gate.
+Blocked sessions first, then ready sessions, then work gates; within each, the one that has
+waited longest first. This order is the same everywhere it appears (the Your-move menu,
+keyboard cycling, the browser tab title).
 
-The Your-move control in the top bar is a menu of those sessions. On the board, picking one jumps
-to that card. In a workspace (or anywhere else), picking one opens that session.
+The Your-move control in the top bar is a menu of those items. On the board, picking a session
+jumps to that card; picking a work gate opens that work's full view. In a workspace (or
+anywhere else), picking a session opens that session; picking a work gate opens that work view.
 
 A `shell` session at its prompt is `ready` but is not in the queue: it gets no ready highlight
 and no ready alert. A shell joins the queue only as `blocked` with reason `question`, when a
