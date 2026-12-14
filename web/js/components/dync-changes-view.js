@@ -1030,7 +1030,7 @@ export class DyncChangesView extends DyncElement {
     return splitRows(hunk)
       .map((row) => {
         const left = row.left
-          ? `<div class="ch-split-cell kind-${row.left.kind}"><button type="button" class="ch-ln" data-act="line-note" data-side="old" data-num="${row.left.old ?? ""}">${row.left.old ?? ""}</button><span class="ch-sign">${row.left.sign}</span><code>${escapeText(row.left.text)}</code></div>`
+          ? `<div class="ch-split-cell kind-${row.left.kind}"><button type="button" class="ch-ln" data-act="line-note" data-side="old" data-num="${row.left.old ?? ""}">${row.left.old ?? ""}</button><span class="ch-margin-slot"></span><span class="ch-sign">${row.left.sign}</span><code>${escapeText(row.left.text)}</code></div>`
           : `<div class="ch-split-cell is-empty"></div>`;
         const mark = this.#marginMarkHtml(row.right?.new);
         const right = row.right

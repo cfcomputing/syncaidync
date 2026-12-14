@@ -47,6 +47,7 @@ dync-changes-view:focus {
 .ch-md-wrap {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 .ch-md-loose {
@@ -97,12 +98,14 @@ dync-changes-view:focus {
 }
 .ch-md-pane {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   background: color-mix(in srgb, var(--surface) 55%, transparent);
 }
 .ch-main-stack {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -110,6 +113,7 @@ dync-changes-view:focus {
 .ch-main-stack > .ch-diff,
 .ch-main-stack > .ch-md-wrap {
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 .ch-margin-mark,
@@ -404,6 +408,7 @@ dync-changes-view:focus {
 .ch-diff {
   flex: 1;
   overflow: auto;
+  min-width: 0;
   min-height: 0;
 }
 .ch-file-head.sticky {
@@ -433,12 +438,24 @@ dync-changes-view:focus {
 .ch-hunk.is-active-hunk .ch-hunk-head {
   color: var(--accent-ink);
 }
+/* Long lines scroll sideways inside the hunk (not per-line).
+   Subgrid keeps every row as wide as the longest line so add/remove
+   tint covers the full scrolled width. */
+.ch-hunk-body {
+  overflow-x: auto;
+  display: grid;
+  grid-template-columns: 3rem 3rem 1rem 1.1rem minmax(min-content, 1fr);
+}
 .ch-line {
   display: grid;
-  grid-template-columns: 3rem 3rem 1rem 1.1rem minmax(0, 1fr);
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.45;
+}
+.ch-hunk-body > .ch-note {
+  grid-column: 1 / -1;
 }
 .ch-margin-slot {
   width: 1rem;
@@ -468,19 +485,22 @@ dync-changes-view:focus {
 }
 .ch-text {
   display: block;
-  overflow-x: auto;
   white-space: pre;
   padding-right: 0.5rem;
 }
+.ch-hunk-body:has(> .ch-split-row) {
+  grid-template-columns: minmax(min-content, 1fr) minmax(min-content, 1fr);
+}
 .ch-split-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   font-family: var(--font-mono);
   font-size: 12px;
 }
 .ch-split-cell {
   display: grid;
-  grid-template-columns: 2.5rem 1rem 1rem minmax(0, 1fr);
+  grid-template-columns: 2.5rem 1rem 1rem minmax(min-content, 1fr);
   border-right: 1px solid var(--border);
   min-width: 0;
 }
@@ -494,7 +514,6 @@ dync-changes-view:focus {
   background: color-mix(in srgb, var(--text-muted) 6%, transparent);
 }
 .ch-split-cell code {
-  overflow-x: auto;
   white-space: pre;
 }
 .ch-note {
