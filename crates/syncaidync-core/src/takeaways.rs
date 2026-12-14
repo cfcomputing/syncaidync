@@ -104,6 +104,26 @@ pub fn normalize_takeaway(t: &Takeaway) -> Option<Takeaway> {
     Some(Takeaway { title, body, scope })
 }
 
+/// Body of the SyncAiDync takeaways section (no heading), or empty when absent.
+pub fn syncaidync_section(text: &str) -> String {
+    let (_, section, _) = split_section(text);
+    if section.is_empty() {
+        return String::new();
+    }
+    let mut body = String::new();
+    for line in section.lines() {
+        let t = line.trim_end_matches(['\n', '\r']);
+        if heading_line(t) {
+            continue;
+        }
+        body.push_str(line);
+        if !line.ends_with('\n') {
+            body.push('\n');
+        }
+    }
+    body.trim().to_string()
+}
+
 /// Merge takeaways into a markdown file under the SyncAiDync heading.
 pub fn merge(existing: &str, takeaways: &[Takeaway], date: &str) -> String {
     let had_crlf = existing.contains("\r\n");
@@ -266,6 +286,17 @@ pub fn expand_home(path: &str, home: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn syncaidync_section_extracts_body() {
+        let text =
+            "# Top\n\n## Takeaways (SyncAiDync)\n- **A**: one _(2026-01-01)_\n\n## Other\nnope\n";
+        let s = syncaidync_section(text);
+        assert!(s.contains("**A**"));
+        assert!(!s.contains("## Takeaways"));
+        assert!(!s.contains("## Other"));
+        assert!(syncaidync_section("# only\n").is_empty());
+    }
 
     #[test]
     fn parse_reply_limits_and_scope() {

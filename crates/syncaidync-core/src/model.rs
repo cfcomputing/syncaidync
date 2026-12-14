@@ -107,6 +107,11 @@ pub struct Session {
     pub pull: Option<String>,
     #[serde(default)]
     pub goal: Option<Goal>,
+    /// Set when this session was spawned from a work graph node.
+    #[serde(default)]
+    pub work: Option<String>,
+    #[serde(default)]
+    pub node: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -152,6 +157,8 @@ impl Session {
             transcript: None,
             pull: args.pull,
             goal: None,
+            work: None,
+            node: None,
         }
     }
 }
@@ -357,10 +364,12 @@ mod tests {
             "transcript",
             "pull",
             "goal",
+            "work",
+            "node",
         ] {
             assert!(keys.iter().any(|k| k == expected), "missing {expected}");
         }
-        assert_eq!(keys.len(), 22);
+        assert_eq!(keys.len(), 24);
         assert_eq!(json["agent"], "shell");
         assert_eq!(json["state"], "launching");
         assert_eq!(json["title"], "hello");

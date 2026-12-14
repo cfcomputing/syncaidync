@@ -251,7 +251,7 @@ pub struct Report {
 }
 
 /// What the person sends when starting a session with a goal.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewGoal {
     pub text: String,
     pub criteria: Vec<Criterion>,

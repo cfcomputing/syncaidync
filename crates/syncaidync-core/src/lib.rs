@@ -22,6 +22,7 @@ pub mod takeaways;
 pub mod time;
 pub mod transcript;
 pub mod version;
+pub mod work;
 
 pub use agents::{
     adapter_for, claude_ids, shell_question, ActivityEvent, ActivityWatcher, Adapter, AgentId,
@@ -52,7 +53,16 @@ pub use signal::{apply, Signal};
 pub use startup::{find_marker, normalize_tail, strip_ansi, Marker};
 pub use takeaways::{
     build_prompt as build_takeaways_prompt, destination as takeaway_destination,
-    merge as merge_takeaways, normalize_takeaway, parse_reply as parse_takeaways_reply, DestCtx,
-    Takeaway,
+    merge as merge_takeaways, normalize_takeaway, parse_reply as parse_takeaways_reply,
+    syncaidync_section, DestCtx, Takeaway,
 };
 pub use transcript::{condense_claude, condense_terminal, DEFAULT_BUDGET as TRANSCRIPT_BUDGET};
+pub use work::{
+    accept_cleanup_gates, accept_gate, add_node, apply_fit,
+    build_draft_prompt as build_work_draft_prompt, build_postmortem_prompt, classify_gate,
+    drop_node, drop_work, freeze_node, mark_node_failed, mark_ready, mark_working, new_work,
+    parse_draft as parse_work_draft, ready_nodes, refresh_status, resume_node, retry_node,
+    set_node_deps, summarize_work, validate_start, wants_auto_merge, Draft as WorkDraft, Fit,
+    Frozen, Gate, GateClass, Node, NodeKind, NodeStatus, PendingGate, Work, WorkSettings,
+    WorkStatus, WorkWorkspace, MAX_LESSONS,
+};
