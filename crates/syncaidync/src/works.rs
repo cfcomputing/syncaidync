@@ -1,0 +1,1082 @@
+//! Work graphs: draft, start, freeze on goal met, gates.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, Weak};
+
+use serde::{Deserialize, Serialize};
+use syncaidync_core::{
+    accept_cleanup_gates, accept_gate, add_node, apply_fit, build_postmortem_prompt,
+    build_work_draft_prompt, drop_node, drop_work, freeze_node, mark_node_failed, mark_working,
+    new_work, parse_takeaways_reply, parse_work_draft, resume_node, retry_node, set_node_deps,
+    summarize_work, syncaidync_section, takeaway_destination, wants_auto_merge, AgentId, DestCtx,
+    Node, NodeStatus, Takeaway, Work, WorkSettings, WorkStatus, WorkWorkspace, WorkspaceKind,
+    MAX_LESSONS,
+};
+use tokio::sync::Mutex;
+
+use crate::changes::{self, ChangeSource};
+use crate::git;
+use crate::http::error::ApiError;
+use crate::http::sse::Hub;
+use crate::ids::uuid_v4;
+use crate::registry::{CreateError, CreateWorkspace, PreparedSession, Registry};
+use crate::store::{self, Saver};
+use crate::workspaces;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct WorksFile {
+    version: u32,
+    works: Vec<Work>,
+    #[serde(default)]
+    settings: WorkSettings,
+}
+
+pub struct Works {
+    inner: Arc<Mutex<HashMap<String, Work>>>,
+    /// Held for the whole read-change-write of any work, including spawning sessions, so two
+    /// nodes freezing at once (or a gate accepted mid-freeze) never overwrite each other.
+    op: Mutex<()>,
+    saver: Saver<WorksFile>,
+    hub: Hub,
+    home: PathBuf,
+    settings: std::sync::Mutex<WorkSettings>,
+    /// Works already tried for auto-merge in this run, so a blocked merge is not retried on
+    /// every change. Cleared when auto-merge is turned on again.
+    merge_tried: std::sync::Mutex<HashSet<String>>,
+    registry: OnceLock<Weak<Registry>>,
+}
+
+impl Works {
+    pub fn load(home: &Path, hub: Hub) -> Arc<Self> {
+        let path = home.join("works.json");
+        let (list, settings) = match store::load::<WorksFile>(&path) {
+            Ok(Some(f)) => (f.works, f.settings),
+            _ => (Vec::new(), WorkSettings::default()),
+        };
+        let mut map = HashMap::new();
+        for w in list {
+            map.insert(w.id.clone(), w);
+        }
+        Arc::new(Self {
+            inner: Arc::new(Mutex::new(map)),
+            op: Mutex::new(()),
+            saver: Saver::new(path),
+            hub,
+            home: home.to_path_buf(),
+            settings: std::sync::Mutex::new(settings),
+            merge_tried: std::sync::Mutex::new(HashSet::new()),
+            registry: OnceLock::new(),
+        })
+    }
+
+    /// Give works a handle back to the registry, for auto-merge.
+    pub fn set_registry(&self, reg: &Arc<Registry>) {
+        let _ = self.registry.set(Arc::downgrade(reg));
+    }
+
+    pub fn settings(&self) -> WorkSettings {
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Save new settings, then apply them to every work at once: turning auto-accept on
+    /// clears waiting cleanup gates, and turning auto-merge on merges finished works.
+    pub async fn set_settings(&self, next: WorkSettings) -> WorkSettings {
+        let _op = self.op.lock().await;
+        let before = {
+            let mut g = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *g, next)
+        };
+        if next.auto_merge_when_done && !before.auto_merge_when_done {
+            self.merge_tried
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+        self.hub.publish("work_settings", &next);
+        let all: Vec<Work> = self.inner.lock().await.values().cloned().collect();
+        for work in all {
+            self.store_publish(work).await;
+        }
+        self.persist().await;
+        next
+    }
+
+    pub async fn list(&self) -> Vec<Work> {
+        let g = self.inner.lock().await;
+        let mut v: Vec<_> = g.values().cloned().collect();
+        v.sort_by_key(|w| std::cmp::Reverse(w.created_at));
+        v
+    }
+
+    pub async fn get(&self, id: &str) -> Option<Work> {
+        self.inner.lock().await.get(id).cloned()
+    }
+
+    async fn persist(&self) {
+        let g = self.inner.lock().await;
+        let mut works: Vec<_> = g.values().cloned().collect();
+        works.sort_by_key(|w| w.created_at);
+        let file = WorksFile {
+            version: 1,
+            works,
+            settings: self.settings(),
+        };
+        drop(g);
+        self.saver.queue(file).await;
+    }
+
+    /// Every change to a work ends here: settings apply, then it is stored and sent.
+    async fn store_publish(&self, mut work: Work) {
+        let settings = self.settings();
+        let mut changed = true;
+        if settings.auto_accept_cleanup {
+            accept_cleanup_gates(&mut work, now_ms());
+        }
+        {
+            let mut g = self.inner.lock().await;
+            if g.get(&work.id) == Some(&work) {
+                changed = false;
+            }
+            g.insert(work.id.clone(), work.clone());
+        }
+        if changed {
+            self.hub.publish("work", &work);
+            self.persist().await;
+        }
+        if wants_auto_merge(&work, &settings) {
+            self.auto_merge_soon(&work.id);
+        }
+    }
+
+    /// Merge a finished work into its base in the background, once per run.
+    fn auto_merge_soon(&self, id: &str) {
+        if !self
+            .merge_tried
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string())
+        {
+            return;
+        }
+        let Some(reg) = self.registry.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        let Some(works) = reg.works() else {
+            return;
+        };
+        let id = id.to_string();
+        tokio::spawn(async move {
+            let notice = match works.merge_preview(&id, &reg).await {
+                Ok(p) if p.blocked.is_some() => Some((
+                    "",
+                    format!("Auto-merge skipped: {}", p.blocked.unwrap_or_default()),
+                )),
+                Ok(p) if p.branches.iter().all(|b| b.commits.is_empty()) => None,
+                Ok(_) => match works.merge(&id, &reg).await {
+                    Ok(r) => Some((
+                        "ok",
+                        match r.merged.len() {
+                            1 => format!("Auto-merged 1 branch into {}", r.base),
+                            n => format!("Auto-merged {n} branches into {}", r.base),
+                        },
+                    )),
+                    Err(e) => Some(("error", format!("Auto-merge failed: {}", e.message))),
+                },
+                Err(_) => None,
+            };
+            if let Some((kind, message)) = notice {
+                works.hub.publish(
+                    "work_notice",
+                    &serde_json::json!({ "id": id, "kind": kind, "message": message }),
+                );
+            }
+        });
+    }
+
+    /// A failed node's own session was resumed: it is working again.
+    pub async fn on_session_resumed(&self, session: &syncaidync_core::Session) {
+        let (Some(work_id), Some(node_id)) = (&session.work, &session.node) else {
+            return;
+        };
+        let _op = self.op.lock().await;
+        let Some(mut work) = self.get(work_id).await else {
+            return;
+        };
+        if resume_node(&mut work, node_id, &session.id, now_ms()) {
+            self.store_publish(work).await;
+        }
+    }
+
+    pub async fn draft(
+        &self,
+        agent: AgentId,
+        model: Option<&str>,
+        prompt: &str,
+        workspace: &CreateWorkspace,
+        installed: &[AgentId],
+    ) -> Result<serde_json::Value, ApiError> {
+        if matches!(agent, AgentId::Shell) {
+            return Err(ApiError::bad_request(
+                "Pick Claude, Codex, Pi, or Cursor Agent to draft a work graph.",
+            ));
+        }
+        let prompt = prompt.trim();
+        if prompt.is_empty() {
+            return Err(ApiError::unprocessable("Write the task prompt first."));
+        }
+        let context = crate::goals::draft_context(workspace)
+            .await
+            .map_err(CreateError::into_api)?;
+        let lessons = gather_lessons(&self.home, workspace, agent).await;
+        let draft_prompt = build_work_draft_prompt(prompt, &context, &lessons);
+        let reply = crate::oneshot::run(agent, model, &draft_prompt)
+            .await
+            .map_err(crate::oneshot::OneshotError::into_api)?;
+        let mut draft = parse_work_draft(&reply)
+            .map_err(|m| ApiError::new(hyper::StatusCode::SERVICE_UNAVAILABLE, "unavailable", m))?;
+        apply_fit(&mut draft.nodes, installed);
+        Ok(serde_json::json!({
+            "title": draft.title,
+            "nodes": draft.nodes,
+        }))
+    }
+
+    pub async fn start(
+        self: &Arc<Self>,
+        title: String,
+        prompt: String,
+        autonomy: bool,
+        workspace: WorkWorkspace,
+        mut nodes: Vec<Node>,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        for n in &mut nodes {
+            ensure_goal_has_check(&mut n.goal);
+        }
+        let _op = self.op.lock().await;
+        let id = uuid_v4();
+        let at = now_ms();
+        let mut work = new_work(
+            id.clone(),
+            title,
+            prompt,
+            autonomy,
+            workspace.clone(),
+            nodes,
+            at,
+        )
+        .map_err(ApiError::unprocessable)?;
+        let failures = self.spawn_ready(&mut work, &reg).await;
+        let started = work.nodes.iter().any(|n| n.session.is_some());
+        if !started {
+            // Nothing could start (a bad repository path, say): keep no half-made work around.
+            if let Some(e) = failures.into_iter().next() {
+                return Err(e);
+            }
+        }
+        self.store_publish(work.clone()).await;
+        Ok(work)
+    }
+
+    /// Start a session for every ready node. A node that cannot start is marked failed (Retry
+    /// tries again) and the others still start; the errors come back for the caller to report.
+    async fn spawn_ready(&self, work: &mut Work, reg: &Arc<Registry>) -> Vec<ApiError> {
+        let ready: Vec<Node> = work
+            .nodes
+            .iter()
+            .filter(|n| n.status == NodeStatus::Ready)
+            .cloned()
+            .collect();
+        let mut failures = Vec::new();
+        for node in ready {
+            match spawn_node(&self.home, work, &node, reg).await {
+                Ok(session_id) => {
+                    let _ = mark_working(work, &node.id, &session_id, now_ms());
+                }
+                Err(e) => {
+                    mark_node_failed(work, &node.id, now_ms());
+                    failures.push(ApiError::unprocessable(format!(
+                        "Could not start node {}: {}",
+                        node.id, e.message
+                    )));
+                }
+            }
+        }
+        failures
+    }
+
+    pub async fn on_goal_met(self: &Arc<Self>, reg: Arc<Registry>, session_id: &str) {
+        let session = match reg.get(session_id).await {
+            Some(s) => s,
+            None => return,
+        };
+        let (work_id, node_id) = match (session.work.clone(), session.node.clone()) {
+            (Some(w), Some(n)) => (w, n),
+            _ => return,
+        };
+        let (fingerprint, paths) = fingerprint_session(&session).await;
+        let _op = self.op.lock().await;
+        let mut work = match self.get(&work_id).await {
+            Some(w) => w,
+            None => return,
+        };
+        // A session from an earlier attempt (before Retry) no longer speaks for the node.
+        let current = work
+            .nodes
+            .iter()
+            .any(|n| n.id == node_id && n.session.as_deref() == Some(session_id));
+        if !current || work.status == WorkStatus::Dropped {
+            return;
+        }
+        if freeze_node(&mut work, &node_id, fingerprint, paths, now_ms()).is_err() {
+            return;
+        }
+        for e in self.spawn_ready(&mut work, &reg).await {
+            eprintln!("syncaidync: work spawn after freeze: {}", e.message);
+        }
+        self.store_publish(work).await;
+    }
+
+    pub async fn accept(&self, id: &str, node: &str) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        accept_gate(&mut work, node, now_ms()).map_err(ApiError::unprocessable)?;
+        self.store_publish(work.clone()).await;
+        Ok(work)
+    }
+
+    pub async fn retry(
+        self: &Arc<Self>,
+        id: &str,
+        node_id: &str,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        retry_node(&mut work, node_id, now_ms()).map_err(ApiError::unprocessable)?;
+        self.spawn_and_publish(work, &reg).await
+    }
+
+    pub async fn add_node(
+        self: &Arc<Self>,
+        id: &str,
+        mut node: Node,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        ensure_goal_has_check(&mut node.goal);
+        let installed = installed_agents();
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        add_node(&mut work, node, &installed, now_ms()).map_err(ApiError::unprocessable)?;
+        self.spawn_and_publish(work, &reg).await
+    }
+
+    pub async fn drop_node(
+        self: &Arc<Self>,
+        id: &str,
+        node_id: &str,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        drop_node(&mut work, node_id, now_ms()).map_err(ApiError::unprocessable)?;
+        self.spawn_and_publish(work, &reg).await
+    }
+
+    pub async fn set_node_deps(
+        self: &Arc<Self>,
+        id: &str,
+        node_id: &str,
+        depends_on: Vec<String>,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        set_node_deps(&mut work, node_id, depends_on, now_ms()).map_err(ApiError::unprocessable)?;
+        self.spawn_and_publish(work, &reg).await
+    }
+
+    /// Persist the change, then start whatever it made ready. The work is saved even when a
+    /// node cannot start (that node shows as failed); the first such error is returned.
+    async fn spawn_and_publish(
+        &self,
+        mut work: Work,
+        reg: &Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        let failures = self.spawn_ready(&mut work, reg).await;
+        self.store_publish(work.clone()).await;
+        match failures.into_iter().next() {
+            Some(e) => Err(e),
+            None => Ok(work),
+        }
+    }
+
+    pub async fn drop_work(&self, id: &str, reg: &Registry) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        for n in &work.nodes {
+            // A frozen node's goal was met; leave that record as it is.
+            if matches!(n.status, NodeStatus::Frozen | NodeStatus::Dropped) {
+                continue;
+            }
+            if let Some(sid) = &n.session {
+                let _ = reg
+                    .update_goal(sid, |sess| {
+                        if let Some(goal) = sess.goal.as_mut() {
+                            goal.status = syncaidync_core::GoalStatus::Dropped;
+                            goal.paused = None;
+                            goal.running = None;
+                        }
+                        Ok(())
+                    })
+                    .await;
+            }
+        }
+        drop_work(&mut work, now_ms());
+        self.store_publish(work.clone()).await;
+        Ok(work)
+    }
+
+    pub async fn remove(&self, id: &str) -> Result<(), ApiError> {
+        let _op = self.op.lock().await;
+        let removed = self.inner.lock().await.remove(id);
+        if removed.is_none() {
+            return Err(ApiError::not_found("No work with that id."));
+        }
+        self.hub
+            .publish("work_gone", &serde_json::json!({ "id": id }));
+        self.persist().await;
+        Ok(())
+    }
+
+    pub async fn flush(&self) {
+        self.saver.flush().await;
+    }
+
+    pub async fn suggest_lessons(
+        &self,
+        id: &str,
+        agent: AgentId,
+        model: Option<&str>,
+        reg: &Registry,
+    ) -> Result<Vec<Takeaway>, ApiError> {
+        if matches!(agent, AgentId::Shell) {
+            return Err(ApiError::bad_request(
+                "Pick Claude, Codex, Pi, or Cursor Agent to compile lessons.",
+            ));
+        }
+        let work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        let mut summary = summarize_work(&work);
+        for n in &work.nodes {
+            if let Some(sid) = &n.session {
+                if let Some(session) = reg.get(sid).await {
+                    let bit = crate::takeaways::condensed(&session, &self.home, 8_000);
+                    if !bit.trim().is_empty() {
+                        summary.push_str(&format!("\n--- node {} transcript ---\n{bit}\n", n.id));
+                    }
+                }
+            }
+        }
+        let prompt = build_postmortem_prompt(&summary);
+        let reply = crate::oneshot::run(agent, model, &prompt)
+            .await
+            .map_err(crate::oneshot::OneshotError::into_api)?;
+        Ok(parse_takeaways_reply(&reply))
+    }
+
+    pub async fn save_lessons(
+        &self,
+        id: &str,
+        takeaways: &[Takeaway],
+        reg: &Registry,
+    ) -> Result<Vec<crate::takeaways::Written>, ApiError> {
+        let work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        let session = first_session(&work, reg).await.ok_or_else(|| {
+            ApiError::unprocessable(
+                "No session from this work to choose where upgrades are written.",
+            )
+        })?;
+        crate::takeaways::save(&session, &self.home, takeaways).await
+    }
+
+    pub async fn merge_preview(
+        &self,
+        id: &str,
+        reg: &Registry,
+    ) -> Result<WorkMergePreview, ApiError> {
+        let work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        if work.status != WorkStatus::Done {
+            return Err(ApiError::unprocessable(
+                "Finish the work (every node frozen, gates accepted) before merging.",
+            ));
+        }
+        if work.merged_at.is_some() {
+            return Err(ApiError::unprocessable(
+                "Those branches were already merged into the base for this work.",
+            ));
+        }
+        build_merge_preview(&work, reg).await
+    }
+
+    pub async fn merge(&self, id: &str, reg: &Registry) -> Result<WorkMergeResult, ApiError> {
+        let preview = self.merge_preview(id, reg).await?;
+        if let Some(blocked) = &preview.blocked {
+            return Err(ApiError::unprocessable(blocked.clone()));
+        }
+        let mut merged = Vec::new();
+        for branch in &preview.branches {
+            if branch.commits.is_empty() {
+                continue;
+            }
+            let message = format!(
+                "Merge {} into {} (SyncAiDync work)",
+                branch.branch, preview.base
+            );
+            let outcome = git::run_timeout(
+                Path::new(&preview.repo),
+                &[
+                    "merge",
+                    "--no-ff",
+                    "--no-edit",
+                    "-m",
+                    &message,
+                    &branch.branch,
+                ],
+                std::time::Duration::from_secs(120),
+            )
+            .await;
+            match outcome {
+                Ok(_) => {
+                    let tip = git::rev_parse(Path::new(&preview.repo), "HEAD")
+                        .await
+                        .unwrap_or_default();
+                    merged.push(WorkMergedBranch {
+                        node: branch.node.clone(),
+                        branch: branch.branch.clone(),
+                        commit: tip.chars().take(12).collect(),
+                    });
+                }
+                Err(e) => {
+                    let _ = git::run(Path::new(&preview.repo), &["merge", "--abort"]).await;
+                    return Err(ApiError::unprocessable(format!(
+                        "Could not merge {}: {}. Any earlier merges in this batch were kept.",
+                        branch.branch, e.message
+                    )));
+                }
+            }
+        }
+        let at = now_ms();
+        let _op = self.op.lock().await;
+        if let Some(mut work) = self.get(id).await {
+            work.merged_at = Some(at);
+            work.updated_at = at;
+            self.store_publish(work).await;
+        }
+        Ok(WorkMergeResult {
+            repo: preview.repo,
+            base: preview.base,
+            merged,
+        })
+    }
+
+    /// When a work-linked session ends without meeting its goal, mark that node failed.
+    pub async fn on_session_ended(&self, session: &syncaidync_core::Session) {
+        let (Some(work_id), Some(node_id)) = (&session.work, &session.node) else {
+            return;
+        };
+        let goal_status = session.goal.as_ref().map(|g| g.status);
+        if matches!(
+            goal_status,
+            Some(syncaidync_core::GoalStatus::Met | syncaidync_core::GoalStatus::Dropped)
+        ) {
+            return;
+        }
+        let _op = self.op.lock().await;
+        let mut work = match self.get(work_id).await {
+            Some(w) => w,
+            None => return,
+        };
+        let current = work
+            .nodes
+            .iter()
+            .any(|n| n.id == *node_id && n.session.as_deref() == Some(session.id.as_str()));
+        if !current {
+            return;
+        }
+        let before = work.clone();
+        mark_node_failed(&mut work, node_id, now_ms());
+        if work != before {
+            self.store_publish(work).await;
+        }
+    }
+}
+
+async fn spawn_node(
+    home: &Path,
+    work: &Work,
+    node: &Node,
+    reg: &Arc<Registry>,
+) -> Result<String, ApiError> {
+    // The work id keeps two works with the same title apart.
+    let short: String = work.id.chars().filter(|c| *c != '-').take(6).collect();
+    let branch = format!("dync/{}-{short}/{}", slug(&work.title), node.id);
+    let workspace = match &work.workspace {
+        WorkWorkspace::Worktree { repo, base } => {
+            let base = base
+                .as_deref()
+                .filter(|b| !b.trim().is_empty())
+                .unwrap_or("HEAD");
+            let branch = free_branch(repo, &branch).await;
+            workspaces::create_worktree(home, repo, base, &branch)
+                .await
+                .map_err(workspace_api)?
+        }
+        WorkWorkspace::Folder { path } => {
+            // Git folders get an isolated worktree per node. Non-git folders share the path
+            // (prefer edges so nodes stay serial, or use New worktree for parallel isolation).
+            folder_workspace(home, path, &branch).await?
+        }
+        WorkWorkspace::Scratch => {
+            workspaces::create_scratch(home, &format!("{}-{}", work.id, node.id))
+                .map_err(workspace_api)?
+        }
+    };
+
+    let brief = if node.brief.is_empty() {
+        work.prompt.clone()
+    } else {
+        format!("{}\n\n{}", work.prompt, node.brief)
+    };
+    let mut goal = node.goal.clone();
+    ensure_goal_has_check(&mut goal);
+    let session = reg
+        .create_prepared(PreparedSession {
+            agent: node.fit.agent,
+            model: node.fit.model.clone(),
+            autonomy: work.autonomy,
+            title: Some(format!("{} · {}", work.title, node.title)),
+            prompt: Some(brief),
+            workspace,
+            pull: None,
+            goal: Some(goal),
+            work: Some(work.id.clone()),
+            node: Some(node.id.clone()),
+        })
+        .await
+        .map_err(CreateError::into_api)?;
+    Ok(session.id)
+}
+
+async fn folder_workspace(
+    home: &Path,
+    path: &str,
+    branch: &str,
+) -> Result<syncaidync_core::Workspace, ApiError> {
+    let root = workspaces::expand_tilde(path);
+    if !root.is_dir() {
+        return Err(ApiError::bad_request("That folder does not exist."));
+    }
+    if git::is_repo(&root).await {
+        let top = git::toplevel(&root)
+            .await
+            .map_err(|e| ApiError::unprocessable(e.message))?;
+        let base = match git::current_branch(&top).await {
+            Ok(b) if !b.trim().is_empty() => b,
+            _ => git::default_branch(&top)
+                .await
+                .unwrap_or_else(|_| "HEAD".into()),
+        };
+        let branch = free_branch(&top.to_string_lossy(), branch).await;
+        return workspaces::create_worktree(home, &top.to_string_lossy(), &base, &branch)
+            .await
+            .map_err(workspace_api);
+    }
+    workspaces::create_folder(path).await.map_err(workspace_api)
+}
+
+/// `branch`, or `branch-2`, `branch-3`… when a retried node's earlier branch is still there.
+async fn free_branch(repo: &str, branch: &str) -> String {
+    let root = workspaces::expand_tilde(repo);
+    let Ok(top) = git::toplevel(&root).await else {
+        return branch.to_string();
+    };
+    if !matches!(git::branch_exists(&top, branch).await, Ok(true)) {
+        return branch.to_string();
+    }
+    for n in 2..100 {
+        let next = format!("{branch}-{n}");
+        if !matches!(git::branch_exists(&top, &next).await, Ok(true)) {
+            return next;
+        }
+    }
+    branch.to_string()
+}
+
+/// SyncAiDync takeaway sections from note / everywhere / project files for the draft agent.
+async fn gather_lessons(home: &Path, workspace: &CreateWorkspace, agent: AgentId) -> String {
+    let user_home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"));
+    let repo = draft_repo_path(workspace).await;
+    let ctx = DestCtx {
+        home: user_home,
+        syncaidync_home: home.to_path_buf(),
+        repo: repo.clone(),
+        claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
+        codex_home: std::env::var_os("CODEX_HOME").map(PathBuf::from),
+        pi_coding_agent_dir: std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from),
+    };
+
+    let mut chunks: Vec<(String, String)> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+
+    let mut push_path = |label: &str, path: &Path| {
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let section = syncaidync_section(&text);
+        if section.is_empty() {
+            return;
+        }
+        let key = path.to_string_lossy().into_owned();
+        if !seen.insert(key) {
+            return;
+        }
+        chunks.push((label.to_string(), section));
+    };
+
+    push_path("note", &home.join("notes").join("everywhere.md"));
+    if let Some(path) = takeaway_destination(agent, "everywhere", &ctx) {
+        push_path("everywhere", Path::new(&path));
+    }
+    if let Some(repo) = &repo {
+        for name in ["AGENTS.md", "CLAUDE.local.md", "CLAUDE.md"] {
+            push_path("project", &repo.join(name));
+        }
+    }
+
+    if chunks.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::new();
+    for (label, body) in chunks {
+        if out.chars().count() >= MAX_LESSONS {
+            break;
+        }
+        out.push_str("# ");
+        out.push_str(&label);
+        out.push('\n');
+        out.push_str(&body);
+        if !body.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.chars().take(MAX_LESSONS).collect()
+}
+
+async fn draft_repo_path(workspace: &CreateWorkspace) -> Option<PathBuf> {
+    match workspace {
+        CreateWorkspace::Scratch {} => None,
+        CreateWorkspace::Worktree { repo, .. } => {
+            let root = workspaces::expand_tilde(repo);
+            if !root.is_dir() {
+                return None;
+            }
+            git::toplevel(&root).await.ok()
+        }
+        CreateWorkspace::Folder { path } => {
+            let root = workspaces::expand_tilde(path);
+            if !root.is_dir() {
+                return None;
+            }
+            git::toplevel(&root).await.ok()
+        }
+    }
+}
+
+/// Drafts often leave some criteria without checks. Fill those with a manual check so Start
+/// does not fail goal validation mid-spawn.
+fn ensure_goal_has_check(goal: &mut syncaidync_core::NewGoal) {
+    if goal.criteria.is_empty() {
+        return;
+    }
+    let mut next_id = goal.checks.len() + 1;
+    for k in goal.criteria.clone() {
+        if goal.checks.iter().any(|c| c.criterion == k.id) {
+            continue;
+        }
+        let title = {
+            let t = k.text.trim();
+            if t.is_empty() {
+                "Confirm the criterion holds".into()
+            } else {
+                let mut short: String = t.chars().take(72).collect();
+                if t.chars().count() > 72 {
+                    short.push('…');
+                }
+                short
+            }
+        };
+        goal.checks.push(syncaidync_core::goal::Check {
+            id: format!("c{next_id}"),
+            criterion: k.id,
+            title,
+            kind: syncaidync_core::goal::CheckKind::Manual,
+            stage: Default::default(),
+            command: None,
+            guards: Vec::new(),
+            timeout_s: syncaidync_core::goal::DEFAULT_TIMEOUT_S,
+            why: "No automated check was drafted for this criterion; tick when done.".into(),
+            done: false,
+            last: None,
+        });
+        next_id += 1;
+    }
+}
+
+/// The node's output fingerprint and changed paths. Paths are `None` when they cannot be known
+/// (a workspace without git), which prices the gate as cleanup rather than one-click.
+async fn fingerprint_session(session: &syncaidync_core::Session) -> (String, Option<Vec<String>>) {
+    let root = PathBuf::from(&session.workspace.path);
+    let tip = git::rev_parse(&root, "HEAD").await.ok();
+    let paths = match &session.workspace.base_commit {
+        Some(base_commit) => changes::gather_async(ChangeSource::Folder {
+            root: root.clone(),
+            base_commit: base_commit.clone(),
+            base_label: session
+                .workspace
+                .base
+                .clone()
+                .unwrap_or_else(|| base_commit.chars().take(7).collect()),
+        })
+        .await
+        .ok()
+        .map(|set| set.files.into_iter().map(|f| f.path).collect::<Vec<_>>()),
+        None => None,
+    };
+    let fingerprint = tip.unwrap_or_else(|| {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        let mut sorted = paths.clone().unwrap_or_default();
+        sorted.sort();
+        for p in &sorted {
+            h.update(p.as_bytes());
+            h.update([0]);
+        }
+        format!("{:x}", h.finalize())
+    });
+    (fingerprint, paths)
+}
+
+fn slug(title: &str) -> String {
+    let mut s: String = title
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while s.contains("--") {
+        s = s.replace("--", "-");
+    }
+    let s = s.trim_matches('-').chars().take(40).collect::<String>();
+    if s.is_empty() {
+        "work".into()
+    } else {
+        s
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn workspace_to_create(ws: &WorkWorkspace) -> CreateWorkspace {
+    match ws {
+        WorkWorkspace::Worktree { repo, base } => CreateWorkspace::Worktree {
+            repo: repo.clone(),
+            base: base.clone().unwrap_or_else(|| "HEAD".into()),
+            branch: "dync/draft".into(),
+        },
+        WorkWorkspace::Folder { path } => CreateWorkspace::Folder { path: path.clone() },
+        WorkWorkspace::Scratch => CreateWorkspace::Scratch {},
+    }
+}
+
+pub fn installed_agents() -> Vec<AgentId> {
+    [
+        AgentId::Claude,
+        AgentId::Codex,
+        AgentId::Pi,
+        AgentId::Cursor,
+    ]
+    .into_iter()
+    .filter(|a| crate::agents_discover::find_bin(*a).is_some())
+    .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkMergeBranch {
+    pub node: String,
+    pub branch: String,
+    pub commits: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkMergePreview {
+    pub repo: String,
+    pub base: String,
+    pub branches: Vec<WorkMergeBranch>,
+    pub blocked: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkMergedBranch {
+    pub node: String,
+    pub branch: String,
+    pub commit: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkMergeResult {
+    pub repo: String,
+    pub base: String,
+    pub merged: Vec<WorkMergedBranch>,
+}
+
+async fn first_session(work: &Work, reg: &Registry) -> Option<syncaidync_core::Session> {
+    for n in &work.nodes {
+        if let Some(sid) = &n.session {
+            if let Some(s) = reg.get(sid).await {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+async fn build_merge_preview(work: &Work, reg: &Registry) -> Result<WorkMergePreview, ApiError> {
+    let mut repo = None;
+    let mut base = None;
+    let mut branches = Vec::new();
+    for n in &work.nodes {
+        if n.status != NodeStatus::Frozen {
+            continue;
+        }
+        let Some(sid) = &n.session else {
+            continue;
+        };
+        let Some(session) = reg.get(sid).await else {
+            continue;
+        };
+        if session.workspace.kind != WorkspaceKind::Worktree {
+            continue;
+        }
+        let Some(r) = session.workspace.repo.clone() else {
+            continue;
+        };
+        let Some(branch) = session.workspace.branch.clone() else {
+            continue;
+        };
+        let b = session
+            .workspace
+            .base
+            .clone()
+            .unwrap_or_else(|| "main".into());
+        if repo.is_none() {
+            repo = Some(r.clone());
+            base = Some(b.clone());
+        } else if repo.as_deref() != Some(r.as_str()) {
+            return Ok(WorkMergePreview {
+                repo: r,
+                base: b,
+                branches: Vec::new(),
+                blocked: Some(
+                    "Nodes used more than one repository. Merge each branch in Git yourself."
+                        .into(),
+                ),
+            });
+        }
+        let commits = git::run(
+            Path::new(&r),
+            &["log", "--oneline", &format!("{}..{}", b, branch)],
+        )
+        .await
+        .map(|out| out.lines().take(20).map(str::to_string).collect::<Vec<_>>())
+        .unwrap_or_default();
+        branches.push(WorkMergeBranch {
+            node: n.id.clone(),
+            branch,
+            commits,
+        });
+    }
+    let (Some(repo), Some(base)) = (repo, base) else {
+        return Err(ApiError::unprocessable(
+            "No worktree branches to merge. Scratch and plain folders stay where they are.",
+        ));
+    };
+    let mut blocked = None;
+    if branches.is_empty() {
+        blocked = Some("No frozen worktree nodes to merge.".into());
+    } else if let Ok(cur) = git::current_branch(Path::new(&repo)).await {
+        if !cur.is_empty() && cur != base {
+            blocked = Some(format!(
+                "{repo} is on branch {cur}. Check out {base} there first."
+            ));
+        }
+    }
+    Ok(WorkMergePreview {
+        repo,
+        base,
+        branches,
+        blocked,
+    })
+}
+
+fn workspace_api(e: crate::workspaces::WorkspaceError) -> ApiError {
+    match e {
+        crate::workspaces::WorkspaceError::BadRequest(m) => ApiError::bad_request(m),
+        crate::workspaces::WorkspaceError::Conflict(m) => {
+            ApiError::new(hyper::StatusCode::CONFLICT, "conflict", m)
+        }
+        crate::workspaces::WorkspaceError::Unprocessable(m) => ApiError::unprocessable(m),
+        crate::workspaces::WorkspaceError::Internal(_) => ApiError::internal(),
+    }
+}

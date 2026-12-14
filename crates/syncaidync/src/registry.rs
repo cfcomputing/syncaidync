@@ -34,6 +34,8 @@ pub struct Registry {
     home: PathBuf,
     port: u16,
     saver: Saver<SessionsFile>,
+    /// The work graphs this server runs, told when a node's session ends or meets its goal.
+    works: std::sync::OnceLock<Weak<crate::works::Works>>,
 }
 
 struct Inner {
@@ -65,6 +67,9 @@ pub struct PreparedSession {
     pub prompt: Option<String>,
     pub workspace: Workspace,
     pub pull: Option<String>,
+    pub goal: Option<syncaidync_core::NewGoal>,
+    pub work: Option<String>,
+    pub node: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,6 +87,14 @@ pub enum CreateWorkspace {
 }
 
 impl Registry {
+    pub fn set_works(&self, works: &Arc<crate::works::Works>) {
+        let _ = self.works.set(Arc::downgrade(works));
+    }
+
+    pub fn works(&self) -> Option<Arc<crate::works::Works>> {
+        self.works.get().and_then(Weak::upgrade)
+    }
+
     pub async fn load(home: PathBuf, hub: Hub, port: u16) -> Arc<Self> {
         let path = home.join("sessions.json");
         let mut sessions = HashMap::new();
@@ -101,6 +114,7 @@ impl Registry {
         let saver = Saver::new(path);
         let reg = Arc::new_cyclic(|me| Self {
             me: me.clone(),
+            works: std::sync::OnceLock::new(),
             inner: Arc::new(Mutex::new(Inner {
                 sessions,
                 terminals: HashMap::new(),
@@ -311,6 +325,13 @@ impl Registry {
         self.ensure_agent(args.agent)?;
         let id = uuid_v4();
         let now = now_ms();
+        let goal = match args.goal {
+            Some(new) => Some(
+                syncaidync_core::goal::validate_new(new, now, 0.0)
+                    .map_err(CreateError::unprocessable)?,
+            ),
+            None => None,
+        };
         let mut session = Session::new(NewSession {
             id: id.clone(),
             agent: args.agent,
@@ -322,6 +343,33 @@ impl Registry {
             pull: args.pull,
             now_ms: now,
         });
+        session.work = args.work;
+        session.node = args.node;
+        if let Some(goal) = goal {
+            crate::goals::record_start_hashes(
+                &self.home,
+                &id,
+                &goal,
+                Path::new(&session.workspace.path),
+            )
+            .await
+            .map_err(CreateError::unprocessable)?;
+            let baseline = goal.status == syncaidync_core::GoalStatus::Baseline;
+            session.goal = Some(goal);
+            if baseline {
+                session.live = false;
+                {
+                    let mut g = self.inner.lock().await;
+                    g.sessions.insert(id.clone(), session.clone());
+                }
+                self.hub.publish("session", &session);
+                self.persist().await;
+                if let Some(reg) = self.me.upgrade() {
+                    tokio::spawn(crate::goals::baseline_then_start(reg, id.clone()));
+                }
+                return Ok(session);
+            }
+        }
         self.start_process(&mut session).await?;
         self.persist().await;
         Ok(session)
@@ -389,6 +437,9 @@ impl Registry {
         }
         mark_launching(&mut session, now_ms());
         self.start_process(&mut session).await?;
+        if let Some(works) = self.works() {
+            works.on_session_resumed(&session).await;
+        }
         self.persist().await;
         Ok(session)
     }
@@ -426,6 +477,9 @@ impl Registry {
         }
         drop(g);
         if changed {
+            if let Some(works) = self.works() {
+                works.on_session_ended(&session).await;
+            }
             self.persist().await;
         }
         Ok(session)
@@ -780,7 +834,7 @@ impl Registry {
     }
 
     async fn on_exit(&self, id: String, token: &str, code: Option<i32>) {
-        {
+        let ended = {
             let mut g = self.inner.lock().await;
             if g.signal_tokens.get(&id).map(String::as_str) != Some(token) {
                 return;
@@ -795,10 +849,14 @@ impl Registry {
                 return;
             }
             mark_ended(session, code, now_ms());
-            if let Some(g) = session.goal.as_mut() {
-                syncaidync_core::goal::pause_for_end(g);
+            if let Some(goal) = session.goal.as_mut() {
+                syncaidync_core::goal::pause_for_end(goal);
             }
             self.hub.publish("session", session);
+            session.clone()
+        };
+        if let Some(works) = self.works() {
+            works.on_session_ended(&ended).await;
         }
         self.persist().await;
     }

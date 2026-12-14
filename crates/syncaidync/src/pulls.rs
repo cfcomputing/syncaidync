@@ -427,6 +427,9 @@ impl Pulls {
 
         let created = reg
             .create_prepared(PreparedSession {
+                goal: None,
+                work: None,
+                node: None,
                 agent,
                 model,
                 autonomy,

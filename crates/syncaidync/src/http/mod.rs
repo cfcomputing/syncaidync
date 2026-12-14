@@ -36,6 +36,7 @@ pub struct AppState {
     pub registry: Option<Arc<Registry>>,
     pub reviews: Option<Arc<Reviews>>,
     pub pulls: Option<Arc<crate::pulls::Pulls>>,
+    pub works: Option<Arc<crate::works::Works>>,
     pub history: crate::discovery::History,
     pub links: crate::links::LinkCache,
     pub update: crate::update::UpdateCache,
@@ -51,6 +52,7 @@ impl AppState {
             registry: None,
             reviews: None,
             pulls: None,
+            works: None,
             history: Default::default(),
             links: Default::default(),
             update: Default::default(),
@@ -77,9 +79,15 @@ impl AppState {
         } else {
             Vec::new()
         };
+        let works = if let Some(w) = &self.works {
+            w.list().await
+        } else {
+            Vec::new()
+        };
         serde_json::json!({
             "sessions": sessions,
             "pulls": pulls,
+            "works": works,
         })
     }
 }
@@ -154,10 +162,14 @@ pub async fn serve(
         hub.clone(),
         config.roots.clone(),
     ));
+    let works = crate::works::Works::load(&config.home, hub.clone());
+    registry.set_works(&works);
+    works.set_registry(&registry);
     let mut app = AppState::new(config, hub);
     app.registry = Some(registry);
     app.reviews = Some(reviews);
     app.pulls = Some(pulls);
+    app.works = Some(works);
     app.set_bound_port(addr.port());
     let state = Arc::new(app);
 

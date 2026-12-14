@@ -1073,7 +1073,12 @@ const MAX_COMMIT_FILES: usize = 2000;
 pub fn spawn_finish(reg: &Arc<Registry>, id: &str) {
     let reg = reg.clone();
     let id = id.to_string();
-    tokio::spawn(async move { finish(reg, id).await });
+    tokio::spawn(async move {
+        if let Some(works) = reg.works() {
+            works.on_goal_met(reg.clone(), &id).await;
+        }
+        finish(reg, id).await;
+    });
 }
 
 async fn gather_changes(session: &Session) -> Option<syncaidync_core::ChangeSet> {

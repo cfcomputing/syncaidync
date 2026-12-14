@@ -24,6 +24,7 @@ pub mod reviews;
 pub mod store;
 pub mod takeaways;
 pub mod update;
+pub mod works;
 pub mod workspaces;
 
 use config::{Config, ConfigError};

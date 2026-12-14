@@ -164,6 +164,31 @@ async fn dispatch_api(
         (Method::POST, ["sessions", id, "takeaways", "save"]) => {
             api::takeaways::save(&state, id, req).await
         }
+        (Method::GET, ["works"]) => api::works::list(&state).await,
+        (Method::POST, ["works", "draft"]) => api::works::draft(&state, req).await,
+        (Method::POST, ["works"]) => api::works::create(&state, req).await,
+        (Method::GET, ["works", "settings"]) => api::works::settings_get(&state).await,
+        (Method::PUT, ["works", "settings"]) => api::works::settings_put(&state, req).await,
+        (Method::GET, ["works", id]) => api::works::get(&state, id).await,
+        (Method::POST, ["works", id, "accept"]) => api::works::accept(&state, id, req).await,
+        (Method::POST, ["works", id, "retry"]) => api::works::retry(&state, id, req).await,
+        (Method::POST, ["works", id, "drop"]) => api::works::drop_work(&state, id).await,
+        (Method::POST, ["works", id, "nodes"]) => api::works::add_node(&state, id, req).await,
+        (Method::POST, ["works", id, "nodes", "drop"]) => {
+            api::works::drop_node(&state, id, req).await
+        }
+        (Method::POST, ["works", id, "nodes", "deps"]) => {
+            api::works::set_node_deps(&state, id, req).await
+        }
+        (Method::POST, ["works", id, "lessons", "suggest"]) => {
+            api::works::lessons_suggest(&state, id, req).await
+        }
+        (Method::POST, ["works", id, "lessons", "save"]) => {
+            api::works::lessons_save(&state, id, req).await
+        }
+        (Method::GET, ["works", id, "merge"]) => api::works::merge_preview(&state, id).await,
+        (Method::POST, ["works", id, "merge"]) => api::works::merge(&state, id).await,
+        (Method::DELETE, ["works", id]) => api::works::delete(&state, id).await,
         (Method::POST, ["goals", "draft"]) => api::goals::draft(&state, req).await,
         (Method::GET, ["sessions", id, "goal"]) => api::goals::get(&state, id).await,
         (Method::POST, ["sessions", id, "goal", "run"]) => api::goals::run(&state, id).await,
