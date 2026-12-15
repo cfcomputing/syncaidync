@@ -25,6 +25,11 @@ export class DyncSettings extends DyncElement {
               <input type="checkbox" name="show_archived_sessions" />
               <span>Show archived sessions</span>
             </label>
+            <label class="row">
+              <input type="checkbox" name="show_work_sessions" />
+              <span>Show work sessions with the others</span>
+            </label>
+            <p class="muted sm">Off: a work’s sessions open from its node chips on the work card.</p>
           </fieldset>
 
           <fieldset>
@@ -178,6 +183,11 @@ export class DyncSettings extends DyncElement {
         window.dispatchEvent(new Event("dync-show-archived-sessions"));
         return;
       }
+      if (ev.target.name === "show_work_sessions") {
+        prefs.set("show-work-sessions", ev.target.checked);
+        window.dispatchEvent(new Event("dync-show-work-sessions"));
+        return;
+      }
       if (ev.target.name === "auto_accept_cleanup" || ev.target.name === "auto_merge_when_done") {
         this.#saveWorkSettings(form);
         return;
@@ -326,6 +336,7 @@ export class DyncSettings extends DyncElement {
   #hydrate() {
     const form = this.querySelector("[data-form]");
     form.elements.show_archived_sessions.checked = prefs.get("show-archived-sessions", false);
+    form.elements.show_work_sessions.checked = prefs.get("show-work-sessions", false);
     this.#loadWorkSettings(form);
     this.#loadLeadSettings(form);
     const a = prefs.get("alerts", DEFAULT_ALERTS) || DEFAULT_ALERTS;

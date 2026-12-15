@@ -193,6 +193,28 @@ impl Registry {
         Ok((snapshot, out))
     }
 
+    /// Make a session a work's node.
+    pub async fn set_work_link(&self, id: &str, work: &str, node: &str) -> Result<(), CreateError> {
+        let mut g = self.inner.lock().await;
+        let session = g
+            .sessions
+            .get_mut(id)
+            .ok_or_else(|| CreateError::not_found("No session with that id."))?;
+        if session.work.is_some() {
+            return Err(CreateError::conflict(
+                "This session is already part of a work.",
+            ));
+        }
+        session.work = Some(work.to_string());
+        session.node = Some(node.to_string());
+        session.updated_at = now_ms();
+        let snapshot = session.clone();
+        drop(g);
+        self.publish_session(&snapshot).await;
+        self.persist().await;
+        Ok(())
+    }
+
     pub async fn set_goal_running(&self, id: &str, check: Option<String>) {
         let _ = self
             .update_goal(id, |s| {

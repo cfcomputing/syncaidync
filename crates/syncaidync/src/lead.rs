@@ -434,6 +434,17 @@ impl Lead {
                     Err(e) => (Err(err(e)), refs),
                 }
             }
+            LeadAction::Adopt { session } => {
+                let mut refs = session_refs(state, session);
+                match works.adopt(session, reg.clone()).await {
+                    Ok(w) => {
+                        refs.work = Some(w.id);
+                        refs.node = Some("n1".into());
+                        (Ok(format!("now work “{}”", w.title)), refs)
+                    }
+                    Err(e) => (Err(err(e)), refs),
+                }
+            }
             LeadAction::AskUser { .. } => (Ok(String::new()), Refs::default()),
             LeadAction::Note { text, pinned } => {
                 match self

@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use serde::{Deserialize, Serialize};
 use syncaidync_core::{
-    accept_cleanup_gates, accept_gate, add_node, apply_fit, build_postmortem_prompt,
+    accept_cleanup_gates, accept_gate, add_node, adopt_session, apply_fit, build_postmortem_prompt,
     build_work_draft_prompt, drop_node, drop_work, freeze_node, mark_node_failed, mark_working,
     new_work, parse_takeaways_reply, parse_work_draft, resume_node, retry_node, set_node_deps,
     summarize_work, syncaidync_section, takeaway_destination, wants_auto_merge, AgentId, DestCtx,
@@ -378,6 +378,73 @@ impl Works {
             eprintln!("syncaidync: work spawn after freeze: {}", e.message);
         }
         self.store_publish(work).await;
+    }
+
+    /// Make a plain session into a one-node work. A met goal freezes the node at once.
+    pub async fn adopt(
+        self: &Arc<Self>,
+        session_id: &str,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        let session = reg
+            .get(session_id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No session with that id."))?;
+        let _op = self.op.lock().await;
+        let mut work =
+            adopt_session(uuid_v4(), &session, now_ms()).map_err(ApiError::unprocessable)?;
+        reg.set_work_link(session_id, &work.id, "n1")
+            .await
+            .map_err(|e| e.into_api())?;
+        let met = session
+            .goal
+            .as_ref()
+            .is_some_and(|g| g.status == syncaidync_core::GoalStatus::Met);
+        if met {
+            let (fingerprint, paths) = fingerprint_session(&session).await;
+            let _ = freeze_node(&mut work, "n1", fingerprint, paths, now_ms());
+        }
+        self.store_publish(work.clone()).await;
+        Ok(work)
+    }
+
+    /// Freeze a working node because you say it is done, then start what was waiting on it.
+    pub async fn freeze_by_hand(
+        self: &Arc<Self>,
+        id: &str,
+        node_id: &str,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        let node = work
+            .nodes
+            .iter()
+            .find(|n| n.id == node_id)
+            .ok_or_else(|| ApiError::not_found("No node with that id."))?;
+        if node.status != NodeStatus::Working {
+            return Err(ApiError::unprocessable(
+                "Only a working node can be frozen.",
+            ));
+        }
+        let session = match node.session.as_deref() {
+            Some(s) => reg.get(s).await,
+            None => None,
+        };
+        let (fingerprint, paths) = match &session {
+            Some(s) => fingerprint_session(s).await,
+            None => (String::new(), None),
+        };
+        freeze_node(&mut work, node_id, fingerprint, paths, now_ms())
+            .map_err(ApiError::unprocessable)?;
+        for e in self.spawn_ready(&mut work, &reg).await {
+            eprintln!("syncaidync: work spawn after freeze: {}", e.message);
+        }
+        self.store_publish(work.clone()).await;
+        Ok(work)
     }
 
     pub async fn accept(&self, id: &str, node: &str) -> Result<Work, ApiError> {

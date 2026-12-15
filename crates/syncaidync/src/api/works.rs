@@ -130,6 +130,24 @@ pub async fn retry(
     json_response(StatusCode::OK, &work)
 }
 
+pub async fn freeze(
+    state: &AppState,
+    id: &str,
+    req: Request<Incoming>,
+) -> ApiResult<Response<Body>> {
+    let body: RetryBody = read_json(req).await?;
+    let work = works(state)?
+        .freeze_by_hand(id, body.node.trim(), registry(state)?)
+        .await?;
+    json_response(StatusCode::OK, &work)
+}
+
+/// "Make it a work": a plain session becomes a one-node work.
+pub async fn adopt(state: &AppState, session: &str) -> ApiResult<Response<Body>> {
+    let work = works(state)?.adopt(session, registry(state)?).await?;
+    json_response(StatusCode::CREATED, &work)
+}
+
 pub async fn drop_work(state: &AppState, id: &str) -> ApiResult<Response<Body>> {
     let work = works(state)?
         .drop_work(id, registry(state)?.as_ref())

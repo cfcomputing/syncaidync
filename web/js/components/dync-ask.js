@@ -97,11 +97,19 @@ export class DyncAsk extends DyncElement {
     this.cleanup(store.subscribe(() => this.#paint()));
   }
 
-  open() {
+  /** @param {{ text?: string }} [opts] text to start the message with */
+  open(opts = {}) {
     const dialog = this.querySelector("dialog");
-    if (!dialog || dialog.open) return;
+    if (!dialog) return;
+    const box = this.querySelector("textarea");
+    if (opts.text && !box.value.trim()) {
+      box.value = opts.text;
+      this.querySelector("[data-send]").disabled = false;
+    }
+    if (dialog.open) return void box.focus();
     this.#paint(true);
-    openDialog(dialog, { focus: this.querySelector("textarea") });
+    openDialog(dialog, { focus: box });
+    queueMicrotask(() => box.setSelectionRange(box.value.length, box.value.length));
   }
 
   async #toggleFollow() {
@@ -201,14 +209,17 @@ if (typeof customElements !== "undefined" && !customElements.get("dync-ask")) {
   customElements.define("dync-ask", DyncAsk);
 }
 
-/** Open Ask the lead from anywhere. */
-export function openAsk() {
+/**
+ * Open Ask the lead from anywhere.
+ * @param {{ text?: string }} [opts]
+ */
+export function openAsk(opts) {
   let el = document.querySelector("dync-ask");
   if (!el) {
     el = document.createElement("dync-ask");
     document.body.appendChild(el);
   }
-  el.open();
+  el.open(opts);
 }
 
 /** How many questions from the lead wait for your answer. */

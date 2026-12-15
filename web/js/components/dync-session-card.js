@@ -13,6 +13,7 @@ import {
 import { needsYou } from "../lib/queue.js";
 import { sessionLinks } from "../lib/session-links.js";
 import { openMenuBelow } from "../lib/menu.js";
+import { adoptSession } from "./dync-work-group.js";
 import "./dync-terminal.js";
 import "./dync-goal-panel.js";
 
@@ -292,6 +293,7 @@ export class DyncSessionCard extends DyncElement {
     const s = this.#session;
     if (!s) return;
     const items = [
+      ...(!s.work && s.agent !== "shell" ? [{ id: "adopt", label: "Make it a work" }] : []),
       ...(s.live ? [{ id: "stop", label: "Stop" }] : []),
       ...(!s.live && !s.archived ? [{ id: "resume", label: "Resume" }] : []),
       ...(!s.live && s.state === "ended"
@@ -300,7 +302,8 @@ export class DyncSessionCard extends DyncElement {
       { id: "remove", label: "Remove", danger: true },
     ];
     openMenuBelow(anchor, items, (id) => {
-      if (id === "stop") this.#emit("dync-stop");
+      if (id === "adopt") adoptSession(s.id);
+      else if (id === "stop") this.#emit("dync-stop");
       else if (id === "resume") this.#emit("dync-resume");
       else if (id === "archive") this.#emit("dync-archive", { archived: !s.archived });
       else if (id === "remove") this.#emit("dync-remove");

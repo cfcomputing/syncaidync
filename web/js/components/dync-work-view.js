@@ -20,7 +20,7 @@ import {
 import { askConfirm } from "../lib/prompt.js";
 import { showToast } from "../lib/toast.js";
 import * as route from "../lib/route.js";
-import { acceptGate, dropWork, removeWork, retryNode, workAlertsHtml } from "./dync-work-group.js";
+import { acceptGate, dropWork, freezeNode, removeWork, retryNode, workAlertsHtml } from "./dync-work-group.js";
 import { absoluteTime } from "../lib/time.js";
 
 const KINDS = ["fix", "audit", "docs", "review", "other"];
@@ -206,6 +206,8 @@ export class DyncWorkView extends DyncElement {
     if (accept) return void acceptGate(w, accept.dataset.accept);
     const retry = ev.target.closest("[data-retry]");
     if (retry) return void retryNode(w, retry.dataset.retry);
+    const freeze = ev.target.closest("[data-freeze]");
+    if (freeze) return void freezeNode(w, freeze.dataset.freeze);
     const dropNode = ev.target.closest("[data-drop-node]");
     if (dropNode) return void this.#dropNode(dropNode.dataset.dropNode);
     const saveDeps = ev.target.closest("[data-save-deps]");
@@ -371,6 +373,7 @@ export class DyncWorkView extends DyncElement {
       <div class="work-detail-actions">
         ${n.session && s ? `<button type="button" class="sm" data-open-session="${escapeText(n.session)}">Open session</button>` : ""}
         ${!isPastWork(w) && nodeNeedsRetry(n) ? `<button type="button" class="ghost sm" data-retry="${escapeText(n.id)}">Retry</button>` : ""}
+        ${!isPastWork(w) && n.status === "working" ? `<button type="button" class="ghost sm" data-freeze="${escapeText(n.id)}" title="Mark this node done as it stands and freeze it">Freeze</button>` : ""}
         ${!isPastWork(w) && workTopologyEditable(w.status) && topologyEditable(n.status) ? `<button type="button" class="ghost sm" data-drop-node="${escapeText(n.id)}">Remove node</button>` : ""}
       </div>
     </section>`;

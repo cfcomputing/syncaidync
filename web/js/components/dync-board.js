@@ -143,6 +143,7 @@ export class DyncBoard extends DyncElement {
     });
 
     this.on(window, "dync-show-archived-sessions", () => this.update());
+    this.on(window, "dync-show-work-sessions", () => this.update());
 
     this.on(window, "dync-focus-session", (ev) => {
       const id = ev.detail?.id;
@@ -305,9 +306,15 @@ export class DyncBoard extends DyncElement {
     entry?.card?.focus?.();
   }
 
+  /** Sessions for the Sessions area. A work's sessions sit under its card instead. */
   #visibleSessions() {
     const showArchived = prefs.get("show-archived-sessions", false);
-    return [...store.sessions.values()].filter((session) => showArchived || !session.archived);
+    const showWork = prefs.get("show-work-sessions", false);
+    return [...store.sessions.values()].filter(
+      (session) =>
+        (showArchived || !session.archived) &&
+        (showWork || !session.work || !store.works.has(session.work)),
+    );
   }
 
   #computeLayout() {
@@ -478,6 +485,8 @@ export class DyncBoard extends DyncElement {
     const hasWorks = [...store.works.values()].some((w) => !isPastWork(w));
     if (empty) empty.hidden = sessions.length > 0 || hasWorks;
     if (canvas) canvas.hidden = sessions.length === 0;
+    const head = this.querySelector("[data-sessions-head]");
+    if (head) head.hidden = sessions.length === 0;
 
     const seen = new Set();
     for (const s of sessions) {

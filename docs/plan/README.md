@@ -70,7 +70,7 @@ was deferred.
 | WO-33 | Lead turn | [25](25-phase-15-lead.md) | 32 | server | done |
 | WO-34 | One entry point: Ask the lead | [25](25-phase-15-lead.md) | 33 | web | done |
 | WO-35 | Follow-ups from events | [25](25-phase-15-lead.md) | 33 | both | done |
-| WO-36 | Graph first: adopt sessions, graph in the workspace | [25](25-phase-15-lead.md) | 34 | both | todo |
+| WO-36 | Graph first: adopt sessions, graph in the workspace | [25](25-phase-15-lead.md) | 34 | both | done |
 
 ## What can run side by side
 

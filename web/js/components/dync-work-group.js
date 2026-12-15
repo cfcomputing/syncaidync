@@ -10,6 +10,8 @@ import {
 import { askConfirm } from "../lib/prompt.js";
 import { showToast } from "../lib/toast.js";
 import * as route from "../lib/route.js";
+import { store } from "../lib/store.js";
+import { needsYou } from "../lib/queue.js";
 
 const PATHS_SHOWN = 8;
 
@@ -78,6 +80,33 @@ export async function acceptGate(work, nodeId) {
   }
 }
 
+/** Freeze a working node because you say it is done. */
+export async function freezeNode(work, nodeId) {
+  const node = (work.nodes || []).find((n) => n.id === nodeId);
+  const ok = await askConfirm({
+    title: "Freeze this node?",
+    message: `${node?.title || nodeId} is marked done as it stands now. Nodes that wait on it start next.`,
+    confirmLabel: "Freeze",
+  });
+  if (!ok) return;
+  try {
+    await api.post(`/works/${work.id}/freeze`, { node: nodeId });
+  } catch (e) {
+    showToast(e instanceof ApiError ? e.message : "Could not freeze the node");
+  }
+}
+
+/** "Make it a work": a plain session becomes a one-node work. Opens the work. */
+export async function adoptSession(sessionId) {
+  try {
+    const work = await api.post(`/sessions/${encodeURIComponent(sessionId)}/adopt`);
+    showToast("Now a work with one node");
+    if (work?.id) route.go({ name: "work", id: work.id });
+  } catch (e) {
+    showToast(e instanceof ApiError ? e.message : "Could not make it a work");
+  }
+}
+
 export async function retryNode(work, nodeId) {
   try {
     await api.post(`/works/${work.id}/retry`, { node: nodeId });
@@ -128,9 +157,20 @@ export async function removeWork(work) {
 export class DyncWorkGroup extends DyncElement {
   #work = null;
 
+  #key = "";
+
+  /** Repaints when the work or one of its node sessions changed. */
   setWork(work) {
-    if (work === this.#work) return;
+    const sessions = (work?.nodes || [])
+      .map((n) => {
+        const s = n.session ? store.sessions.get(n.session) : null;
+        return s ? `${s.id}:${s.state}:${s.snoozed ? 1 : 0}:${s.goal?.status || ""}` : "";
+      })
+      .join("|");
+    const key = `${work?.id}|${work?.updated_at}|${sessions}`;
+    if (work === this.#work && key === this.#key) return;
     this.#work = work;
+    this.#key = key;
     this.#paint();
   }
 
@@ -151,6 +191,11 @@ export class DyncWorkGroup extends DyncElement {
       }
       if (ev.target.closest("[data-drop]")) {
         dropWork(w);
+        return;
+      }
+      const open = ev.target.closest("[data-open-session]");
+      if (open) {
+        route.go({ name: "session", id: open.dataset.openSession });
         return;
       }
       if (ev.target.closest("[data-open-work]")) {
@@ -176,10 +221,17 @@ export class DyncWorkGroup extends DyncElement {
       .map((n) => {
         const st = n.status || "waiting";
         const gate = (w.gates || []).some((g) => g.node === n.id);
-        return `<li class="wc-node" data-status="${escapeText(st)}"${gate ? " data-gate" : ""} title="${escapeText(`${n.title || n.id} · ${nodeStatusLabel(st)}${gate ? " · gate" : ""}`)}">
-          <span class="work-dot" data-status="${escapeText(gate ? "gate" : st)}"></span>
+        const session = n.session ? store.sessions.get(n.session) : null;
+        const waiting = !!session && needsYou(session) && !session.snoozed;
+        const hint = `${n.title || n.id} · ${nodeStatusLabel(st)}${gate ? " · gate" : ""}${waiting ? " · needs you" : ""}${session ? " · open its session" : ""}`;
+        const inner = `<span class="work-dot" data-status="${escapeText(gate ? "gate" : st)}"></span>
           <span class="wc-node-title">${escapeText(n.title || n.id)}</span>
-        </li>`;
+          ${waiting ? `<span class="wc-node-you" aria-hidden="true"></span>` : ""}`;
+        return `<li class="wc-node" data-status="${escapeText(st)}"${gate ? " data-gate" : ""}${waiting ? " data-needs-you" : ""}>${
+          session
+            ? `<button type="button" class="wc-node-btn" data-open-session="${escapeText(session.id)}" title="${escapeText(hint)}" aria-label="${escapeText(hint)}">${inner}</button>`
+            : `<span class="wc-node-btn" title="${escapeText(hint)}">${inner}</span>`
+        }</li>`;
       })
       .join("");
     root.innerHTML = `

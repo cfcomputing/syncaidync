@@ -282,6 +282,11 @@ enter"). Typing a reply with Return starts a new turn.
 
 ### 3.3 Cards and strips
 
+Sessions that belong to a work sit under that work: they leave the Sessions area, and each
+node chip on the work card opens its session, with a marker when it needs you. **Settings →
+Board → Show work sessions with the others** puts them back in the Sessions area. A plain
+agent session's **⋯** menu has **Make it a work**, which makes it a one-node work.
+
 Each session is a **card**:
 
 - Header: state dot and label, title (click to rename), agent and model, how long it has been in
@@ -413,6 +418,10 @@ Four tools, each in a panel:
 
 ### 5.4 Session tool
 
+- Work (for a work's session): the work's title and status, its nodes in dependency order with
+  this session marked and the others opening their sessions, the work's gates and retries,
+  **Freeze** for this node while it works, and the newest journal entries for the work with
+  **Ask the lead about this work**. For a plain agent session: **Make it a work**.
 - Facts: agent, model, autonomy, workspace path, branch and base, created, state history of the
   last few changes.
 - Links: the GitHub repo, the branch, and its pull request if one exists.

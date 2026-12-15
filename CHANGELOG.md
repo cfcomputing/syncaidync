@@ -15,6 +15,10 @@
 - **Follow-ups**: when a node fails or a node's agent asks a question, the lead takes a turn by
   itself, up to a cap per hour. Pause it from Ask; set the lead's agent, model, default
   workspace and cap in **Settings → Lead**.
+- **Graph first**: a work's sessions sit under its card on the board, where node chips open
+  them and show when they need you. **Make it a work** turns a plain session into a one-node
+  work (the lead can do it too), **Freeze** marks a working node done, and a node session's
+  Session tool shows its work: sibling nodes, gates, and the lead's entries.
 
 ## 0.1.5
 

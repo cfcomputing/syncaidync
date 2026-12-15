@@ -319,14 +319,35 @@ button.wh-title:hover:not(:disabled) {
 
 .wc-node {
   display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
   max-width: 14rem;
-  padding: 0.2rem 0.55rem 0.2rem 0.45rem;
   border: var(--border-width) solid var(--border);
   border-radius: 999px;
   background: color-mix(in srgb, var(--surface-2) 70%, transparent);
   font-size: 0.75rem;
+}
+.wc-node-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 0.2rem 0.55rem 0.2rem 0.45rem;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button.wc-node-btn:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+button.wc-node-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.wc-node[data-needs-you] { border-color: var(--warn); }
+.wc-node-you {
+  flex: none;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--warn);
 }
 .wc-node[data-status="waiting"] { color: var(--text-muted); }
 .wc-node[data-gate] { border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); }
@@ -763,3 +784,102 @@ button.wg-node[data-gate] {
 @media (max-width: 720px) {
   .work-draft-layout { grid-template-columns: 1fr; }
 }
+
+/* —— The work around a node session (Session tool) —— */
+dync-node-graph {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.ng-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.ng-work {
+  min-width: 0;
+  padding: 0.1rem 0.3rem;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ng-nodes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.ng-node {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+}
+.ng-node[aria-current="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.ng-node[data-needs-you] { border-color: var(--warn); }
+.ng-node[data-status="waiting"] .ng-title { color: var(--text-muted); }
+.ng-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.5rem;
+}
+.ng-title {
+  min-width: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-align: left;
+}
+button.ng-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  cursor: pointer;
+}
+button.ng-title:hover { color: var(--accent-ink); text-decoration: underline; }
+.ng-status,
+.ng-deps { font-size: 0.76rem; }
+.ng-journal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
+}
+.ng-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.ng-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+}
+.ng-entries li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+.ng-entry-text { flex: 1; min-width: 0; }
+.ng-entries time { font-size: 0.74rem; white-space: nowrap; }

@@ -242,7 +242,9 @@ export class DyncTopbar extends DyncElement {
       return;
     }
     const sessionId = id.startsWith("session:") ? id.slice(8) : id;
-    if (route.current().name === "board") {
+    const session = store.sessions.get(sessionId);
+    const onBoard = !session?.work || !store.works.has(session.work) || prefs.get("show-work-sessions", false);
+    if (route.current().name === "board" && onBoard) {
       this.#navigate({ name: "board" }, sessionId);
       return;
     }

@@ -7,6 +7,8 @@ import { sessionLinks } from "../lib/session-links.js";
 import { showToast } from "../lib/toast.js";
 import { openCloseOut } from "./dync-close-out.js";
 import "./dync-goal-panel.js";
+import "./dync-node-graph.js";
+import { adoptSession } from "./dync-work-group.js";
 
 const HISTORY_MAX = 8;
 const TOOLS_MAX = 20;
@@ -24,6 +26,7 @@ export class DyncToolSession extends DyncElement {
   #sending = false;
   #paintKey = "";
   #goalPanel = null;
+  #graphPanel = null;
 
   mount() {
     this.classList.add("tool", "tool-session");
@@ -87,6 +90,7 @@ export class DyncToolSession extends DyncElement {
       s.workspace?.base || "",
       s.workspace?.base_commit || "",
       s.goal ? 1 : 0,
+      s.work || "",
       usage.cost_usd ?? "",
       usage.context_pct ?? "",
       usage.tokens ?? "",
@@ -211,6 +215,15 @@ export class DyncToolSession extends DyncElement {
           <button type="button" class="primary sm" data-act="close-out">Close out</button>
         </header>
 
+        ${s.work ? html`<section class="sess-section sess-work">
+          <h3>Work</h3>
+          <div data-graph-slot></div>
+        </section>` : s.agent !== "shell" ? html`<section class="sess-section sess-adopt">
+          <h3>Work</h3>
+          <p class="muted sm">Not part of a work. Make it one so the lead can add nodes around it and follow up on it.</p>
+          <button type="button" class="ghost sm" data-act="adopt">Make it a work</button>
+        </section>` : ""}
+
         ${s.goal ? html`<section class="sess-section sess-goal">
           <h3>Goal</h3>
           <div data-goal-slot></div>
@@ -294,6 +307,15 @@ export class DyncToolSession extends DyncElement {
       slot.replaceWith(this.#goalPanel);
     }
 
+    const graphSlot = this.querySelector("[data-graph-slot]");
+    if (graphSlot) {
+      if (!this.#graphPanel) this.#graphPanel = document.createElement("dync-node-graph");
+      if (this.#graphPanel.getAttribute("session") !== s.id) {
+        this.#graphPanel.setAttribute("session", s.id);
+      }
+      graphSlot.replaceWith(this.#graphPanel);
+    }
+
     const toolsList = this.querySelector("[data-el=tools]");
     if (toolsList && toolsScroll) toolsList.scrollTop = toolsScroll;
 
@@ -320,6 +342,10 @@ export class DyncToolSession extends DyncElement {
       const id = this.#sessionId();
       if (id) openCloseOut(id);
     } else if (act === "send") this.#send();
+    else if (act === "adopt") {
+      const id = this.#sessionId();
+      if (id) adoptSession(id);
+    }
   }
 
   #onKey(ev) {

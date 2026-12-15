@@ -1,6 +1,6 @@
 # Phase 15: The lead
 
-**Status: agreed 2026-12-14.** Chris chose: the server-run lead (to be judged once it is real;
+**Status: agreed and built 2026-12-14 (WO-32 to WO-36).** Chosen: the server-run lead (to be judged once it is real;
 a long-running agent terminal stays the fallback), every new session goes through the lead,
 the words Lead and Journal, and the Journal (WO-32) first.
 
@@ -52,6 +52,7 @@ the board could already do:
 | `send { session, text }` | Types a follow-up into a session that is Ready for you |
 | `more { session, text }` | Keep working… on a met goal |
 | `retry { work, node }` | Retries a failed node |
+| `adopt { session }` | Makes a plain session a one-node work (added in WO-36) |
 | `ask_user { question }` | Puts a question in Your move instead of guessing |
 | `note { text, pinned? }` | Writes a note to its own journal |
 

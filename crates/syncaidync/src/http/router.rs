@@ -178,6 +178,8 @@ async fn dispatch_api(
         (Method::GET, ["works", id]) => api::works::get(&state, id).await,
         (Method::POST, ["works", id, "accept"]) => api::works::accept(&state, id, req).await,
         (Method::POST, ["works", id, "retry"]) => api::works::retry(&state, id, req).await,
+        (Method::POST, ["works", id, "freeze"]) => api::works::freeze(&state, id, req).await,
+        (Method::POST, ["sessions", id, "adopt"]) => api::works::adopt(&state, id).await,
         (Method::POST, ["works", id, "drop"]) => api::works::drop_work(&state, id).await,
         (Method::POST, ["works", id, "nodes"]) => api::works::add_node(&state, id, req).await,
         (Method::POST, ["works", id, "nodes", "drop"]) => {

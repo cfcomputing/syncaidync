@@ -851,3 +851,69 @@ async fn the_lead_follows_up_on_failures_and_questions_by_itself() {
         .unwrap();
     assert!(last_fail["turn"].is_null(), "{last_fail}");
 }
+
+#[tokio::test]
+async fn a_plain_session_becomes_a_work_and_you_can_freeze_its_node() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let (status, s) = ctx
+        .call(
+            "POST",
+            "/sessions",
+            Some(json!({ "agent": "claude", "prompt": "Tidy the docs",
+                         "title": "Tidy docs", "workspace": { "kind": "scratch" } })),
+        )
+        .await;
+    assert_eq!(status, 201, "{s}");
+    let sid = s["id"].as_str().unwrap().to_string();
+
+    let (status, work) = ctx
+        .call("POST", &format!("/sessions/{sid}/adopt"), None)
+        .await;
+    assert_eq!(status, 201, "{work}");
+    let id = work["id"].as_str().unwrap().to_string();
+    assert_eq!(work["title"], "Tidy docs");
+    assert_eq!(node_status(&work, "n1"), "working");
+    assert_eq!(node_session(&work, "n1"), sid);
+    let linked = ctx.reg().get(&sid).await.unwrap();
+    assert_eq!(linked.work.as_deref(), Some(id.as_str()));
+    assert_eq!(linked.node.as_deref(), Some("n1"));
+
+    let (status, _) = ctx
+        .call("POST", &format!("/sessions/{sid}/adopt"), None)
+        .await;
+    assert_eq!(status, 422);
+
+    let (status, w) = ctx
+        .call(
+            "POST",
+            &format!("/works/{id}/freeze"),
+            Some(json!({ "node": "n1" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{w}");
+    assert_eq!(node_status(&w, "n1"), "frozen");
+    let (status, _) = ctx
+        .call(
+            "POST",
+            &format!("/works/{id}/freeze"),
+            Some(json!({ "node": "n1" })),
+        )
+        .await;
+    assert_eq!(status, 422);
+
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    let texts = journal_texts(&lead);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t == "Work “Tidy docs” started with 1 node."),
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t == "Node “Tidy docs” met its goal and froze."),
+        "{texts:?}"
+    );
+}

@@ -1323,6 +1323,109 @@ pub fn new_work(
     Ok(work)
 }
 
+/// Make a plain session into a one-node work, with the session as its node. The session's goal
+/// comes along; without one, the node's goal is that you say it is done. A live session's node
+/// is working; an ended one's has failed (Retry starts it again).
+pub fn adopt_session(id: String, session: &crate::model::Session, at: u64) -> Result<Work, String> {
+    use crate::model::WorkspaceKind;
+    if session.work.is_some() {
+        return Err("This session is already part of a work.".into());
+    }
+    if session.agent == AgentId::Shell {
+        return Err("A shell session cannot become a work node; use an agent session.".into());
+    }
+    let title = {
+        let t = session.title.trim();
+        if t.is_empty() {
+            "Adopted session".to_string()
+        } else {
+            t.to_string()
+        }
+    };
+    let ws = &session.workspace;
+    let workspace = match ws.kind {
+        WorkspaceKind::Worktree => match &ws.repo {
+            Some(repo) => WorkWorkspace::Worktree {
+                repo: repo.clone(),
+                base: ws.base.clone(),
+            },
+            None => WorkWorkspace::Folder {
+                path: ws.path.clone(),
+            },
+        },
+        WorkspaceKind::Folder => WorkWorkspace::Folder {
+            path: ws.path.clone(),
+        },
+        WorkspaceKind::Scratch => WorkWorkspace::Scratch,
+    };
+    let goal = match &session.goal {
+        Some(g) => NewGoal {
+            text: g.text.clone(),
+            criteria: g.criteria.clone(),
+            checks: g.checks.clone(),
+            limits: g.limits.clone(),
+            baseline_on: g.baseline_on,
+            reviewer: g.reviewer.clone(),
+        },
+        None => NewGoal {
+            text: cut(&title, MAX_BRIEF),
+            criteria: vec![Criterion {
+                id: "k1".into(),
+                text: "You say it is done.".into(),
+            }],
+            checks: Vec::new(),
+            limits: Limits {
+                rounds: 3,
+                cost_usd: None,
+                minutes: None,
+            },
+            baseline_on: false,
+            reviewer: ReviewerConfig::default(),
+        },
+    };
+    let node = Node {
+        id: "n1".into(),
+        title: cut(&title, MAX_NODE_TITLE),
+        kind: NodeKind::Other,
+        brief: String::new(),
+        depends_on: Vec::new(),
+        fit: Fit {
+            agent: session.agent,
+            model: session.model.clone(),
+        },
+        goal,
+        session: Some(session.id.clone()),
+        status: if session.live {
+            NodeStatus::Working
+        } else {
+            NodeStatus::Failed
+        },
+        frozen: None,
+        gate: None,
+    };
+    let prompt = session
+        .prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .unwrap_or(&title);
+    let mut work = Work {
+        id,
+        title: cut(&title, MAX_WORK_TITLE),
+        prompt: cut(prompt, MAX_PROMPT),
+        status: WorkStatus::Running,
+        autonomy: session.autonomy,
+        workspace,
+        nodes: vec![node],
+        gates: Vec::new(),
+        merged_at: None,
+        created_at: at,
+        updated_at: at,
+    };
+    refresh_status(&mut work);
+    Ok(work)
+}
+
 fn cut(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
@@ -1764,5 +1867,76 @@ mod tests {
         retry_node(&mut work, "n1", 4).unwrap();
         assert_eq!(work.nodes[0].status, NodeStatus::Ready);
         assert!(work.nodes[0].session.is_none());
+    }
+}
+
+#[cfg(test)]
+mod adopt_tests {
+    use super::*;
+    use crate::model::{NewSession, Session, Workspace, WorkspaceKind};
+
+    fn plain(kind: WorkspaceKind, repo: Option<&str>) -> Session {
+        let mut s = Session::new(NewSession {
+            id: "s1".into(),
+            agent: AgentId::Codex,
+            model: Some("gpt".into()),
+            autonomy: false,
+            prompt: Some("  Fix the flaky test  ".into()),
+            title: Some("Flaky test".into()),
+            workspace: Workspace {
+                kind,
+                path: "/w/app-wt".into(),
+                repo: repo.map(String::from),
+                branch: Some("dync/x".into()),
+                base: Some("main".into()),
+                base_commit: None,
+                owned: true,
+            },
+            pull: None,
+            now_ms: 1000,
+        });
+        s.live = true;
+        s
+    }
+
+    #[test]
+    fn a_plain_session_becomes_a_one_node_work() {
+        let s = plain(WorkspaceKind::Worktree, Some("/w/app"));
+        let w = adopt_session("w1".into(), &s, 5).unwrap();
+        assert_eq!(w.title, "Flaky test");
+        assert_eq!(w.prompt, "Fix the flaky test");
+        assert_eq!(w.status, WorkStatus::Running);
+        assert_eq!(
+            w.workspace,
+            WorkWorkspace::Worktree {
+                repo: "/w/app".into(),
+                base: Some("main".into())
+            }
+        );
+        let n = &w.nodes[0];
+        assert_eq!(n.session.as_deref(), Some("s1"));
+        assert_eq!(n.status, NodeStatus::Working);
+        assert_eq!(n.fit.agent, AgentId::Codex);
+        assert_eq!(n.goal.criteria[0].text, "You say it is done.");
+    }
+
+    #[test]
+    fn adopt_refuses_shells_and_linked_sessions_and_fails_ended_ones() {
+        let mut s = plain(WorkspaceKind::Folder, None);
+        s.live = false;
+        let w = adopt_session("w1".into(), &s, 5).unwrap();
+        assert_eq!(w.nodes[0].status, NodeStatus::Failed);
+        assert_eq!(
+            w.workspace,
+            WorkWorkspace::Folder {
+                path: "/w/app-wt".into()
+            }
+        );
+        let mut linked = plain(WorkspaceKind::Scratch, None);
+        linked.work = Some("w0".into());
+        assert!(adopt_session("w1".into(), &linked, 5).is_err());
+        let mut shell = plain(WorkspaceKind::Scratch, None);
+        shell.agent = AgentId::Shell;
+        assert!(adopt_session("w1".into(), &shell, 5).is_err());
     }
 }

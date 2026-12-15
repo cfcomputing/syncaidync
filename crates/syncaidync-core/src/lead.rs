@@ -53,6 +53,8 @@ pub enum LeadAction {
     More { session: String, text: String },
     /// Start a failed node again.
     Retry { work: String, node: String },
+    /// Make a plain session a one-node work, so nodes can be added around it.
+    Adopt { session: String },
     /// Ask the person instead of guessing.
     AskUser { question: String },
     /// Write a note to the journal.
@@ -71,6 +73,7 @@ impl LeadAction {
             LeadAction::Send { .. } => "send",
             LeadAction::More { .. } => "more",
             LeadAction::Retry { .. } => "retry",
+            LeadAction::Adopt { .. } => "adopt",
             LeadAction::AskUser { .. } => "ask_user",
             LeadAction::Note { .. } => "note",
         }
@@ -195,6 +198,8 @@ pub fn build_turn_prompt(journal: &[&Entry], state: &LeadState, input: &str) -> 
          - Use send only for a session whose state is ready or blocked with a question, and \
          say exactly what the agent should do next.\n\
          - Use more only for a session whose goal is met, to ask for further work.\n\
+         - When the person means a plain session (one with no work in STATE), adopt it first; \
+         in a later turn you can add nodes to the work it becomes.\n\
          - Retry only failed nodes. Ask the person (ask_user) instead of guessing when the \
          message is unclear or a decision is theirs.\n\
          - Write a note when you learn something worth keeping: preferences, decisions, \
@@ -212,6 +217,7 @@ pub fn build_turn_prompt(journal: &[&Entry], state: &LeadState, input: &str) -> 
          {\"type\":\"send\",\"session\":\"<session id>\",\"text\":\"…\"}\n\
          {\"type\":\"more\",\"session\":\"<session id>\",\"text\":\"…\"}\n\
          {\"type\":\"retry\",\"work\":\"<work id>\",\"node\":\"<node id>\"}\n\
+         {\"type\":\"adopt\",\"session\":\"<session id>\"}\n\
          {\"type\":\"ask_user\",\"question\":\"…\"}\n\
          {\"type\":\"note\",\"text\":\"…\",\"pinned\":false}\n\
          workspace is one of {\"kind\":\"worktree\",\"repo\":\"~/code/app\",\"base\":\"main\"} \
@@ -347,6 +353,13 @@ pub fn validate_action(
             }
             Ok(())
         }
+        LeadAction::Adopt { session } => {
+            let s = state.session(session).ok_or("No session with that id.")?;
+            if s.work.is_some() {
+                return Err(format!("Session “{}” is already part of a work.", s.title));
+            }
+            Ok(())
+        }
         LeadAction::AskUser { question } => nonempty("The question", question, MAX_REPLY),
         LeadAction::Note { text, .. } => nonempty("The note", text, crate::journal::MAX_ENTRY_TEXT),
     }
@@ -434,6 +447,7 @@ pub fn action_summary(action: &LeadAction, outcome: Result<&str, &str>) -> Strin
             text.chars().take(160).collect::<String>()
         ),
         LeadAction::Retry { node, .. } => format!("Retry node {node}"),
+        LeadAction::Adopt { .. } => "Make a session a work".to_string(),
         LeadAction::AskUser { question } => question.trim().to_string(),
         LeadAction::Note { text, .. } => format!("Noted: {text}"),
     };
@@ -652,6 +666,14 @@ mod tests {
         assert!(ok(LeadAction::More {
             session: "s3".into(),
             text: "x".into()
+        })
+        .is_err());
+        assert!(ok(LeadAction::Adopt {
+            session: "s3".into()
+        })
+        .is_ok());
+        assert!(ok(LeadAction::Adopt {
+            session: "s1".into()
         })
         .is_err());
         let add = |deps: Vec<&str>, agent| LeadAction::AddNode {

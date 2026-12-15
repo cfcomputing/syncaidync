@@ -669,6 +669,7 @@ the board:
 | `send { session, text }` | session live and Ready, or Blocked on a question | Type the text and submit |
 | `more { session, text }` | session live with a met goal | Keep working… |
 | `retry { work, node }` | node failed | Retry |
+| `adopt { session }` | session has no work | Make it a work (§7.13) |
 | `ask_user { question }` | non-empty | Nothing; recorded |
 | `note { text, pinned? }` | 1–4000 chars | A `note` entry |
 
@@ -692,6 +693,16 @@ The triggering entry gets the new turn's id. The turn's input says no one wrote 
 agent's own words, and asks the lead to answer from the journal or ask you. At most
 `max_auto_turns_per_hour` such turns run per rolling hour; past that, one `event` entry per
 hour says a follow-up was skipped. Failures found by the startup check never start one.
+
+### 7.13 Adopting a session
+
+`POST /sessions/{id}/adopt` makes a plain agent session (not a shell, not in a work) into a
+work with one node `n1` whose `session` is that session; the session gets `work` and `node`.
+Title and prompt come from the session; the workspace maps worktree → `worktree { repo, base }`
+(folder when the repo is unknown), folder → `folder`, scratch → `scratch`; fit is the
+session's agent and model. The session's goal becomes the node's goal; without one the goal is
+the title with the criterion "You say it is done." A live session's node is working (already
+met: frozen at once), an ended one's failed. Nothing is spawned.
 
 ## 8. HTTP API
 
@@ -775,6 +786,8 @@ All goal routes on a session without a goal → 404.
 | `GET /works/{id}` | | Work |
 | `POST /works/{id}/accept` | `{ node }` | Work; accepts that node's pending gate; may unlock `done` |
 | `POST /works/{id}/retry` | `{ node }` | Work; failed node → waiting/ready and spawn again |
+| `POST /works/{id}/freeze` | `{ node }` | Work; a working node frozen because you say it is done, then ready nodes start (422 if not working) |
+| `POST /sessions/{id}/adopt` | | 201 Work: the plain session as node `n1` of a new work (§7.13) |
 | `POST /works/{id}/nodes` | `{ node }` | Work; add a waiting node to a running/gated/done work; may spawn |
 | `POST /works/{id}/nodes/drop` | `{ node }` | Work; drop a waiting/ready/failed node (not working/frozen) |
 | `POST /works/{id}/nodes/deps` | `{ node, depends_on }` | Work; rewire edges for a waiting/ready/failed node |
