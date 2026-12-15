@@ -883,3 +883,78 @@ button.ng-title:hover { color: var(--accent-ink); text-decoration: underline; }
 }
 .ng-entry-text { flex: 1; min-width: 0; }
 .ng-entries time { font-size: 0.74rem; white-space: nowrap; }
+
+/* —— Work view: the selected node's terminal under the graph —— */
+.work-view-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.work-view-center > .work-view-main {
+  flex: 1 1 auto;
+  min-height: 6rem;
+}
+.work-term {
+  --term-frac: 0.42;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 calc(var(--term-frac) * 100%);
+  min-height: 0;
+  border-top: var(--border-width) solid var(--border);
+  background: var(--glass-strong);
+}
+.work-term.is-closed { flex: none; }
+.work-term-grip {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 8px;
+  cursor: row-resize;
+  z-index: 2;
+}
+.work-term.is-closed .work-term-grip { display: none; }
+.work-term-grip:hover,
+.work-term-grip:focus-visible {
+  outline: none;
+  background: linear-gradient(transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
+}
+.work-term-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.4rem 0.75rem;
+}
+.work-term-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+.work-term-actions {
+  display: inline-flex;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+.work-term-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 0 0.6rem 0.6rem;
+}
+.work-term.is-closed .work-term-body { display: none; }
+.work-term-body > dync-terminal {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.work-term-body > [hidden] { display: none; }
+.work-term-empty {
+  margin: auto;
+  font-size: 0.88rem;
+}

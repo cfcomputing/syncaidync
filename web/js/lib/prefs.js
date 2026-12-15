@@ -8,6 +8,10 @@ const validators = {
   "show-archived-sessions": (v) => (typeof v === "boolean" ? v : null),
   "show-work-sessions": (v) => (typeof v === "boolean" ? v : null),
   "work-history-open": (v) => (typeof v === "boolean" ? v : null),
+  "work-terminal": (v) =>
+    v && typeof v === "object" && typeof v.open === "boolean" && Number.isFinite(v.frac)
+      ? { open: v.open, frac: Math.min(0.8, Math.max(0.2, v.frac)) }
+      : null,
   "theme-cycle": (v) => (typeof v === "boolean" ? v : null),
   alerts: (v) =>
     v &&

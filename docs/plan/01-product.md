@@ -202,8 +202,10 @@ Fit is clamped by SyncAiDync, not left to the model alone:
 
 A work appears as a compact card above Sessions: title, status, node chips, and Accept / Retry
 for gates. **Open** (or the card) goes to a full work view — wide graph, side detail, Edit
-graph, Compile lessons, Merge — like opening a session workspace. Opening a node with a
-session opens that session. Sessions started from a work show which work and node they belong
+graph, Compile lessons, Merge — like opening a session workspace. Under the graph, the
+selected node's terminal runs live, and you can type into it; picking another node switches
+it. Drag the line above it to resize, or **Hide terminal**; both are remembered. A node that has
+not started says so there. Opening a node with a session opens that session. Sessions started from a work show which work and node they belong
 to in the Session tool.
 
 ### 2.5 Journal

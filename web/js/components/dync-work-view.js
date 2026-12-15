@@ -22,11 +22,14 @@ import { showToast } from "../lib/toast.js";
 import * as route from "../lib/route.js";
 import { acceptGate, dropWork, freezeNode, removeWork, retryNode, workAlertsHtml } from "./dync-work-group.js";
 import { absoluteTime } from "../lib/time.js";
+import * as prefs from "../lib/prefs.js";
+import "./dync-terminal.js";
 
 const KINDS = ["fix", "audit", "docs", "review", "other"];
 const NODE_W = 208;
 const NODE_H = 88;
 const ARROWS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+const TERM_DEFAULT = { open: true, frac: 0.42 };
 
 /** Full work surface: the graph on the left, gates and node detail on the right. */
 export class DyncWorkView extends DyncElement {
@@ -42,6 +45,9 @@ export class DyncWorkView extends DyncElement {
   #editOpen = false;
   /** Node positions from the last graph paint, for arrow-key moves. */
   #positions = {};
+  /** The terminal pane under the graph: shown or not, and its share of the height. */
+  #termPrefs = { ...TERM_DEFAULT };
+  #termKey = "";
 
   mount() {
     this.#workId = this.getAttribute("work-id") || "";
@@ -49,7 +55,26 @@ export class DyncWorkView extends DyncElement {
       html`<div class="work-view">
         <header class="work-view-bar" data-bar></header>
         <div class="work-view-body" data-body>
-          <div class="work-view-main" data-main></div>
+          <div class="work-view-center" data-center>
+            <div class="work-view-main" data-main></div>
+            <section class="work-term" data-term aria-label="Selected node's terminal">
+              <div class="work-term-grip" data-term-grip role="separator" aria-orientation="horizontal"
+                aria-label="Resize the terminal" tabindex="0"></div>
+              <header class="work-term-head">
+                <span class="work-dot" data-term-dot aria-hidden="true"></span>
+                <span class="work-term-title" data-term-title></span>
+                <span class="muted sm" data-term-state></span>
+                <span class="work-term-actions">
+                  <button type="button" class="ghost sm" data-term-open hidden>Open session</button>
+                  <button type="button" class="ghost sm" data-term-toggle aria-expanded="true">Hide terminal</button>
+                </span>
+              </header>
+              <div class="work-term-body" data-term-body>
+                <dync-terminal mode="edit" data-term-el></dync-terminal>
+                <p class="work-term-empty muted" data-term-empty hidden></p>
+              </div>
+            </section>
+          </div>
           <aside class="work-view-side">
             <div data-alerts></div>
             <div data-detail></div>
@@ -65,6 +90,8 @@ export class DyncWorkView extends DyncElement {
     );
     this.on(this, "click", (ev) => this.#onClick(ev));
     this.on(this, "keydown", (ev) => this.#onGraphKey(ev));
+    this.#termPrefs = prefs.get("work-terminal", TERM_DEFAULT) || { ...TERM_DEFAULT };
+    this.#bindTerminalPane();
     this.cleanup(store.subscribe(() => this.#sync()));
     this.#sync();
   }
@@ -128,6 +155,82 @@ export class DyncWorkView extends DyncElement {
       this.#session = session;
       this.#paintDetail();
     }
+    this.#paintTerminal();
+  }
+
+  #bindTerminalPane() {
+    const pane = this.querySelector("[data-term]");
+    this.on(this.querySelector("[data-term-toggle]"), "click", () => {
+      this.#termPrefs = { ...this.#termPrefs, open: !this.#termPrefs.open };
+      prefs.set("work-terminal", this.#termPrefs);
+      this.#termKey = "";
+      this.#paintTerminal();
+    });
+    this.on(this.querySelector("[data-term-open]"), "click", () => {
+      const sid = this.#selected()?.session;
+      if (sid) route.go({ name: "session", id: sid });
+    });
+    const grip = this.querySelector("[data-term-grip]");
+    const setFrac = (frac) => {
+      this.#termPrefs = { ...this.#termPrefs, frac: Math.min(0.8, Math.max(0.2, frac)) };
+      pane.style.setProperty("--term-frac", String(this.#termPrefs.frac));
+    };
+    this.on(grip, "pointerdown", (ev) => {
+      if (!this.#termPrefs.open) return;
+      ev.preventDefault();
+      grip.setPointerCapture(ev.pointerId);
+      const center = this.querySelector("[data-center]").getBoundingClientRect();
+      const move = (e) => setFrac((center.bottom - e.clientY) / center.height);
+      const up = () => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+        grip.removeEventListener("pointercancel", up);
+        prefs.set("work-terminal", this.#termPrefs);
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+      grip.addEventListener("pointercancel", up);
+    });
+    this.on(grip, "keydown", (ev) => {
+      if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
+      ev.preventDefault();
+      setFrac(this.#termPrefs.frac + (ev.key === "ArrowUp" ? 0.05 : -0.05));
+      prefs.set("work-terminal", this.#termPrefs);
+    });
+    pane.style.setProperty("--term-frac", String(this.#termPrefs.frac));
+  }
+
+  /** The selected node's session, live, under the graph. */
+  #paintTerminal() {
+    const pane = this.querySelector("[data-term]");
+    if (!pane) return;
+    const n = this.#selected();
+    const s = n?.session ? store.sessions.get(n.session) || null : null;
+    const open = this.#termPrefs.open;
+    const key = `${n?.id}|${n?.status}|${s?.id}|${s?.state}|${s?.live}|${open}`;
+    if (key === this.#termKey) return;
+    this.#termKey = key;
+    pane.classList.toggle("is-closed", !open);
+    const toggle = this.querySelector("[data-term-toggle]");
+    toggle.textContent = open ? "Hide terminal" : "Show terminal";
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    this.querySelector("[data-term-title]").textContent = n ? n.title || n.id : "No node selected";
+    this.querySelector("[data-term-dot]").dataset.status = n?.status || "waiting";
+    this.querySelector("[data-term-state]").textContent = s ? stateLabel(s) : "";
+    this.querySelector("[data-term-open]").hidden = !s;
+    const term = this.querySelector("[data-term-el]");
+    const empty = this.querySelector("[data-term-empty]");
+    term.hidden = !s || !open;
+    empty.hidden = !!s || !open;
+    if (!s) {
+      empty.textContent = !n
+        ? "Pick a node to see its terminal."
+        : n.status === "waiting" || n.status === "ready"
+          ? "This node has not started yet. Its terminal shows here once it does."
+          : "This node has no session.";
+      return;
+    }
+    if (open && term.getAttribute("session") !== s.id) term.setAttribute("session", s.id);
   }
 
   #select(id) {
@@ -143,6 +246,7 @@ export class DyncWorkView extends DyncElement {
       else el.removeAttribute("aria-current");
     }
     this.#paintDetail();
+    this.#paintTerminal();
   }
 
   /** Arrows move along the graph, Home/End jump to its ends, Alt+Enter opens the session. */
