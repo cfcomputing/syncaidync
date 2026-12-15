@@ -8,6 +8,9 @@ import {
   neighborNode,
   nodeNeedsRetry,
   nodeReadingOrder,
+  isPastWork,
+  pastWorks,
+  workEndedAt,
   strictestGate,
   gatedWorks,
   layoutDraftGraph,
@@ -159,4 +162,19 @@ test("arrow keys move to the nearest node that way, by layout", () => {
   assert.equal(neighborNode(p, "n3", "right"), null);
   assert.equal(neighborNode(p, "missing", "down"), null);
   assert.deepEqual(nodeReadingOrder(p), ["n1", "n2", "n3", "n4"]);
+});
+
+test("dropped and merged works go to history, newest first", () => {
+  const works = new Map([
+    ["a", { id: "a", status: "running", updated_at: 50 }],
+    ["b", { id: "b", status: "dropped", updated_at: 20 }],
+    ["c", { id: "c", status: "done", merged_at: 30, updated_at: 30 }],
+    ["d", { id: "d", status: "done", merged_at: null, updated_at: 40 }],
+  ]);
+  assert.equal(isPastWork(works.get("a")), false);
+  assert.equal(isPastWork(works.get("d")), false);
+  assert.equal(isPastWork(works.get("b")), true);
+  assert.equal(workEndedAt(works.get("c")), 30);
+  assert.deepEqual(pastWorks(works).map((w) => w.id), ["c", "b"]);
+  assert.deepEqual(pastWorks([]), []);
 });

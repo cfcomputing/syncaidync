@@ -191,6 +191,11 @@ Fit is clamped by SyncAiDync, not left to the model alone:
   that gates are the blocker; it is **done** only when every node is frozen or dropped and every
   gate is accepted. **Drop work** drops unfinished nodes (their goals) and marks the work
   dropped.
+- Dropped and merged works leave the board's Works list for **History**, a fold under it
+  (closed by default, newest first). Each row shows the title, Dropped or Merged, when, and how
+  many nodes froze. **Open** shows the work read-only (every node, including dropped ones; no
+  gates, retries, or edits). **Remove** takes it out of history; its sessions, branches, and
+  files stay.
 
 #### On the board
 

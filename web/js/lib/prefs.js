@@ -6,6 +6,7 @@ const validators = {
   appearance: (v) => (v === "auto" || v === "day" || v === "night" ? v : null),
   theme: (v) => (typeof v === "string" && v.length > 0 ? v : null),
   "show-archived-sessions": (v) => (typeof v === "boolean" ? v : null),
+  "work-history-open": (v) => (typeof v === "boolean" ? v : null),
   "theme-cycle": (v) => (typeof v === "boolean" ? v : null),
   alerts: (v) =>
     v &&

@@ -314,3 +314,20 @@ export function nodeReadingOrder(positions) {
     .sort(([, a], [, b]) => a.y - b.y || a.x - b.x)
     .map(([id]) => id);
 }
+
+/** A dropped or merged work: it leaves the board for the history list. */
+export function isPastWork(work) {
+  return !!work && (work.status === "dropped" || !!work.merged_at);
+}
+
+/** When a past work ended: its merge, else its last change. */
+export function workEndedAt(work) {
+  return work?.merged_at || work?.updated_at || work?.created_at || 0;
+}
+
+/** Past works, most recently ended first. */
+export function pastWorks(works) {
+  return [...(works?.values?.() || works || [])]
+    .filter(isPastWork)
+    .sort((a, b) => workEndedAt(b) - workEndedAt(a));
+}

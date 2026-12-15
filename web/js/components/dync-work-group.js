@@ -106,6 +106,24 @@ export async function dropWork(work) {
   }
 }
 
+/** @returns {Promise<boolean>} true when the work record was removed */
+export async function removeWork(work) {
+  const ok = await askConfirm({
+    title: "Remove from history?",
+    message: `${work.title || "This work"} leaves the history list. Its sessions, branches, and files stay as they are.`,
+    confirmLabel: "Remove",
+    danger: true,
+  });
+  if (!ok) return false;
+  try {
+    await api.del(`/works/${work.id}`);
+    return true;
+  } catch (e) {
+    showToast(e instanceof ApiError ? e.message : "Could not remove the work");
+    return false;
+  }
+}
+
 /** Compact work card on the board; Open (or the title) goes to the full work view. */
 export class DyncWorkGroup extends DyncElement {
   #work = null;

@@ -4,6 +4,7 @@ import { store } from "../lib/store.js";
 import { stateLabel } from "../lib/labels.js";
 import {
   gateClassLabel,
+  isPastWork,
   layoutDraftGraph,
   neighborNode,
   nodeCounts,
@@ -17,7 +18,8 @@ import {
 import { askConfirm } from "../lib/prompt.js";
 import { showToast } from "../lib/toast.js";
 import * as route from "../lib/route.js";
-import { acceptGate, dropWork, retryNode, workAlertsHtml } from "./dync-work-group.js";
+import { acceptGate, dropWork, removeWork, retryNode, workAlertsHtml } from "./dync-work-group.js";
+import { absoluteTime } from "../lib/time.js";
 
 const KINDS = ["fix", "audit", "docs", "review", "other"];
 const NODE_W = 208;
@@ -79,6 +81,12 @@ export class DyncWorkView extends DyncElement {
     this.#sync();
   }
 
+  /** A past work shows every node it had; a live one hides dropped nodes. */
+  #shownNodes(work = this.#work) {
+    const nodes = work?.nodes || [];
+    return isPastWork(work) ? nodes : nodes.filter((n) => n.status !== "dropped");
+  }
+
   #selected() {
     return (this.#work?.nodes || []).find((n) => n.id === this.#selectedId) || null;
   }
@@ -89,7 +97,7 @@ export class DyncWorkView extends DyncElement {
     const gone = this.querySelector("[data-gone]");
     const body = this.querySelector("[data-body]");
     if (!gone || !body) return;
-    if (!work || work.status === "dropped") {
+    if (!work) {
       this.#work = null;
       gone.hidden = false;
       body.hidden = true;
@@ -101,7 +109,7 @@ export class DyncWorkView extends DyncElement {
     const workChanged = work !== this.#work;
     this.#work = work;
     if (workChanged) {
-      const live = (work.nodes || []).filter((n) => n.status !== "dropped");
+      const live = this.#shownNodes(work);
       if (!live.some((n) => n.id === this.#selectedId)) {
         // Open on the node that needs you, else the first one.
         const gate = (work.gates || [])[0]?.node;
@@ -184,6 +192,10 @@ export class DyncWorkView extends DyncElement {
     if (action === "lessons") return void this.#lessons();
     if (action === "save-lessons") return void this.#saveLessons();
     if (action === "merge") return void this.#merge();
+    if (action === "remove") {
+      removeWork(w).then((removed) => removed && route.go({ name: "board" }));
+      return;
+    }
     if (action === "drop") {
       dropWork(w).then((dropped) => dropped && route.go({ name: "board" }));
       return;
@@ -211,21 +223,27 @@ export class DyncWorkView extends DyncElement {
     const w = this.#work;
     if (!bar || !w) return;
     const counts = nodeCounts(w);
-    const canEdit = workTopologyEditable(w.status);
+    const past = isPastWork(w);
+    const canEdit = !past && workTopologyEditable(w.status);
     const done = w.status === "done";
+    const endedAt = w.merged_at || w.updated_at;
+    const ended = past
+      ? `<span class="muted sm" title="${escapeText(absoluteTime(endedAt))}">${w.merged_at ? "Merged" : "Dropped"} ${escapeText(absoluteTime(endedAt))}</span>`
+      : "";
     bar.innerHTML = `
       <button type="button" class="ghost sm" data-action="back">← Board</button>
       <div class="work-view-heading">
         <h1 title="${escapeText(w.title || "Work")}">${escapeText(w.title || "Work")}</h1>
         <span class="work-badge" data-status="${escapeText(w.status)}">${escapeText(workStatusLabel(w.status))}</span>
         ${w.merged_at ? `<span class="work-badge" data-status="merged">Merged</span>` : ""}
-        <span class="muted sm">${counts.frozen} of ${counts.total} frozen</span>
+        <span class="muted sm">${past ? (w.nodes || []).filter((n) => n.status === "frozen").length : counts.frozen} of ${past ? (w.nodes || []).length : counts.total} frozen</span>
+        ${ended}
       </div>
       <div class="work-view-actions">
         ${canEdit ? `<button type="button" class="ghost sm" data-action="edit" aria-pressed="${this.#editOpen}">${this.#editOpen ? "Done editing" : "Edit graph"}</button>` : ""}
         <button type="button" class="ghost sm" data-action="lessons">Compile lessons</button>
         ${done && !w.merged_at && w.workspace?.kind !== "scratch" ? `<button type="button" class="sm" data-action="merge">Merge into base…</button>` : ""}
-        <button type="button" class="ghost sm" data-action="drop">Drop work</button>
+        ${past ? `<button type="button" class="ghost sm" data-action="remove">Remove from history</button>` : `<button type="button" class="ghost sm" data-action="drop">Drop work</button>`}
       </div>`;
   }
 
@@ -233,7 +251,7 @@ export class DyncWorkView extends DyncElement {
     const main = this.querySelector("[data-main]");
     const w = this.#work;
     if (!main || !w) return;
-    const nodes = (w.nodes || []).filter((n) => n.status !== "dropped");
+    const nodes = this.#shownNodes(w);
     const gated = new Set((w.gates || []).map((g) => g.node));
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
     const layout = layoutDraftGraph(nodes, {
@@ -299,7 +317,10 @@ export class DyncWorkView extends DyncElement {
 
   #paintAlerts() {
     const host = this.querySelector("[data-alerts]");
-    if (host && this.#work) host.innerHTML = workAlertsHtml(this.#work, { paths: true });
+    if (!host || !this.#work) return;
+    host.innerHTML = isPastWork(this.#work)
+      ? `<p class="muted sm work-past-note">This work is ${this.#work.merged_at ? "merged" : "dropped"}. It is kept here to look back on; nothing in it runs.</p>`
+      : workAlertsHtml(this.#work, { paths: true });
   }
 
   #paintDetail() {
@@ -333,7 +354,7 @@ export class DyncWorkView extends DyncElement {
         <dt>Fit</dt><dd>${escapeText(n.fit?.agent || "")}${n.fit?.model ? ` · ${escapeText(n.fit.model)}` : ""}</dd>
         <dt>Session</dt><dd>${sessionLine}</dd>
         <dt>Depends on</dt><dd>${deps || `<span class="muted">nothing</span>`}</dd>
-        ${gate ? `<dt>Gate</dt><dd>${escapeText(gateClassLabel(gate.class))}${gate.accepted ? " · accepted" : " · waiting for you"}</dd>` : ""}
+        ${gate ? `<dt>Gate</dt><dd>${escapeText(gateClassLabel(gate.class))}${gate.accepted ? " · accepted" : isPastWork(w) ? " · not accepted" : " · waiting for you"}</dd>` : ""}
         ${n.frozen ? `<dt>Frozen at</dt><dd><code>${escapeText(String(n.frozen.fingerprint || "").slice(0, 12))}</code></dd>` : ""}
       </dl>
       ${n.goal?.text ? `<h3>Goal</h3><p>${escapeText(n.goal.text)}</p>` : ""}
@@ -341,8 +362,8 @@ export class DyncWorkView extends DyncElement {
       ${n.brief ? `<h3>Brief</h3><p class="muted">${escapeText(n.brief)}</p>` : ""}
       <div class="work-detail-actions">
         ${n.session && s ? `<button type="button" class="sm" data-open-session="${escapeText(n.session)}">Open session</button>` : ""}
-        ${nodeNeedsRetry(n) ? `<button type="button" class="ghost sm" data-retry="${escapeText(n.id)}">Retry</button>` : ""}
-        ${workTopologyEditable(w.status) && topologyEditable(n.status) ? `<button type="button" class="ghost sm" data-drop-node="${escapeText(n.id)}">Remove node</button>` : ""}
+        ${!isPastWork(w) && nodeNeedsRetry(n) ? `<button type="button" class="ghost sm" data-retry="${escapeText(n.id)}">Retry</button>` : ""}
+        ${!isPastWork(w) && workTopologyEditable(w.status) && topologyEditable(n.status) ? `<button type="button" class="ghost sm" data-drop-node="${escapeText(n.id)}">Remove node</button>` : ""}
       </div>
     </section>`;
   }
@@ -351,7 +372,7 @@ export class DyncWorkView extends DyncElement {
     const host = this.querySelector("[data-edit]");
     const w = this.#work;
     if (!host) return;
-    if (!w || !this.#editOpen || !workTopologyEditable(w.status)) {
+    if (!w || !this.#editOpen || isPastWork(w) || !workTopologyEditable(w.status)) {
       host.innerHTML = "";
       return;
     }

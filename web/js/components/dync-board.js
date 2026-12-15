@@ -1,4 +1,4 @@
-import { DyncElement, html } from "../lib/element.js";
+import { DyncElement, html, escapeText } from "../lib/element.js";
 import { store } from "../lib/store.js";
 import { api, ApiError } from "../lib/api.js";
 import * as prefs from "../lib/prefs.js";
@@ -17,7 +17,9 @@ import "./dync-session-card.js";
 import "./dync-session-strip.js";
 import "./dync-empty-board.js";
 import "./dync-canvas.js";
-import "./dync-work-group.js";
+import { removeWork } from "./dync-work-group.js";
+import { relativeTime, absoluteTime } from "../lib/time.js";
+import { isPastWork, pastWorks, workEndedAt } from "../lib/work.js";
 
 const DEFAULT_BOARD = { layout: "rows", collapsed: [], free: {} };
 
@@ -43,6 +45,10 @@ export class DyncBoard extends DyncElement {
             <h2>Works</h2>
           </div>
           <div data-works-list></div>
+          <details class="work-history" data-history hidden>
+            <summary><span>History</span> <span class="muted" data-history-count></span></summary>
+            <ol class="work-history-list" data-history-list></ol>
+          </details>
         </div>
         <div class="board-toolbar" data-sessions-head>
           <h2>Sessions</h2>
@@ -391,8 +397,11 @@ export class DyncBoard extends DyncElement {
     const host = this.querySelector("[data-works]");
     const list = this.querySelector("[data-works-list]") || host;
     if (!host || !list) return;
-    const works = [...store.works.values()].filter((w) => w.status !== "dropped");
-    host.hidden = works.length === 0;
+    const works = [...store.works.values()].filter((w) => !isPastWork(w));
+    const past = pastWorks(store.works);
+    host.hidden = works.length === 0 && past.length === 0;
+    list.hidden = works.length === 0;
+    this.#syncHistory(past);
     const seen = new Set();
     for (const w of works) {
       seen.add(w.id);
@@ -409,6 +418,56 @@ export class DyncBoard extends DyncElement {
     }
   }
 
+  #historyKey = "";
+
+  #syncHistory(past) {
+    const box = this.querySelector("[data-history]");
+    const rows = this.querySelector("[data-history-list]");
+    if (!box || !rows) return;
+    box.hidden = past.length === 0;
+    if (!box.dataset.wired) {
+      box.dataset.wired = "1";
+      box.open = prefs.get("work-history-open", false);
+      this.on(box, "toggle", () => {
+        prefs.set("work-history-open", box.open);
+        // The works area scrolls on its own: bring the opened list into view there.
+        if (box.open) box.scrollIntoView({ block: "nearest" });
+      });
+      this.on(rows, "click", (ev) => {
+        const open = ev.target.closest("[data-history-open]");
+        if (open) return void route.go({ name: "work", id: open.dataset.historyOpen });
+        const rm = ev.target.closest("[data-history-remove]");
+        const w = rm && store.works.get(rm.dataset.historyRemove);
+        if (w) removeWork(w);
+      });
+    }
+    this.querySelector("[data-history-count]").textContent = String(past.length);
+    // Rebuild only when the list itself changed, so focus survives other store events.
+    const key = past
+      .map((w) => `${w.id}:${w.status}:${w.title}:${relativeTime(workEndedAt(w))}`)
+      .join("|");
+    if (key === this.#historyKey) return;
+    this.#historyKey = key;
+    rows.innerHTML = past
+      .map((w) => {
+        const merged = !!w.merged_at;
+        const nodes = w.nodes || [];
+        const frozen = nodes.filter((n) => n.status === "frozen").length;
+        const at = workEndedAt(w);
+        const id = escapeText(w.id);
+        return `<li class="work-history-row">
+          <button type="button" class="ghost wh-title" data-history-open="${id}" title="Open this work">${escapeText(w.title || "Work")}</button>
+          <span class="work-badge" data-status="${merged ? "merged" : "dropped"}">${merged ? "Merged" : "Dropped"}</span>
+          <span class="muted sm wh-meta"><time datetime="${new Date(at).toISOString()}" title="${escapeText(absoluteTime(at))}">${escapeText(relativeTime(at))}</time> · ${frozen} of ${nodes.length} frozen</span>
+          <span class="wh-actions">
+            <button type="button" class="ghost sm" data-history-remove="${id}" aria-label="Remove ${escapeText(w.title || "work")} from history">Remove</button>
+            <button type="button" class="sm" data-history-open="${id}">Open</button>
+          </span>
+        </li>`;
+      })
+      .join("");
+  }
+
   update() {
     const canvas = this.#canvas();
     const empty = this.querySelector("[data-empty]");
@@ -417,7 +476,7 @@ export class DyncBoard extends DyncElement {
     this.#pruneStalePrefs();
     this.#syncWorks();
 
-    const hasWorks = [...store.works.values()].some((w) => w.status !== "dropped");
+    const hasWorks = [...store.works.values()].some((w) => !isPastWork(w));
     if (empty) empty.hidden = sessions.length > 0 || hasWorks;
     if (canvas) canvas.hidden = sessions.length === 0;
 

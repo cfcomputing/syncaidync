@@ -19,6 +19,10 @@
 }
 .work-dot[data-status="failed"] { background: var(--danger); }
 .work-dot[data-status="gate"] { background: var(--warn); }
+.work-dot[data-status="dropped"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text-muted) 70%, transparent);
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .work-dot[data-status="working"] { animation: sc-pulse 2.4s ease-in-out infinite; }
@@ -138,6 +142,95 @@
   overflow: auto;
 }
 .board-works[hidden] { display: none; }
+
+.board-works [data-works-list][hidden] { display: none; }
+
+/* —— History: dropped and merged works —— */
+
+.work-history {
+  flex: none;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--glass);
+}
+.work-history > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.85rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  list-style: none;
+}
+.work-history > summary::-webkit-details-marker { display: none; }
+.work-history > summary::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.work-history[open] > summary::before { transform: rotate(45deg); }
+.work-history > summary:hover { color: var(--text); }
+.work-history > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+  border-radius: var(--radius);
+}
+.work-history-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 0.5rem 0.5rem;
+  list-style: none;
+}
+.work-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  padding: 0.35rem 0.35rem;
+  border-top: var(--border-width) solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.work-history-row:first-child { border-top: 0; }
+button.wh-title {
+  min-width: 0;
+  max-width: 28rem;
+  padding: 0.15rem 0.35rem;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.wh-title:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.wh-meta { white-space: nowrap; }
+.wh-actions {
+  display: flex;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+.work-past-note {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border: var(--border-width) dashed var(--border);
+  border-radius: var(--radius-sm);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-history > summary::before { transition: transform 0.15s ease; }
+}
 
 .board-works [data-works-list] {
   display: grid;
@@ -315,6 +408,11 @@ button.wg-node[data-status="frozen"] {
 button.wg-node[data-status="failed"] {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
   background: color-mix(in srgb, var(--danger) 7%, var(--glass-strong));
+}
+button.wg-node[data-status="dropped"] {
+  border-style: dashed;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
 }
 button.wg-node[data-gate] {
   border-color: color-mix(in srgb, var(--warn) 65%, var(--border));
