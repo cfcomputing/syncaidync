@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Journal** keeps a record of what happens in your works: starts, freezes, failures, gates,
+  merges. Add notes of your own, pin what matters, and edit or delete any entry. It is the
+  memory the coming lead will read before it acts.
+
 ## 0.1.5
 
 - **New work** drafts a multi-node graph with a fit per node, then runs each node as a

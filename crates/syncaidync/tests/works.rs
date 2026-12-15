@@ -494,3 +494,126 @@ async fn resuming_a_failed_nodes_session_puts_it_back_to_working() {
         .await;
     assert_eq!(w["status"], "running", "{w}");
 }
+
+fn journal_texts(lead: &Value) -> Vec<String> {
+    lead["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["text"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_journal_records_a_work_and_you_can_edit_it() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let work = ctx
+        .start_work(json!({ "kind": "scratch" }), vec![node_with("n1", &[])])
+        .await;
+    let id = work["id"].as_str().unwrap().to_string();
+    let s1 = node_session(&work, "n1");
+    fs::write(ctx.workspace_of(&s1).await.join("done.txt"), "ok").unwrap();
+    ctx.turn(&s1).await;
+    ctx.wait_work(&id, "gated", |w| w["status"] == "gated")
+        .await;
+
+    let (status, lead) = ctx.call("GET", "/lead", None).await;
+    assert_eq!(status, 200, "{lead}");
+    let texts = journal_texts(&lead);
+    for want in [
+        "Work “Two step task” started with 1 node.",
+        "Node “Make done.txt” met its goal and froze.",
+        "Gate on “Make done.txt”: cleanup undo (changed paths unknown).",
+        "Work “Two step task” is waiting at a gate.",
+    ] {
+        assert!(
+            texts.iter().any(|t| t == want),
+            "missing {want:?} in {texts:?}"
+        );
+    }
+    let froze = lead["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["text"].as_str().unwrap().contains("froze"))
+        .unwrap();
+    assert_eq!(froze["kind"], "event");
+    assert_eq!(froze["refs"]["work"], id.as_str());
+    assert_eq!(froze["refs"]["session"], s1.as_str());
+
+    // A note you write, then edit, pin, and delete.
+    let (status, note) = ctx
+        .call(
+            "POST",
+            "/lead/journal",
+            Some(json!({ "text": "  Prefer worktrees  " })),
+        )
+        .await;
+    assert_eq!(status, 201, "{note}");
+    assert_eq!(note["kind"], "note");
+    assert_eq!(note["text"], "Prefer worktrees");
+    let nid = note["id"].as_str().unwrap().to_string();
+    let (status, edited) = ctx
+        .call(
+            "PATCH",
+            &format!("/lead/journal/{nid}"),
+            Some(json!({ "text": "Prefer worktrees for code", "pinned": true })),
+        )
+        .await;
+    assert_eq!(status, 200, "{edited}");
+    assert_eq!(edited["pinned"], true);
+    assert!(edited["edited_at"].is_u64());
+
+    let (status, _) = ctx
+        .call(
+            "PATCH",
+            &format!("/lead/journal/{nid}"),
+            Some(json!({ "text": "  " })),
+        )
+        .await;
+    assert_eq!(status, 422);
+    let (status, _) = ctx
+        .call("PATCH", &format!("/lead/journal/{nid}"), Some(json!({})))
+        .await;
+    assert_eq!(status, 400);
+    let (status, _) = ctx
+        .call(
+            "POST",
+            "/lead/journal",
+            Some(json!({ "text": "x", "kind": "reply" })),
+        )
+        .await;
+    assert_eq!(status, 400);
+
+    let (status, _) = ctx
+        .call("DELETE", &format!("/lead/journal/{nid}"), None)
+        .await;
+    assert_eq!(status, 204);
+    let (status, _) = ctx
+        .call("DELETE", &format!("/lead/journal/{nid}"), None)
+        .await;
+    assert_eq!(status, 404);
+
+    let (status, s) = ctx
+        .call("PUT", "/lead/settings", Some(json!({ "agent": "shell" })))
+        .await;
+    assert_eq!(status, 422, "{s}");
+    let (status, s) = ctx
+        .call(
+            "PUT",
+            "/lead/settings",
+            Some(json!({ "agent": "codex", "follow_up": false })),
+        )
+        .await;
+    assert_eq!(status, 200, "{s}");
+    assert_eq!(s["agent"], "codex");
+    assert_eq!(s["max_auto_turns_per_hour"], 12);
+
+    // Saved to disk.
+    ctx.ts.server.state.flush_stores().await;
+    let saved: Value =
+        serde_json::from_slice(&fs::read(ctx.ts.home.join("lead.json")).unwrap()).unwrap();
+    assert_eq!(saved["settings"]["agent"], "codex");
+    assert!(journal_texts(&saved).iter().any(|t| t.contains("froze")));
+}

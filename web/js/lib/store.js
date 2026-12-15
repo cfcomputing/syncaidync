@@ -9,6 +9,11 @@ export const store = {
   hasSessionSnapshot: false,
   pulls: new Map(),
   works: new Map(),
+  /** The lead's journal, by entry id. */
+  journal: new Map(),
+  /** Bumped whenever the journal changes, so views can skip repaints. */
+  journalRev: 0,
+  leadSettings: null,
   meta: null,
   update: null,
   connected: false,
@@ -39,6 +44,8 @@ function applyEvent(type, data) {
       store.pulls = new Map((data.pulls || []).map((p) => [p.id, p]));
       store.works = new Map((data.works || []).map((w) => [w.id, w]));
       store.hasSessionSnapshot = true;
+      // A fresh snapshot means events may have been missed: reload the journal too.
+      loadLead();
       break;
     }
     case "session":
@@ -58,6 +65,18 @@ function applyEvent(type, data) {
       break;
     case "work_gone":
       if (data?.id) store.works.delete(data.id);
+      break;
+    case "lead_entry":
+      if (data?.id) {
+        store.journal.set(data.id, data);
+        store.journalRev++;
+      }
+      break;
+    case "lead_entry_gone":
+      if (data?.id && store.journal.delete(data.id)) store.journalRev++;
+      break;
+    case "lead_settings":
+      if (data && typeof data === "object") store.leadSettings = data;
       break;
     case "work_notice":
       if (data?.message) {
@@ -97,6 +116,9 @@ function connect() {
     "work",
     "work_gone",
     "work_notice",
+    "lead_entry",
+    "lead_entry_gone",
+    "lead_settings",
   ]) {
     source.addEventListener(type, (ev) => {
       try {
@@ -106,6 +128,25 @@ function connect() {
       }
     });
   }
+}
+
+let leadLoad = null;
+
+function loadLead() {
+  if (leadLoad) return leadLoad;
+  leadLoad = api
+    .get("/lead")
+    .then((lead) => {
+      store.journal = new Map((lead?.journal || []).map((e) => [e.id, e]));
+      store.journalRev++;
+      store.leadSettings = lead?.settings || null;
+      emit();
+    })
+    .catch(() => {})
+    .finally(() => {
+      leadLoad = null;
+    });
+  return leadLoad;
 }
 
 export async function startStore() {

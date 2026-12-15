@@ -152,6 +152,13 @@ word for it.
 | A lesson compiled from finished work into a lasting rule | `upgrade` | Upgrade |
 | Suggest upgrades from a work's outcomes | — | Compile lessons |
 | Merge frozen node branches into the base | `merge` (work) | Merge into base… |
+| The single agent you talk to, which routes everything | `lead` | Lead |
+| One message to the lead | `ask` | Ask the lead |
+| What the lead decides to do in a turn | `action` | (chips under its reply) |
+| The lead's record, which you can edit | `journal`, `entry` | Journal |
+| Journal entry kinds | `message`, `reply`, `action`, `event`, `note` | You / Lead / Did / Happened / Note |
+| An entry the lead always reads | `pinned` | Pinned |
+| Take a plain session into a one-node work | `adopt` | Make it a work |
 
 ## 6. Code conventions
 

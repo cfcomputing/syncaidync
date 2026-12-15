@@ -206,6 +206,15 @@ graph, Compile lessons, Merge — like opening a session workspace. Opening a no
 session opens that session. Sessions started from a work show which work and node they belong
 to in the Session tool.
 
+### 2.5 Journal
+
+The **Journal** (top bar, `#/journal`) is the lead's record. Works write to it as they run:
+when a work starts, a node starts, freezes, fails or is retried, a gate is raised or accepted,
+and when a work is gated, done, dropped or merged. You add **notes** of your own. Pinned
+entries come first and the lead always reads them; the rest are grouped by day, newest first.
+Filter by kind (You, Lead, Did, Happened, Note) or search. Each entry links to its work and
+session. **Pin**, **Edit** and **Delete** are on every entry; edited entries say so.
+
 ## 3. The board
 
 The home screen. Top to bottom:

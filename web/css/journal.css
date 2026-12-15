@@ -1,0 +1,208 @@
+/* —— Journal: the lead's record —— */
+
+.shell-main > dync-journal {
+  flex: 1;
+  min-height: 0;
+  display: block;
+  height: 100%;
+}
+
+.journal {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.journal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding: 0.9rem 1rem 0.75rem;
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--glass);
+}
+.journal-heading h1 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.journal-heading p { margin: 0.2rem 0 0; }
+.journal-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.journal-search {
+  width: 14rem;
+  max-width: 100%;
+}
+
+.journal-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 1rem;
+}
+.journal-body > * {
+  max-width: 52rem;
+  margin-inline: auto;
+}
+
+.journal-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--glass-strong);
+  box-shadow: var(--shadow-sm), var(--edge-light);
+}
+.journal-compose textarea {
+  min-height: 3.2rem;
+  resize: vertical;
+}
+.journal-compose-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.journal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  margin-top: 1.1rem;
+}
+.journal-empty {
+  margin: 2rem auto;
+  text-align: center;
+}
+
+.journal-day {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.journal-day > h2 {
+  position: sticky;
+  top: -1rem;
+  z-index: 1;
+  margin: 0;
+  padding: 0.35rem 0;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  background: linear-gradient(var(--bg) 70%, transparent);
+}
+
+.jr-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.55rem 0.75rem;
+  border: var(--border-width) solid var(--border);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--glass);
+}
+.jr-entry[data-kind="message"] { border-left-color: var(--accent); }
+.jr-entry[data-kind="reply"] { border-left-color: var(--accent-2); }
+.jr-entry[data-kind="action"] { border-left-color: var(--ok); }
+.jr-entry[data-kind="event"] { border-left-color: color-mix(in srgb, var(--text-muted) 55%, transparent); }
+.jr-entry[data-kind="note"] { border-left-color: var(--warn); }
+.jr-entry[data-pinned] {
+  background: color-mix(in srgb, var(--warn) 6%, var(--glass));
+}
+
+.jr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.jr-kind {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.jr-kind[data-kind="message"] { color: var(--accent-ink); }
+.jr-kind[data-kind="reply"] { color: var(--accent-2); }
+.jr-kind[data-kind="action"] { color: var(--ok); }
+.jr-kind[data-kind="note"] { color: var(--warn); }
+.jr-refs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.jr-refs a { color: var(--text); }
+.jr-actions {
+  display: inline-flex;
+  gap: 0.2rem;
+  margin-left: auto;
+}
+.jr-actions button {
+  padding: 0.1rem 0.45rem;
+  font-size: 0.74rem;
+}
+.jr-actions button[aria-pressed="true"] { color: var(--warn); }
+
+.jr-text {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.jr-entry[data-kind="event"] .jr-text { color: var(--text-muted); }
+
+.jr-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.jr-edit textarea {
+  min-height: 4rem;
+  resize: vertical;
+}
+.jr-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+.jr-edit-row .muted { margin-right: auto; }
+
+@media (hover: hover) {
+  .jr-entry .jr-actions { opacity: 0.55; }
+  .jr-entry:hover .jr-actions,
+  .jr-entry:focus-within .jr-actions { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .jr-entry .jr-actions { transition: opacity 0.12s ease; }
+}
+
+.journal-compose-row label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+}
+.journal-compose-row label > span {
+  display: inline;
+  white-space: nowrap;
+}

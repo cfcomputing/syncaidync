@@ -10,6 +10,7 @@ pub mod changemap;
 pub mod diff;
 pub mod goal;
 pub mod imports;
+pub mod journal;
 pub mod json_extract;
 pub mod model;
 pub mod pulls;
@@ -36,6 +37,10 @@ pub use changemap::{
 };
 pub use diff::{parse as parse_diff, DiffLine, FileDiff, FileStatus, Hunk, LineKind};
 pub use goal::{CheckOutcome, Decision, Goal, GoalStatus, NewGoal, PauseReason};
+pub use journal::{
+    clean_text as clean_entry_text, edit_entry, trim as trim_journal, work_events, Entry,
+    EntryKind, LeadSettings, Refs, WorkEvent, MAX_ENTRIES, MAX_ENTRY_TEXT,
+};
 pub use json_extract::extract_json;
 pub use model::{
     default_title, mark_ended, mark_launching, mark_startup_blocked, push_tool, set_title, Blocked,

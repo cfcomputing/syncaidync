@@ -45,6 +45,7 @@ pub struct Works {
     /// every change. Cleared when auto-merge is turned on again.
     merge_tried: std::sync::Mutex<HashSet<String>>,
     registry: OnceLock<Weak<Registry>>,
+    lead: OnceLock<Weak<crate::lead::Lead>>,
 }
 
 impl Works {
@@ -67,12 +68,18 @@ impl Works {
             settings: std::sync::Mutex::new(settings),
             merge_tried: std::sync::Mutex::new(HashSet::new()),
             registry: OnceLock::new(),
+            lead: OnceLock::new(),
         })
     }
 
     /// Give works a handle back to the registry, for auto-merge.
     pub fn set_registry(&self, reg: &Arc<Registry>) {
         let _ = self.registry.set(Arc::downgrade(reg));
+    }
+
+    /// Give works the lead's journal, so every change to a work is written there.
+    pub fn set_lead(&self, lead: &Arc<crate::lead::Lead>) {
+        let _ = self.lead.set(Arc::downgrade(lead));
     }
 
     pub fn settings(&self) -> WorkSettings {
@@ -129,20 +136,20 @@ impl Works {
     /// Every change to a work ends here: settings apply, then it is stored and sent.
     async fn store_publish(&self, mut work: Work) {
         let settings = self.settings();
-        let mut changed = true;
         if settings.auto_accept_cleanup {
             accept_cleanup_gates(&mut work, now_ms());
         }
-        {
+        let before = {
             let mut g = self.inner.lock().await;
-            if g.get(&work.id) == Some(&work) {
-                changed = false;
-            }
-            g.insert(work.id.clone(), work.clone());
-        }
+            g.insert(work.id.clone(), work.clone())
+        };
+        let changed = before.as_ref() != Some(&work);
         if changed {
             self.hub.publish("work", &work);
             self.persist().await;
+            if let Some(lead) = self.lead.get().and_then(Weak::upgrade) {
+                lead.record_work(before.as_ref(), &work).await;
+            }
         }
         if wants_auto_merge(&work, &settings) {
             self.auto_merge_soon(&work.id);

@@ -17,6 +17,7 @@ const cases = [
     route: { name: "session", id: "abc", tool: "files", solo: false },
   },
   { hash: "#/pulls", route: { name: "pulls", id: null, tool: null, solo: false } },
+  { hash: "#/journal", route: { name: "journal", id: null, tool: null, solo: false } },
   {
     hash: "#/p/42",
     route: { name: "pull", id: "42", tool: null, solo: false },

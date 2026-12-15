@@ -114,11 +114,13 @@ dync-topbar {
   transform: scale(0.92);
 }
 .tb-btn.active,
+.tb-btn[aria-current="page"],
 .tb-btn[aria-pressed="true"] {
   color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .tb-btn.active::after,
+.tb-btn[aria-current="page"]::after,
 .tb-btn[aria-pressed="true"]::after {
   content: "";
   position: absolute;

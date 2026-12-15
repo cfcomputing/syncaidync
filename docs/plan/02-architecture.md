@@ -186,6 +186,7 @@ Set for every process started inside a session terminal:
   logs/signals.jsonl           only with SYNCAIDYNC_DEBUG_SIGNALS=1
   goals/<session-id>.json      GoalRecord rounds and check output (WO-21)
   works.json                   { "version": 1, "works": [Work, ...], "settings": WorkSettings } (WO-29+)
+  lead.json                    { "version": 1, "settings": LeadSettings, "journal": [Entry, ...] } (WO-32+)
   run/<session-id>/            per-session generated files (for example claude-settings.json)
 ```
 
@@ -614,6 +615,34 @@ Work decide rules (pure):
    non-empty and nothing is `working`/`ready`); otherwise `running` while active; `dropped`
    after Drop.
 
+### 7.11 Journal (WO-32)
+
+```json
+{
+  "id": "uuid",
+  "at": 1797300000000,
+  "kind": "event",
+  "text": "Node “Write CSV serializer” met its goal and froze.",
+  "refs": { "work": "uuid", "node": "n2", "session": "uuid" },
+  "pinned": false,
+  "edited_at": null,
+  "turn": null
+}
+```
+
+- `kind`: `message` (you asked the lead), `reply` (the lead answered), `action` (the lead did
+  something, with its outcome), `event` (something happened in a work), `note` (written by you
+  or the lead).
+- `text` is 1–4000 characters after trimming. Editing text sets `edited_at`; pinning alone does
+  not. Pinned entries are never trimmed.
+- Past 5000 entries the oldest unpinned `event` entries are dropped first, then the oldest
+  unpinned entries of any kind.
+- Works write `event` entries on every stored change, by comparing the work before and after:
+  work started; node started, added, dropped, frozen, failed, working again, or to be retried;
+  gate raised (with class and path count) or accepted; work gated, done, dropped or merged.
+- LeadSettings: `{ agent, model, workspace, follow_up, max_auto_turns_per_hour }`, defaults
+  `claude`, null, scratch, true, 12. `agent` is never `shell`; the hourly cap is at most 120.
+
 ## 8. HTTP API
 
 Base path `/api/v1`. JSON in, JSON out, unless noted. `{id}` is a session id, `{pid}` a pull id.
@@ -705,6 +734,11 @@ All goal routes on a session without a goal → 404.
 | `GET /works/{id}/merge` | | `{ repo, base, branches, blocked }` for frozen worktree nodes; 422 if not `done` |
 | `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
 | `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |
+| `GET /lead` | | `{ version, settings, journal: [Entry] }` (journal oldest first) |
+| `POST /lead/journal` | `{ text, pinned?, refs? }` | 201 Entry (`note`) |
+| `PATCH /lead/journal/{id}` | `{ text?, pinned? }` (at least one) | Entry |
+| `DELETE /lead/journal/{id}` | | 204 |
+| `PUT /lead/settings` | LeadSettings | LeadSettings |
 
 Starting a work creates one session per initially ready node with that node's fit and goal,
 `work`/`node` set on the Session. Further nodes start when their dependencies freeze (server
@@ -848,6 +882,9 @@ Base path `/agent/v1`. Bearer signal token.
 | `work` | Work (created or changed) |
 | `work_gone` | `{ id }` |
 | `work_settings` | WorkSettings |
+| `lead_entry` | Entry (added or changed) |
+| `lead_entry_gone` | `{ id }` |
+| `lead_settings` | LeadSettings |
 | `work_notice` | `{ id, kind, message }` — auto-merge outcome for a toast (`kind`: `ok`, `error`, or empty) |
 
 A comment line `: ping` goes out every 20 seconds. Events are fanned out through one

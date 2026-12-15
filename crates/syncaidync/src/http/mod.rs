@@ -37,6 +37,7 @@ pub struct AppState {
     pub reviews: Option<Arc<Reviews>>,
     pub pulls: Option<Arc<crate::pulls::Pulls>>,
     pub works: Option<Arc<crate::works::Works>>,
+    pub lead: Option<Arc<crate::lead::Lead>>,
     pub history: crate::discovery::History,
     pub links: crate::links::LinkCache,
     pub update: crate::update::UpdateCache,
@@ -53,10 +54,21 @@ impl AppState {
             reviews: None,
             pulls: None,
             works: None,
+            lead: None,
             history: Default::default(),
             links: Default::default(),
             update: Default::default(),
             bound_port: AtomicU16::new(port),
+        }
+    }
+
+    /// Write pending works and journal changes before the process exits.
+    pub async fn flush_stores(&self) {
+        if let Some(works) = &self.works {
+            works.flush().await;
+        }
+        if let Some(lead) = &self.lead {
+            lead.flush().await;
         }
     }
 
@@ -142,6 +154,7 @@ impl RunningServer {
         if let Some(reg) = &self.state.registry {
             reg.shutdown().await;
         }
+        self.state.flush_stores().await;
         let _ = self.shutdown_tx.send(true);
         let _ = self.join.await;
     }
@@ -165,12 +178,15 @@ pub async fn serve(
     let works = crate::works::Works::load(&config.home, hub.clone());
     registry.set_works(&works);
     works.set_registry(&registry);
+    let lead = crate::lead::Lead::load(&config.home, hub.clone());
+    works.set_lead(&lead);
     works.reconcile_sessions(&registry).await;
     let mut app = AppState::new(config, hub);
     app.registry = Some(registry);
     app.reviews = Some(reviews);
     app.pulls = Some(pulls);
     app.works = Some(works);
+    app.lead = Some(lead);
     app.set_bound_port(addr.port());
     let state = Arc::new(app);
 
@@ -255,6 +271,7 @@ pub async fn wait_for_ctrl_c(server: RunningServer) {
     if let Some(reg) = &state.registry {
         reg.shutdown().await;
     }
+    state.flush_stores().await;
 }
 
 /// Convenience used when a static HTML response needs the real port in CSP.

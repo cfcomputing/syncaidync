@@ -66,6 +66,11 @@ was deferred.
 | WO-29 | Core: Work types, draft, fit, freeze, gate | [24](24-phase-14-work-graphs.md) | 28 | server | done |
 | WO-30 | Server: works routes and freeze hook | [24](24-phase-14-work-graphs.md) | 29, 21, 14, 06 | server | done |
 | WO-31 | UI: New work, graph, board, gates | [24](24-phase-14-work-graphs.md) | 30, 07, 09 | web | done |
+| WO-32 | Journal | [25](25-phase-15-lead.md) | 31 | both | done |
+| WO-33 | Lead turn | [25](25-phase-15-lead.md) | 32 | server | todo |
+| WO-34 | One entry point: Ask the lead | [25](25-phase-15-lead.md) | 33 | web | todo |
+| WO-35 | Follow-ups from events | [25](25-phase-15-lead.md) | 33 | both | todo |
+| WO-36 | Graph first: adopt sessions, graph in the workspace | [25](25-phase-15-lead.md) | 34 | both | todo |
 
 ## What can run side by side
 

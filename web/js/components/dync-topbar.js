@@ -87,6 +87,7 @@ export class DyncTopbar extends DyncElement {
           <div class="tb-group" role="group" aria-label="App">
             ${raw(tbButton({ icon: "plus", label: "New", title: "New session", cls: "tb-primary", attrs: 'data-action="new-session"' }))}
             ${raw(tbButton({ icon: "graph", label: "Work", title: "New work: draft a graph of sessions from one task", attrs: 'data-action="new-work"' }))}
+            ${raw(tbButton({ icon: "journal", label: "Journal", title: "Journal: what happened in your works, and notes for the lead", attrs: 'data-action="journal"' }))}
             ${raw(tbButton({ icon: "pull-request", label: "Pulls", title: "Pull requests", attrs: 'data-action="pulls"' }))}
             ${raw(tbButton({ icon: "import", label: "Import", title: "Import history", attrs: 'data-action="import" data-board-only' }))}
             <button type="button" class="tb-btn" data-action="settings" title="Settings: appearance, accent theme, alerts" aria-label="Settings">
@@ -135,6 +136,10 @@ export class DyncTopbar extends DyncElement {
       }
       if (action === "pulls") {
         this.#navigate({ name: "pulls" });
+        return;
+      }
+      if (action === "journal") {
+        this.#navigate({ name: "journal" });
         return;
       }
       if (action === "import") {
@@ -251,6 +256,9 @@ export class DyncTopbar extends DyncElement {
       control.hidden = current.name !== "board";
     }
     this.querySelector('[data-slot="tools"]').hidden = current.name !== "session" || current.solo;
+    const journal = this.querySelector('[data-action="journal"]');
+    if (current.name === "journal") journal?.setAttribute("aria-current", "page");
+    else journal?.removeAttribute("aria-current");
     this.#syncLayout();
   }
 

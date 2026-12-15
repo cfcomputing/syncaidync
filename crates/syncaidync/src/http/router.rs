@@ -164,6 +164,11 @@ async fn dispatch_api(
         (Method::POST, ["sessions", id, "takeaways", "save"]) => {
             api::takeaways::save(&state, id, req).await
         }
+        (Method::GET, ["lead"]) => api::lead::get(&state).await,
+        (Method::POST, ["lead", "journal"]) => api::lead::add_note(&state, req).await,
+        (Method::PATCH, ["lead", "journal", id]) => api::lead::edit(&state, id, req).await,
+        (Method::DELETE, ["lead", "journal", id]) => api::lead::delete(&state, id).await,
+        (Method::PUT, ["lead", "settings"]) => api::lead::settings_put(&state, req).await,
         (Method::GET, ["works"]) => api::works::list(&state).await,
         (Method::POST, ["works", "draft"]) => api::works::draft(&state, req).await,
         (Method::POST, ["works"]) => api::works::create(&state, req).await,

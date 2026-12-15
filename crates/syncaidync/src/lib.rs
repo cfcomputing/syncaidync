@@ -12,6 +12,7 @@ pub mod goals;
 pub mod hookcli;
 pub mod http;
 pub mod ids;
+pub mod lead;
 pub mod links;
 pub mod load;
 pub mod margins;
