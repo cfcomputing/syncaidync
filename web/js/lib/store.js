@@ -14,6 +14,7 @@ export const store = {
   /** Bumped whenever the journal changes, so views can skip repaints. */
   journalRev: 0,
   leadSettings: null,
+  leadThinking: false,
   meta: null,
   update: null,
   connected: false,
@@ -75,6 +76,9 @@ function applyEvent(type, data) {
     case "lead_entry_gone":
       if (data?.id && store.journal.delete(data.id)) store.journalRev++;
       break;
+    case "lead_turn":
+      store.leadThinking = data?.state === "thinking";
+      break;
     case "lead_settings":
       if (data && typeof data === "object") store.leadSettings = data;
       break;
@@ -119,6 +123,7 @@ function connect() {
     "lead_entry",
     "lead_entry_gone",
     "lead_settings",
+    "lead_turn",
   ]) {
     source.addEventListener(type, (ev) => {
       try {
@@ -140,6 +145,7 @@ function loadLead() {
       store.journal = new Map((lead?.journal || []).map((e) => [e.id, e]));
       store.journalRev++;
       store.leadSettings = lead?.settings || null;
+      store.leadThinking = !!lead?.thinking;
       emit();
     })
     .catch(() => {})

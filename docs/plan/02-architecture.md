@@ -643,6 +643,40 @@ Work decide rules (pure):
 - LeadSettings: `{ agent, model, workspace, follow_up, max_auto_turns_per_hour }`, defaults
   `claude`, null, scratch, true, 12. `agent` is never `shell`; the hourly cap is at most 120.
 
+### 7.12 Lead turn
+
+`POST /lead/ask` writes a `message` entry with a new turn id and returns 202 at once. The turn
+runs in the background, one at a time (later asks wait). It is one one-shot run of the lead's
+agent with this prompt:
+
+1. Fixed rules and the action shapes below.
+2. Journal: every pinned entry, then the newest others up to 24 000 characters, oldest first.
+   The turn's own message is not repeated here.
+3. State (JSON): works that are not dropped (newest 20) with each node's id, title, status,
+   session and whether it waits at a gate; sessions that are not archived (most recently changed
+   40) with state, live, blocked kind, whether a goal is met, and work/node; installed agents.
+4. The message.
+
+The answer must hold one JSON object `{ reply, actions: [Action] }`; unknown action types or
+fields are refused. At most 6 actions run, at most 2 of them `start_work`. Core checks each
+action against the state the lead was shown before the server runs it through the same code as
+the board:
+
+| Action | Allowed when | Runs |
+|---|---|---|
+| `start_work { prompt, title?, workspace? }` | prompt 1–20 000 chars | Draft graph, then start (autonomy off) in the given or default workspace |
+| `add_node { work, title, kind?, goal, done_when?, depends_on?, agent? }` | work running or gated, not merged; deps exist and are not dropped; agent installed | Add node (next free `nN`, 3 rounds) |
+| `send { session, text }` | session live and Ready, or Blocked on a question | Type the text and submit |
+| `more { session, text }` | session live with a met goal | Keep working… |
+| `retry { work, node }` | node failed | Retry |
+| `ask_user { question }` | non-empty | Nothing; recorded |
+| `note { text, pinned? }` | 1–4000 chars | A `note` entry |
+
+The lead cannot accept gates, merge, push, drop, or turn on autonomy. Its reply becomes a
+`reply` entry; each action becomes an `action` entry with its outcome ("— not done: why" when
+refused or failed), all carrying the turn id. If the run fails or the answer cannot be read, a
+`reply` entry says so and nothing runs. `lead_turn` SSE says when a turn starts and ends.
+
 ## 8. HTTP API
 
 Base path `/api/v1`. JSON in, JSON out, unless noted. `{id}` is a session id, `{pid}` a pull id.
@@ -734,7 +768,8 @@ All goal routes on a session without a goal → 404.
 | `GET /works/{id}/merge` | | `{ repo, base, branches, blocked }` for frozen worktree nodes; 422 if not `done` |
 | `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
 | `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |
-| `GET /lead` | | `{ version, settings, journal: [Entry] }` (journal oldest first) |
+| `GET /lead` | | `{ version, settings, journal: [Entry], thinking }` (journal oldest first) |
+| `POST /lead/ask` | `{ text }` | 202 `{ turn }` (§7.12) |
 | `POST /lead/journal` | `{ text, pinned?, refs? }` | 201 Entry (`note`) |
 | `PATCH /lead/journal/{id}` | `{ text?, pinned? }` (at least one) | Entry |
 | `DELETE /lead/journal/{id}` | | 204 |
@@ -885,6 +920,7 @@ Base path `/agent/v1`. Bearer signal token.
 | `lead_entry` | Entry (added or changed) |
 | `lead_entry_gone` | `{ id }` |
 | `lead_settings` | LeadSettings |
+| `lead_turn` | `{ turn, state }` (`thinking` or `idle`) |
 | `work_notice` | `{ id, kind, message }` — auto-merge outcome for a toast (`kind`: `ok`, `error`, or empty) |
 
 A comment line `: ping` goes out every 20 seconds. Events are fanned out through one

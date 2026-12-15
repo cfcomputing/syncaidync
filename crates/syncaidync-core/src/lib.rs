@@ -12,6 +12,7 @@ pub mod goal;
 pub mod imports;
 pub mod journal;
 pub mod json_extract;
+pub mod lead;
 pub mod model;
 pub mod pulls;
 pub mod readplan;
@@ -42,6 +43,11 @@ pub use journal::{
     EntryKind, LeadSettings, Refs, WorkEvent, MAX_ENTRIES, MAX_ENTRY_TEXT,
 };
 pub use json_extract::extract_json;
+pub use lead::{
+    action_summary, build_turn_prompt as build_lead_prompt, node_from_action,
+    parse_reply as parse_lead_reply, select_journal, validate_action as validate_lead_action,
+    LeadAction, LeadReply, LeadState, NodeBrief, SessionBrief, WorkBrief, JOURNAL_BUDGET,
+};
 pub use model::{
     default_title, mark_ended, mark_launching, mark_startup_blocked, push_tool, set_title, Blocked,
     BlockedKind, NewSession, Session, State, ToolUse, Usage, Workspace, WorkspaceKind,

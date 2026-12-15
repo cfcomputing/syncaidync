@@ -4,7 +4,11 @@
 
 - **Journal** keeps a record of what happens in your works: starts, freezes, failures, gates,
   merges. Add notes of your own, pin what matters, and edit or delete any entry. It is the
-  memory the coming lead will read before it acts.
+  memory the lead reads before it acts.
+- **Ask the lead** from the Journal. The lead reads your pinned notes, the recent journal and
+  the board, then starts works, adds nodes to running works, answers waiting sessions, retries
+  failed nodes, or asks you. Each thing it does is checked first and written down with its
+  outcome. It never accepts gates, merges or drops work.
 
 ## 0.1.5
 

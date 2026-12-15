@@ -165,6 +165,7 @@ async fn dispatch_api(
             api::takeaways::save(&state, id, req).await
         }
         (Method::GET, ["lead"]) => api::lead::get(&state).await,
+        (Method::POST, ["lead", "ask"]) => api::lead::ask(&state, req).await,
         (Method::POST, ["lead", "journal"]) => api::lead::add_note(&state, req).await,
         (Method::PATCH, ["lead", "journal", id]) => api::lead::edit(&state, id, req).await,
         (Method::DELETE, ["lead", "journal", id]) => api::lead::delete(&state, id).await,

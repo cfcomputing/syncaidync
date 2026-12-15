@@ -17,7 +17,33 @@ fn lead(state: &AppState) -> ApiResult<Arc<Lead>> {
 }
 
 pub async fn get(state: &AppState) -> ApiResult<Response<Body>> {
-    json_response(StatusCode::OK, &lead(state)?.snapshot().await)
+    let lead = lead(state)?;
+    let file = lead.snapshot().await;
+    json_response(
+        StatusCode::OK,
+        &serde_json::json!({
+            "version": file.version,
+            "settings": file.settings,
+            "journal": file.journal,
+            "thinking": lead.thinking(),
+        }),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskBody {
+    text: String,
+}
+
+/// Tell the lead something. The message is written at once; the turn runs in the background
+/// and its reply and actions arrive as journal entries.
+pub async fn ask(state: &AppState, req: Request<Incoming>) -> ApiResult<Response<Body>> {
+    let body: AskBody = read_json(req).await?;
+    let reg = state.registry.clone().ok_or_else(ApiError::internal)?;
+    let works = state.works.clone().ok_or_else(ApiError::internal)?;
+    let turn = lead(state)?.ask(&body.text, reg, works).await?;
+    json_response(StatusCode::ACCEPTED, &serde_json::json!({ "turn": turn }))
 }
 
 #[derive(Deserialize)]

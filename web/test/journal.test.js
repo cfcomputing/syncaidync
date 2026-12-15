@@ -40,3 +40,34 @@ test("pinned entries come first, the rest group by day, newest first", () => {
   const found = journalView(entries, { text: "EXPORT", now });
   assert.deepEqual(found.days.flatMap((d) => d.entries.map((e) => e.id)), ["e", "c"]);
 });
+
+test("a lead turn stays together and reads oldest first", () => {
+  const now = new Date(2026, 11, 14, 18, 0).getTime();
+  const at = (m) => now - (60 - m) * 60_000;
+  const entries = [
+    { id: "m", at: at(1), kind: "message", text: "add tests", turn: "t1" },
+    { id: "e1", at: at(2), kind: "event", text: "Node added" },
+    { id: "r", at: at(3), kind: "reply", text: "On it", turn: "t1" },
+    { id: "a", at: at(4), kind: "action", text: "Add node", turn: "t1" },
+    { id: "p", at: at(5), kind: "note", text: "pinned", turn: "t1", pinned: true },
+    { id: "e2", at: at(6), kind: "event", text: "Node started" },
+  ];
+  const v = journalView(entries, { now });
+  assert.deepEqual(v.pinned.map((e) => e.id), ["p"]);
+  const items = v.days[0].items.map((i) => i.entries.map((e) => e.id));
+  assert.deepEqual(items, [["e2"], ["m", "r", "a"], ["e1"]]);
+  assert.equal(v.days[0].items[1].turn, "t1");
+  assert.equal(v.days[0].entries.length, 5);
+});
+
+test("entries written in the same millisecond keep journal order", () => {
+  const now = new Date(2026, 11, 14, 18, 0).getTime();
+  const entries = [
+    { id: "m", at: now - 10, kind: "message", text: "x", turn: "t" },
+    { id: "r", at: now - 5, kind: "reply", text: "x", turn: "t" },
+    { id: "a", at: now - 5, kind: "action", text: "x", turn: "t" },
+    { id: "b", at: now - 5, kind: "action", text: "x", turn: "t" },
+  ];
+  const v = journalView(entries, { now });
+  assert.deepEqual(v.days[0].items[0].entries.map((e) => e.id), ["m", "r", "a", "b"]);
+});

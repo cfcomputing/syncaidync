@@ -25,7 +25,7 @@ export class DyncJournal extends DyncElement {
         <header class="journal-bar">
           <div class="journal-heading">
             <h1>Journal</h1>
-            <p class="muted sm">What happened in your works, and notes for the lead. Pin what it should always keep in mind.</p>
+            <p class="muted sm">Talk to the lead, see what it did and what happened in your works. Pin what it should always keep in mind.</p>
           </div>
           <div class="journal-tools">
             <div class="segmented" role="radiogroup" aria-label="Show">
@@ -37,10 +37,14 @@ export class DyncJournal extends DyncElement {
         </header>
         <div class="journal-body">
           <form class="journal-compose" data-compose>
-            <textarea name="text" rows="2" maxlength="${MAX_TEXT}" placeholder="Write a note for the lead…" aria-label="New note"></textarea>
+            <textarea name="text" rows="2" maxlength="${MAX_TEXT}" placeholder="Tell the lead what you want, or write a note to keep…" aria-label="Message for the lead"></textarea>
             <div class="journal-compose-row">
-              <label class="row"><input type="checkbox" name="pinned" /> <span>Pin it</span></label>
-              <button type="submit" class="sm" data-add disabled>Add note</button>
+              <span class="journal-thinking muted sm" data-thinking role="status" hidden><span class="journal-dot" aria-hidden="true"></span>The lead is thinking…</span>
+              <span class="journal-compose-actions">
+                <label class="row" title="Pinned notes are read on every turn"><input type="checkbox" name="pinned" /> <span>Pin it</span></label>
+                <button type="button" class="ghost sm" data-add disabled>Add note</button>
+                <button type="submit" class="sm" data-ask disabled title="⌘↩">Ask the lead</button>
+              </span>
             </div>
           </form>
           <div class="journal-list" data-list aria-live="polite"></div>
@@ -48,17 +52,16 @@ export class DyncJournal extends DyncElement {
       </div>`,
     );
     const form = this.querySelector("[data-compose]");
-    this.on(form, "input", () => {
-      form.querySelector("[data-add]").disabled = !form.elements.text.value.trim();
-    });
+    this.on(form, "input", () => this.#syncCompose(form));
     this.on(form, "submit", (ev) => {
       ev.preventDefault();
-      this.#addNote(form);
+      this.#ask(form);
     });
+    this.on(form.querySelector("[data-add]"), "click", () => this.#addNote(form));
     this.on(form.elements.text, "keydown", (ev) => {
       if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
         ev.preventDefault();
-        this.#addNote(form);
+        this.#ask(form);
       }
     });
     this.on(this, "change", (ev) => {
@@ -89,19 +92,34 @@ export class DyncJournal extends DyncElement {
     this.#paint(true);
   }
 
-  async #addNote(form) {
+  #syncCompose(form) {
+    const empty = !form.elements.text.value.trim();
+    form.querySelector("[data-add]").disabled = empty;
+    form.querySelector("[data-ask]").disabled = empty;
+  }
+
+  async #send(form, path, body, failed) {
     const text = form.elements.text.value.trim();
     if (!text) return;
-    const button = form.querySelector("[data-add]");
-    button.disabled = true;
+    for (const b of form.querySelectorAll("button")) b.disabled = true;
     try {
-      await api.post("/lead/journal", { text, pinned: form.elements.pinned.checked });
+      await api.post(path, { text, ...body });
       form.reset();
     } catch (e) {
-      showToast(e instanceof ApiError ? e.message : "Could not add the note", { kind: "error" });
+      showToast(e instanceof ApiError ? e.message : failed, { kind: "error" });
     } finally {
-      button.disabled = !form.elements.text.value.trim();
+      this.#syncCompose(form);
+      form.elements.text.focus();
     }
+  }
+
+  #addNote(form) {
+    return this.#send(form, "/lead/journal", { pinned: form.elements.pinned.checked }, "Could not add the note");
+  }
+
+  /** Messages go to the lead; its reply and what it did arrive as entries. */
+  #ask(form) {
+    return this.#send(form, "/lead/ask", {}, "Could not reach the lead");
   }
 
   #onListClick(ev) {
@@ -224,6 +242,8 @@ export class DyncJournal extends DyncElement {
   #paint(force = false) {
     const list = this.querySelector("[data-list]");
     if (!list) return;
+    const thinking = this.querySelector("[data-thinking]");
+    if (thinking) thinking.hidden = !store.leadThinking;
     const key = `${store.journalRev}|${store.works.size}|${this.#kind}|${this.#text}|${this.#editing?.id || ""}`;
     if (!force && key === this.#paintedKey) return;
     this.#paintedKey = key;
@@ -250,7 +270,14 @@ export class DyncJournal extends DyncElement {
     for (const day of view.days) {
       sections.push(`<section class="journal-day" aria-label="${escapeText(day.label)}">
         <h2>${escapeText(day.label)}</h2>
-        ${day.entries.map((e) => this.#entryHtml(e, { withDate: false })).join("")}
+        ${day.items
+          .map((item) => {
+            const rows = item.entries.map((e) => this.#entryHtml(e, { withDate: false })).join("");
+            return item.turn && item.entries.length > 1
+              ? `<div class="jr-turn" role="group" aria-label="A turn with the lead">${rows}</div>`
+              : rows;
+          })
+          .join("")}
       </section>`);
     }
     list.innerHTML = sections.join("");

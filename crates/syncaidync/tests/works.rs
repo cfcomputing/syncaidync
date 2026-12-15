@@ -617,3 +617,115 @@ async fn the_journal_records_a_work_and_you_can_edit_it() {
     assert_eq!(saved["settings"]["agent"], "codex");
     assert!(journal_texts(&saved).iter().any(|t| t.contains("froze")));
 }
+
+async fn wait_lead_idle(ctx: &Ctx, entries_at_least: usize) -> Value {
+    for _ in 0..400 {
+        let (_, lead) = ctx.call("GET", "/lead", None).await;
+        if lead["thinking"] == false && journal_texts(&lead).len() >= entries_at_least {
+            return lead;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the lead never finished its turn");
+}
+
+#[tokio::test]
+async fn the_lead_routes_a_message_into_a_running_work_and_refuses_bad_actions() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let work = ctx
+        .start_work(json!({ "kind": "scratch" }), vec![node_with("n1", &[])])
+        .await;
+    let id = work["id"].as_str().unwrap().to_string();
+    let answer = json!({
+        "reply": "I'll add tests after the first step.",
+        "actions": [
+            { "type": "add_node", "work": id, "title": "Add tests", "kind": "fix",
+              "goal": "Add tests for done.txt", "done_when": ["tests pass"], "depends_on": ["n1"] },
+            { "type": "note", "text": "The person wants tests for every change.", "pinned": true },
+            { "type": "retry", "work": id, "node": "n1" },
+            { "type": "send", "session": "nope", "text": "hi" },
+            { "type": "ask_user", "question": "Should the tests run in CI too?" }
+        ]
+    });
+    fs::write(
+        ctx.ts.home.join("fake/oneshot.json"),
+        json!({ "result": answer.to_string() }).to_string(),
+    )
+    .unwrap();
+
+    let (status, body) = ctx
+        .call(
+            "POST",
+            "/lead/ask",
+            Some(json!({ "text": "also add tests" })),
+        )
+        .await;
+    assert_eq!(status, 202, "{body}");
+    assert!(body["turn"].is_string());
+    let turn = body["turn"].as_str().unwrap();
+
+    let lead = wait_lead_idle(&ctx, 7).await;
+    let mine: Vec<&Value> = lead["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["turn"] == turn)
+        .collect();
+    let show: Vec<String> = mine
+        .iter()
+        .map(|e| {
+            format!(
+                "{}: {}",
+                e["kind"].as_str().unwrap(),
+                e["text"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        show,
+        [
+            "message: also add tests",
+            "reply: I'll add tests after the first step.",
+            "action: Add node “Add tests” — added",
+            "note: The person wants tests for every change.",
+            "action: Retry node n1 — not done: Node “Make done.txt” has not failed.",
+            "action: Reply to a session: hi — not done: No session with that id.",
+            "action: Asked you: Should the tests run in CI too?",
+        ],
+        "{show:#?}"
+    );
+    assert_eq!(mine[3]["pinned"], true);
+    assert_eq!(mine[2]["refs"]["work"], id.as_str());
+    assert_eq!(mine[2]["refs"]["node"], "n2");
+
+    let w = ctx.work(&id).await;
+    let n2 = w["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "n2")
+        .expect("n2 added");
+    assert_eq!(n2["status"], "waiting");
+    assert_eq!(n2["depends_on"], json!(["n1"]));
+    assert_eq!(n2["fit"]["agent"], "claude");
+
+    // An answer that is not JSON is reported, not acted on.
+    fs::write(
+        ctx.ts.home.join("fake/oneshot.json"),
+        json!({ "result": "sorry, no idea" }).to_string(),
+    )
+    .unwrap();
+    let (status, _) = ctx
+        .call("POST", "/lead/ask", Some(json!({ "text": "and docs" })))
+        .await;
+    assert_eq!(status, 202);
+    let lead = wait_lead_idle(&ctx, journal_texts(&lead).len() + 2).await;
+    let last = journal_texts(&lead).pop().unwrap();
+    assert!(last.starts_with("I could not finish this turn:"), "{last}");
+
+    let (status, _) = ctx
+        .call("POST", "/lead/ask", Some(json!({ "text": "   " })))
+        .await;
+    assert_eq!(status, 422);
+}

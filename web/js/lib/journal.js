@@ -36,25 +36,48 @@ export function dayLabel(ms, now = Date.now()) {
 
 /**
  * Split entries for the Journal view: pinned first (newest first), then the rest grouped by
- * day, newest day and newest entry first. `kind` filters to one kind; `text` matches
+ * day, newest day and newest entry first. Each day's `items` keeps one lead turn together,
+ * oldest entry first, placed where its newest entry falls. `kind` filters to one kind; `text` matches
  * case-insensitively.
  * @param {Iterable<object>} entries
  * @param {{ kind?: string, text?: string, now?: number }} opts
  */
 export function journalView(entries, { kind = "", text = "", now = Date.now() } = {}) {
   const needle = String(text || "").trim().toLowerCase();
-  const list = [...(entries || [])]
+  // Entries come in journal order; that order breaks ties between entries written in the
+  // same millisecond.
+  const order = new Map([...(entries || [])].map((e, i) => [e, i]));
+  const list = [...order.keys()]
     .filter((e) => !kind || e.kind === kind)
     .filter((e) => !needle || String(e.text || "").toLowerCase().includes(needle))
-    .sort((a, b) => (b.at || 0) - (a.at || 0));
+    .sort((a, b) => (b.at || 0) - (a.at || 0) || order.get(b) - order.get(a));
   const pinned = list.filter((e) => e.pinned);
   const days = [];
+  /** @type {Map<string, { turn: string, entries: object[] }>} */
+  const turns = new Map();
   for (const e of list) {
     if (e.pinned) continue;
+    const group = e.turn ? turns.get(e.turn) : null;
+    if (group) {
+      group.entries.push(e);
+      continue;
+    }
     const label = dayLabel(e.at, now);
-    const last = days[days.length - 1];
-    if (last && last.label === label) last.entries.push(e);
-    else days.push({ label, entries: [e] });
+    let day = days[days.length - 1];
+    if (!day || day.label !== label) {
+      day = { label, entries: [], items: [] };
+      days.push(day);
+    }
+    day.entries.push(e);
+    const item = { turn: e.turn || null, entries: [e] };
+    if (e.turn) turns.set(e.turn, item);
+    day.items.push(item);
+  }
+  // A turn reads in order: your message, the lead's reply, then what it did.
+  for (const t of turns.values()) {
+    t.entries.reverse();
+    const day = days.find((d) => d.items.includes(t));
+    for (const e of t.entries) if (!day.entries.includes(e)) day.entries.push(e);
   }
   return { pinned, days, total: list.length };
 }

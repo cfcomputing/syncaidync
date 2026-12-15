@@ -206,3 +206,53 @@
   display: inline;
   white-space: nowrap;
 }
+
+.journal-compose-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+.journal-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.journal-thinking[hidden] { display: none; }
+.journal-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: journal-pulse 1.2s ease-in-out infinite;
+}
+@keyframes journal-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .journal-dot { animation: none; }
+}
+
+/* One turn with the lead: the entries sit together as one card. */
+.jr-turn {
+  display: flex;
+  flex-direction: column;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--glass-strong);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.jr-turn > .jr-entry {
+  border-top: none;
+  border-right: none;
+  border-bottom: var(--border-width) solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.jr-turn > .jr-entry:last-child { border-bottom: none; }
+.jr-turn > .jr-entry[data-kind="action"] {
+  padding-block: 0.4rem;
+  font-size: 0.92em;
+}

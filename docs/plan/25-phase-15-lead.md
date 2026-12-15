@@ -57,7 +57,7 @@ the board could already do:
 
 Hard limits the lead cannot get around: it never accepts a No-undo gate, never merges or pushes
 unless the existing Settings say so, never starts more than a set number of nodes per turn,
-and never turns on autonomy. Every action it takes is written to the journal with its outcome,
+and never turns on autonomy. Per turn: at most 6 actions, at most 2 new works. Every action it takes is written to the journal with its outcome,
 so you can see why something happened and undo it by hand.
 
 Why not a long-running agent terminal as the lead: it would need new powers on the

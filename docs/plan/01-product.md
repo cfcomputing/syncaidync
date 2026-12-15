@@ -215,6 +215,13 @@ entries come first and the lead always reads them; the rest are grouped by day, 
 Filter by kind (You, Lead, Did, Happened, Note) or search. Each entry links to its work and
 session. **Pin**, **Edit** and **Delete** are on every entry; edited entries say so.
 
+Type into the box at the top and press **Ask the lead** (⌘↩) to talk to the lead; **Add note**
+keeps the text as a note instead. While the lead works, "The lead is thinking…" shows. Its turn
+appears as one card: your message, its reply, then each thing it did and whether it worked.
+The lead can start a work, add a node to a running work, answer a session that is waiting,
+ask a met goal to keep working, retry a failed node, ask you a question, or write a note. It
+cannot accept gates, merge, or drop work.
+
 ## 3. The board
 
 The home screen. Top to bottom:
