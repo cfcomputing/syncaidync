@@ -677,6 +677,10 @@ The lead cannot accept gates, merge, push, drop, or turn on autonomy. Its reply 
 refused or failed), all carrying the turn id. If the run fails or the answer cannot be read, a
 `reply` entry says so and nothing runs. `lead_turn` SSE says when a turn starts and ends.
 
+An `ask_user` action writes an `action` entry whose text is the question and which carries
+`question: true` (the field is left out when false). A question is open until a later
+`message` entry exists; open questions count in Your move.
+
 ## 8. HTTP API
 
 Base path `/api/v1`. JSON in, JSON out, unless noted. `{id}` is a session id, `{pid}` a pull id.

@@ -222,6 +222,18 @@ The lead can start a work, add a node to a running work, answer a session that i
 ask a met goal to keep working, retry a failed node, ask you a question, or write a note. It
 cannot accept gates, merge, or drop work.
 
+### 2.6 Ask the lead
+
+**Ask** is the main button in the top bar (Alt+N) on every screen. It opens one box where you
+say what you want; the lead routes it. The dialog shows:
+
+- **The lead asks**: questions the lead put to you. Each also sits in **Your move** (and the
+  tab title count) until you next message the lead; picking it there opens this dialog.
+- The last turn: your message, the lead's reply, and each thing it did, marked ✓ or ✕ with the
+  reason, with links to the work or session it touched.
+- "The lead is thinking…" while a turn runs.
+- **New session** and **New work**, for when you would rather do it yourself.
+
 ## 3. The board
 
 The home screen. Top to bottom:
@@ -296,7 +308,7 @@ Exact sizes and rules are in `03-design-system.md` section 7.
 | Keys | Action |
 |---|---|
 | `Alt+]` / `Alt+[` | Focus the next / previous session in queue order, then the rest |
-| `Alt+N` | New session |
+| `Alt+N` | Ask the lead |
 | `Alt+Enter` | Open the focused session's workspace |
 | `Alt+Z` | Snooze or wake the focused session |
 | `Alt+0` | Back to the board |

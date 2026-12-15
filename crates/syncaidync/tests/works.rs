@@ -691,10 +691,12 @@ async fn the_lead_routes_a_message_into_a_running_work_and_refuses_bad_actions()
             "note: The person wants tests for every change.",
             "action: Retry node n1 — not done: Node “Make done.txt” has not failed.",
             "action: Reply to a session: hi — not done: No session with that id.",
-            "action: Asked you: Should the tests run in CI too?",
+            "action: Should the tests run in CI too?",
         ],
         "{show:#?}"
     );
+    assert_eq!(mine[6]["question"], true);
+    assert!(mine[2].get("question").is_none());
     assert_eq!(mine[3]["pinned"], true);
     assert_eq!(mine[2]["refs"]["work"], id.as_str());
     assert_eq!(mine[2]["refs"]["node"], "n2");

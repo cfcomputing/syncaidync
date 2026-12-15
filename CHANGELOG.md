@@ -9,6 +9,9 @@
   the board, then starts works, adds nodes to running works, answers waiting sessions, retries
   failed nodes, or asks you. Each thing it does is checked first and written down with its
   outcome. It never accepts gates, merges or drops work.
+- **Ask** (Alt+N) replaces New and Work in the top bar: one place to tell the lead what you
+  want, see its last turn, and answer its questions. Questions from the lead wait in Your move.
+  New session and New work are still there inside it.
 
 ## 0.1.5
 

@@ -75,10 +75,13 @@ with a stable Rust toolchain.
 
 ## Your first session
 
-Choose **New session → Shell → Scratch folder** to try the terminal. For a first AI task,
-choose an installed agent and **Existing folder**, select a repository, and ask
-“Find where this repo parses command-line arguments and explain the flow.” Or open **Work**,
-describe a larger task, **Draft graph**, edit the nodes, and **Start**.
+Press **Ask** (Alt+N) and tell the lead what you want, for example “Add CSV export to the
+reports page in ~/code/app.” The lead drafts a work graph, starts its nodes, and writes what it
+did to the **Journal**, where you can pin notes it should always keep in mind. Later messages
+go to the same lead, which adds to running works, answers waiting sessions, or asks you.
+
+To do it yourself, choose **New session** or **New work** inside Ask. **New session → Shell →
+Scratch folder** tries the terminal; **New work** drafts a graph you edit before **Start**.
 
 Open **Your move** when a session needs attention. Claude Code reports state through hooks.
 Codex also uses turn signals. For Codex, Pi, and Cursor Agent, a quiet terminal can suggest
@@ -121,7 +124,7 @@ leave a note for the agent. The terminal stays within reach while you review.
 | Shortcut | Action |
 |---|---|
 | `Alt+]` / `Alt+[` | Focus the next or previous session |
-| `Alt+N` | New session |
+| `Alt+N` | Ask the lead |
 | `Alt+Enter` | Open the focused session’s workspace |
 | `Alt+Z` | Snooze or wake the focused session |
 | `Alt+0` | Back to the board |

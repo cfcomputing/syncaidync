@@ -50,6 +50,9 @@ pub struct Entry {
     /// The lead turn that wrote it, when one did.
     #[serde(default)]
     pub turn: Option<String>,
+    /// The lead asked you this. It stays open in Your move until you next message the lead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub question: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -433,6 +436,7 @@ mod tests {
 
     fn entry(id: &str, kind: EntryKind, pinned: bool) -> Entry {
         Entry {
+            question: false,
             id: id.into(),
             at: 1,
             kind,

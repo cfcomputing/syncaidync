@@ -3,8 +3,8 @@ import { brandMark, wordmark } from "../lib/brand.js";
 import { icon } from "../lib/icons.js";
 import * as themes from "../lib/themes.js";
 import * as prefs from "../lib/prefs.js";
-import { openNewSession } from "./dync-new-session.js";
-import { openNewWork } from "./dync-new-work.js";
+import { openAsk, questionsCount } from "./dync-ask.js";
+import { openQuestions } from "../lib/journal.js";
 import { openImport } from "./dync-import.js";
 import { openSettings } from "./dync-settings.js";
 import { store } from "../lib/store.js";
@@ -85,8 +85,7 @@ export class DyncTopbar extends DyncElement {
           </div>
 
           <div class="tb-group" role="group" aria-label="App">
-            ${raw(tbButton({ icon: "plus", label: "New", title: "New session", cls: "tb-primary", attrs: 'data-action="new-session"' }))}
-            ${raw(tbButton({ icon: "graph", label: "Work", title: "New work: draft a graph of sessions from one task", attrs: 'data-action="new-work"' }))}
+            ${raw(tbButton({ icon: "plus", label: "Ask", title: "Ask the lead (Alt+N): say what you want; it routes the work into a graph", cls: "tb-primary", attrs: 'data-action="ask"' }))}
             ${raw(tbButton({ icon: "journal", label: "Journal", title: "Journal: what happened in your works, and notes for the lead", attrs: 'data-action="journal"' }))}
             ${raw(tbButton({ icon: "pull-request", label: "Pulls", title: "Pull requests", attrs: 'data-action="pulls"' }))}
             ${raw(tbButton({ icon: "import", label: "Import", title: "Import history", attrs: 'data-action="import" data-board-only' }))}
@@ -116,14 +115,9 @@ export class DyncTopbar extends DyncElement {
       }
 
       const action = button.dataset.action;
-      if (action === "new-session") {
+      if (action === "ask") {
         ev.preventDefault();
-        openNewSession();
-        return;
-      }
-      if (action === "new-work") {
-        ev.preventDefault();
-        openNewWork();
+        openAsk();
         return;
       }
       if (action === "tidy") {
@@ -189,11 +183,11 @@ export class DyncTopbar extends DyncElement {
     this.on(window, "dync-update", paintUpdate);
     paintUpdate();
 
-    // Alt+N
+    // Alt+N: Ask the lead. (On macOS Alt+N types a dead key, so match the physical key.)
     this.on(window, "keydown", (ev) => {
-      if (ev.altKey && !ev.metaKey && !ev.ctrlKey && (ev.key === "n" || ev.key === "N")) {
+      if (ev.altKey && !ev.metaKey && !ev.ctrlKey && (ev.code === "KeyN" || ev.key === "n" || ev.key === "N")) {
         ev.preventDefault();
-        openNewSession();
+        openAsk();
       }
     });
   }
@@ -207,7 +201,8 @@ export class DyncTopbar extends DyncElement {
 
   #openQueueMenu(pill) {
     const merged = queueWithGates(queueSessions(store.sessions), store.works);
-    if (!merged.length) return;
+    const questions = openQuestions(store.journal.values());
+    if (!merged.length && !questions.length) return;
     if (pill.getAttribute("aria-expanded") === "true") {
       closeMenu();
       pill.setAttribute("aria-expanded", "false");
@@ -225,6 +220,10 @@ export class DyncTopbar extends DyncElement {
       }
       return { id: `session:${item.id}`, label: queueItemLabel(item.session) };
     });
+    for (const q of questions) {
+      const t = String(q.text || "");
+      items.unshift({ id: `ask:${q.id}`, label: `Lead asks · ${t.length > 48 ? `${t.slice(0, 45)}…` : t}` });
+    }
     const menu = openMenuBelow(pill, items, (id) => this.#pickQueueItem(id));
     menu.classList.add("queue-menu");
     pill.setAttribute("aria-expanded", "true");
@@ -234,6 +233,10 @@ export class DyncTopbar extends DyncElement {
   /** Board: jump to the card or work. Elsewhere: open that session's workspace. */
   #pickQueueItem(id) {
     if (!id) return;
+    if (id.startsWith("ask:")) {
+      openAsk();
+      return;
+    }
     if (id.startsWith("work:")) {
       this.#navigate({ name: "work", id: id.slice(5) });
       return;
@@ -277,7 +280,8 @@ export class DyncTopbar extends DyncElement {
     const gatedWorks = queueWithGates([], store.works);
     const gates = gatedWorks.length;
     const gateCount = gatedWorks.reduce((n, item) => n + (item.work.gates?.length || 0), 0);
-    const total = counts.total + gates;
+    const asks = questionsCount();
+    const total = counts.total + gates + asks;
     const label = pill.querySelector("[data-queue-label]");
     if (total === 0) {
       if (pill.getAttribute("aria-expanded") === "true") closeMenu();
@@ -296,6 +300,7 @@ export class DyncTopbar extends DyncElement {
     if (counts.blocked) parts.push(`${counts.blocked} blocked`);
     if (counts.ready) parts.push(`${counts.ready} ready`);
     if (gateCount) parts.push(`${gateCount} gate${gateCount === 1 ? "" : "s"}`);
+    if (asks) parts.push(`${asks} question${asks === 1 ? "" : "s"} from the lead`);
     pill.title = parts.join(", ") || "Your move";
   }
 

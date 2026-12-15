@@ -165,8 +165,9 @@ impl Lead {
                         Err(why) => action_summary(action, Err(why)),
                     };
                     let line: String = line.chars().take(MAX_ENTRY_TEXT).collect();
+                    let question = matches!(action, LeadAction::AskUser { .. }) && outcome.is_ok();
                     let _ = self
-                        .add(EntryKind::Action, &line, refs, false, at.clone())
+                        .add_entry(EntryKind::Action, &line, refs, false, at.clone(), question)
                         .await;
                 }
             }
@@ -350,6 +351,19 @@ impl Lead {
         pinned: bool,
         turn: Option<String>,
     ) -> Result<Entry, ApiError> {
+        self.add_entry(kind, text, refs, pinned, turn, false).await
+    }
+
+    /// Like `add`, and `question` marks something the lead asks you.
+    pub async fn add_entry(
+        &self,
+        kind: EntryKind,
+        text: &str,
+        refs: Refs,
+        pinned: bool,
+        turn: Option<String>,
+        question: bool,
+    ) -> Result<Entry, ApiError> {
         let text = clean_entry_text(text).map_err(ApiError::unprocessable)?;
         let entry = Entry {
             id: uuid_v4(),
@@ -360,6 +374,7 @@ impl Lead {
             pinned,
             edited_at: None,
             turn,
+            question,
         };
         let mut g = self.inner.lock().await;
         g.journal.push(entry.clone());

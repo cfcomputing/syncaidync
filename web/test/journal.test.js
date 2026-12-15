@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayLabel, entryKindLabel, journalView } from "../js/lib/journal.js";
+import { actionRefused, dayLabel, entryKindLabel, journalView, latestTurn, openQuestions } from "../js/lib/journal.js";
 
 const now = new Date(2026, 11, 14, 15, 0).getTime();
 const at = (d, h) => new Date(2026, 11, d, h, 0).getTime();
@@ -70,4 +70,37 @@ test("entries written in the same millisecond keep journal order", () => {
   ];
   const v = journalView(entries, { now });
   assert.deepEqual(v.days[0].items[0].entries.map((e) => e.id), ["m", "r", "a", "b"]);
+});
+
+test("questions stay open until you next message the lead", () => {
+  const e = (id, at, kind, extra = {}) => ({ id, at, kind, text: id, ...extra });
+  const entries = [
+    e("m1", 1, "message", { turn: "t1" }),
+    e("q1", 2, "action", { turn: "t1", question: true }),
+    e("q2", 3, "action", { turn: "t1", question: true }),
+  ];
+  assert.deepEqual(openQuestions(entries).map((x) => x.id), ["q1", "q2"]);
+  entries.push(e("m2", 4, "message", { turn: "t2" }));
+  assert.deepEqual(openQuestions(entries), []);
+  entries.push(e("q3", 5, "action", { turn: "t2", question: true }));
+  assert.deepEqual(openQuestions(entries).map((x) => x.id), ["q3"]);
+});
+
+test("the latest turn gathers its message, reply and actions", () => {
+  assert.equal(latestTurn([{ id: "x", at: 1, kind: "event", text: "" }]), null);
+  const entries = [
+    { id: "m1", at: 1, kind: "message", text: "a", turn: "t1" },
+    { id: "m2", at: 5, kind: "message", text: "b", turn: "t2" },
+    { id: "ev", at: 6, kind: "event", text: "c" },
+    { id: "r2", at: 7, kind: "reply", text: "ok", turn: "t2" },
+    { id: "a2", at: 7, kind: "action", text: "Retry node n1 — not done: no", turn: "t2" },
+    { id: "n2", at: 7, kind: "note", text: "kept", turn: "t2" },
+  ];
+  const t = latestTurn(entries);
+  assert.equal(t.turn, "t2");
+  assert.equal(t.message.id, "m2");
+  assert.equal(t.reply.id, "r2");
+  assert.deepEqual(t.actions.map((a) => a.id), ["a2", "n2"]);
+  assert.equal(actionRefused(t.actions[0]), true);
+  assert.equal(actionRefused(t.actions[1]), false);
 });

@@ -81,3 +81,52 @@ export function journalView(entries, { kind = "", text = "", now = Date.now() } 
   }
   return { pinned, days, total: list.length };
 }
+
+function inOrder(entries) {
+  const list = [...(entries || [])];
+  const order = new Map(list.map((e, i) => [e, i]));
+  return list.sort((a, b) => (a.at || 0) - (b.at || 0) || order.get(a) - order.get(b));
+}
+
+/**
+ * Questions the lead asked that you have not answered: question entries with no message to
+ * the lead after them. Oldest first.
+ * @param {Iterable<object>} entries journal entries in journal order
+ */
+export function openQuestions(entries) {
+  const list = inOrder(entries);
+  let lastMessage = -1;
+  list.forEach((e, i) => {
+    if (e.kind === "message") lastMessage = i;
+  });
+  return list.filter((e, i) => e.question && i > lastMessage);
+}
+
+/** True when an action entry records something the lead tried that did not happen. */
+export function actionRefused(entry) {
+  return entry?.kind === "action" && String(entry.text || "").includes(" — not done: ");
+}
+
+/**
+ * The newest lead turn: your message, the lead's reply, and its actions, each oldest first.
+ * Null when there has been no turn.
+ * @param {Iterable<object>} entries
+ */
+export function latestTurn(entries) {
+  const list = inOrder(entries);
+  let turn = null;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].turn && list[i].kind === "message") {
+      turn = list[i].turn;
+      break;
+    }
+  }
+  if (!turn) return null;
+  const mine = list.filter((e) => e.turn === turn);
+  return {
+    turn,
+    message: mine.find((e) => e.kind === "message") || null,
+    reply: mine.find((e) => e.kind === "reply") || null,
+    actions: mine.filter((e) => e.kind === "action" || e.kind === "note"),
+  };
+}

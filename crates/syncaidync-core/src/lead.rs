@@ -214,7 +214,11 @@ pub fn build_turn_prompt(journal: &[&Entry], state: &LeadState, input: &str) -> 
          {\"type\":\"retry\",\"work\":\"<work id>\",\"node\":\"<node id>\"}\n\
          {\"type\":\"ask_user\",\"question\":\"…\"}\n\
          {\"type\":\"note\",\"text\":\"…\",\"pinned\":false}\n\
-         workspace may be omitted to use the default. Use only ids that appear in STATE.\n\n",
+         workspace is one of {\"kind\":\"worktree\",\"repo\":\"~/code/app\",\"base\":\"main\"} \
+         (a new git worktree; best for code changes in a repository), \
+         {\"kind\":\"folder\",\"path\":\"~/code/app\"} (work in place) or {\"kind\":\"scratch\"}. \
+         Use a path only when the person or the journal names it; omit workspace to use the \
+         default. Use only ids that appear in STATE.\n\n",
     );
     s.push_str("JOURNAL (oldest first; [pinned] entries always apply):\n");
     if journal.is_empty() {
@@ -430,7 +434,7 @@ pub fn action_summary(action: &LeadAction, outcome: Result<&str, &str>) -> Strin
             text.chars().take(160).collect::<String>()
         ),
         LeadAction::Retry { node, .. } => format!("Retry node {node}"),
-        LeadAction::AskUser { question } => format!("Asked you: {question}"),
+        LeadAction::AskUser { question } => question.trim().to_string(),
         LeadAction::Note { text, .. } => format!("Noted: {text}"),
     };
     match outcome {
@@ -507,6 +511,7 @@ mod tests {
 
     fn entry(id: &str, text: &str, pinned: bool) -> Entry {
         Entry {
+            question: false,
             id: id.into(),
             at: 1,
             kind: EntryKind::Note,

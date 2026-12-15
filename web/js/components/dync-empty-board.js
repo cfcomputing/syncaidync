@@ -17,7 +17,7 @@ export class DyncEmptyBoard extends DyncElement {
       html`<div class="empty-board-inner">
         ${raw(brandMark(56))}
         <h1>${raw(wordmark())}</h1>
-        <p>One local board for your AI coding agents — run sessions, or start Work to draft a graph and hand nodes to the best fit.</p>
+        <p>One local board for your AI coding agents. Press <strong>Ask</strong> (Alt+N) and tell the lead what you want; it drafts a graph and hands each node to the best fit.</p>
         <div class="empty-agents" data-agents></div>
       </div>`,
     );

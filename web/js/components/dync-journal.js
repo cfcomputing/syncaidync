@@ -224,7 +224,7 @@ export class DyncJournal extends DyncElement {
       : `<p class="jr-text">${escapeText(e.text)}</p>`;
     return `<article class="jr-entry" data-entry-id="${escapeText(e.id)}" data-kind="${escapeText(e.kind)}"${e.pinned ? " data-pinned" : ""}>
       <header class="jr-head">
-        <span class="jr-kind" data-kind="${escapeText(e.kind)}">${escapeText(entryKindLabel(e.kind))}</span>
+        <span class="jr-kind" data-kind="${escapeText(e.question ? "question" : e.kind)}">${escapeText(e.question ? "Asks you" : entryKindLabel(e.kind))}</span>
         <time datetime="${when.toISOString()}" title="${escapeText(absoluteTime(e.at))}">${escapeText(time)}</time>
         ${e.edited_at ? `<span class="muted sm" title="Edited ${escapeText(absoluteTime(e.edited_at))}">edited</span>` : ""}
         ${this.#refsHtml(e.refs)}

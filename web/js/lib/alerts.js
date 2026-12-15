@@ -1,5 +1,6 @@
 /** Title, favicon, notifications, and reminder loop. */
 
+import { openQuestions } from "./journal.js";
 import { store } from "./store.js";
 import { queueCounts, queueSessions, diffQueue } from "./queue.js";
 import { gatedWorks } from "./work.js";
@@ -157,8 +158,11 @@ function tick() {
 
   const sessions = store.sessions;
   const counts = queueCounts(sessions);
-  // Pending work gates are part of Your move, so the tab title counts them too.
-  applyChrome(counts.total + gatedWorks(store.works).length);
+  // Pending work gates and the lead's open questions are part of Your move, so the tab title
+  // counts them too.
+  applyChrome(
+    counts.total + gatedWorks(store.works).length + openQuestions(store.journal?.values?.() || []).length,
+  );
 
   const first = previous == null;
   const diffs = diffQueue(previous, sessions);
