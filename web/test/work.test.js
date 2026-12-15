@@ -5,7 +5,9 @@ import {
   gateClassLabel,
   gateWaitingSince,
   nodeCounts,
+  neighborNode,
   nodeNeedsRetry,
+  nodeReadingOrder,
   strictestGate,
   gatedWorks,
   layoutDraftGraph,
@@ -131,4 +133,30 @@ test("validateDraftNodes names a dependency loop", () => {
     { id: "n2", title: "B", depends_on: ["n1"], goal },
   ]);
   assert.match(msg, /loop: A → B → A/);
+});
+
+test("arrow keys move to the nearest node that way, by layout", () => {
+  // n1  n2
+  //   n3
+  // n4
+  const layout = layoutDraftGraph(
+    [
+      { id: "n1", depends_on: [] },
+      { id: "n2", depends_on: [] },
+      { id: "n3", depends_on: ["n1", "n2"] },
+      { id: "n4", depends_on: ["n3"] },
+    ],
+    { nodeW: 100, nodeH: 50, gapX: 20, gapY: 20, pad: 0 },
+  );
+  const p = layout.positions;
+  assert.equal(neighborNode(p, "n1", "right"), "n2");
+  assert.equal(neighborNode(p, "n2", "left"), "n1");
+  assert.equal(neighborNode(p, "n1", "down"), "n3");
+  assert.equal(neighborNode(p, "n2", "down"), "n3");
+  assert.equal(neighborNode(p, "n3", "down"), "n4");
+  assert.equal(neighborNode(p, "n4", "up"), "n3");
+  assert.equal(neighborNode(p, "n1", "up"), null);
+  assert.equal(neighborNode(p, "n3", "right"), null);
+  assert.equal(neighborNode(p, "missing", "down"), null);
+  assert.deepEqual(nodeReadingOrder(p), ["n1", "n2", "n3", "n4"]);
 });

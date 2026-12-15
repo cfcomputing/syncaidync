@@ -5,8 +5,10 @@ import { stateLabel } from "../lib/labels.js";
 import {
   gateClassLabel,
   layoutDraftGraph,
+  neighborNode,
   nodeCounts,
   nodeNeedsRetry,
+  nodeReadingOrder,
   nodeStatusLabel,
   topologyEditable,
   workStatusLabel,
@@ -20,6 +22,7 @@ import { acceptGate, dropWork, retryNode, workAlertsHtml } from "./dync-work-gro
 const KINDS = ["fix", "audit", "docs", "review", "other"];
 const NODE_W = 208;
 const NODE_H = 88;
+const ARROWS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
 
 /** Full work surface: the graph on the left, gates and node detail on the right. */
 export class DyncWorkView extends DyncElement {
@@ -33,6 +36,8 @@ export class DyncWorkView extends DyncElement {
   #session = null;
   #selectedId = null;
   #editOpen = false;
+  /** Node positions from the last graph paint, for arrow-key moves. */
+  #positions = {};
 
   mount() {
     this.#workId = this.getAttribute("work-id") || "";
@@ -55,6 +60,7 @@ export class DyncWorkView extends DyncElement {
       </div>`,
     );
     this.on(this, "click", (ev) => this.#onClick(ev));
+    this.on(this, "keydown", (ev) => this.#onGraphKey(ev));
     this.cleanup(store.subscribe(() => this.#sync()));
     this.#sync();
   }
@@ -120,9 +126,45 @@ export class DyncWorkView extends DyncElement {
     const sid = this.#selected()?.session;
     this.#session = sid ? store.sessions.get(sid) || null : null;
     for (const el of this.querySelectorAll("[data-node-id]")) {
-      el.classList.toggle("is-selected", el.dataset.nodeId === id);
+      const on = el.dataset.nodeId === id;
+      el.classList.toggle("is-selected", on);
+      el.tabIndex = on ? 0 : -1;
+      if (on) el.setAttribute("aria-current", "true");
+      else el.removeAttribute("aria-current");
     }
     this.#paintDetail();
+  }
+
+  /** Arrows move along the graph, Home/End jump to its ends, Alt+Enter opens the session. */
+  #onGraphKey(ev) {
+    const card = ev.target.closest?.("[data-node-id]");
+    if (!card || !this.querySelector("[data-main]")?.contains(card)) return;
+    if (ev.metaKey || ev.ctrlKey) return;
+    const from = card.dataset.nodeId;
+    if (ev.altKey) {
+      if (ev.key !== "Enter") return;
+      const sid = this.#work?.nodes?.find((n) => n.id === from)?.session;
+      if (!sid || !store.sessions.has(sid)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      route.go({ name: "session", id: sid });
+      return;
+    }
+    let to = null;
+    if (ARROWS[ev.key]) {
+      to = neighborNode(this.#positions, from, ARROWS[ev.key]);
+    } else if (ev.key === "Home" || ev.key === "End") {
+      const order = nodeReadingOrder(this.#positions);
+      to = ev.key === "Home" ? order[0] : order[order.length - 1];
+    } else {
+      return;
+    }
+    ev.preventDefault();
+    if (!to || to === from) return;
+    this.#select(to);
+    const next = this.querySelector(`[data-main] [data-node-id="${CSS.escape(to)}"]`);
+    next?.focus();
+    next?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   #onClick(ev) {
@@ -201,6 +243,9 @@ export class DyncWorkView extends DyncElement {
       gapY: 56,
       pad: 24,
     });
+    this.#positions = layout.positions;
+    const hadFocus = main.contains(document.activeElement);
+    const tabId = nodes.some((n) => n.id === this.#selectedId) ? this.#selectedId : nodes[0]?.id;
 
     const edges = layout.edges
       .map((e) => {
@@ -226,7 +271,9 @@ export class DyncWorkView extends DyncElement {
         const st = n.status || "waiting";
         const gate = gated.has(n.id);
         const sel = n.id === this.#selectedId ? " is-selected" : "";
-        return `<button type="button" class="ghost wg-node${sel}" data-node-id="${escapeText(n.id)}" data-status="${escapeText(st)}"${gate ? " data-gate" : ""} style="left:${p.x}px;top:${p.y}px;width:${NODE_W}px;height:${NODE_H}px">
+        const tab = n.id === tabId ? "0" : "-1";
+        const current = n.id === this.#selectedId ? ' aria-current="true"' : "";
+        return `<button type="button" class="ghost wg-node${sel}" tabindex="${tab}"${current} data-node-id="${escapeText(n.id)}" data-status="${escapeText(st)}"${gate ? " data-gate" : ""} style="left:${p.x}px;top:${p.y}px;width:${NODE_W}px;height:${NODE_H}px">
           <span class="wg-node-top">
             <span class="work-kind" data-kind="${escapeText(n.kind || "other")}">${escapeText(n.kind || "other")}</span>
             <span class="wg-node-fit">${escapeText(n.fit?.agent || "")}</span>
@@ -241,10 +288,13 @@ export class DyncWorkView extends DyncElement {
       .join("");
 
     main.innerHTML = `
-      <div class="wg-canvas" style="width:${layout.width}px;height:${layout.height}px">
+      <div class="wg-canvas" role="group" aria-label="Work graph. Arrow keys move between nodes; Alt+Enter opens the node's session." style="width:${layout.width}px;height:${layout.height}px">
         <svg class="wg-svg" width="${layout.width}" height="${layout.height}" aria-hidden="true">${edges}</svg>
         ${cards}
       </div>`;
+    if (hadFocus && tabId) {
+      main.querySelector(`[data-node-id="${CSS.escape(tabId)}"]`)?.focus({ preventScroll: true });
+    }
   }
 
   #paintAlerts() {

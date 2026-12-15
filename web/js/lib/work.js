@@ -276,3 +276,41 @@ function asList(works) {
   if (works instanceof Map) return [...works.values()];
   return Object.values(works || {});
 }
+
+/**
+ * The node to move to from `fromId` with an arrow key, by layout position.
+ * Left and right move along the row; up and down go to the nearest node in the
+ * next row that way. Returns null when nothing lies that way.
+ * @param {Record<string, {x:number,y:number}>} positions
+ * @param {string} fromId
+ * @param {"up"|"down"|"left"|"right"} dir
+ */
+export function neighborNode(positions, fromId, dir) {
+  const from = positions?.[fromId];
+  if (!from) return null;
+  const vertical = dir === "up" || dir === "down";
+  const sign = dir === "down" || dir === "right" ? 1 : -1;
+  let best = null;
+  let bestScore = Infinity;
+  for (const [id, p] of Object.entries(positions)) {
+    if (id === fromId) continue;
+    const ahead = (vertical ? p.y - from.y : p.x - from.x) * sign;
+    const side = Math.abs(vertical ? p.x - from.x : p.y - from.y);
+    if (ahead <= 0) continue;
+    // Left and right stay on the same row; up and down cross rows.
+    if (!vertical && side > 0) continue;
+    const score = ahead + side * 2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = id;
+    }
+  }
+  return best;
+}
+
+/** Node ids in reading order: top to bottom, then left to right. */
+export function nodeReadingOrder(positions) {
+  return Object.entries(positions || {})
+    .sort(([, a], [, b]) => a.y - b.y || a.x - b.x)
+    .map(([id]) => id);
+}

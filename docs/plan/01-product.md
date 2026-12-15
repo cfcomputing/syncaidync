@@ -278,6 +278,9 @@ Exact sizes and rules are in `03-design-system.md` section 7.
 | `Alt+Enter` | Open the focused session's workspace |
 | `Alt+Z` | Snooze or wake the focused session |
 | `Alt+0` | Back to the board |
+| Arrow keys | On a work graph: move to the next node in that direction (left/right along a row, up/down across rows) |
+| `Home` / `End` | On a work graph: first / last node |
+| `Alt+Enter` on a work graph node | Open that node's session |
 | `Escape` | Close the open dialog or menu |
 | `Cmd+K` | Clear the focused terminal's screen and scrollback (local view) |
 

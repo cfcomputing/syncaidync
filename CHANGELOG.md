@@ -11,6 +11,8 @@
   auto-merge when done (repo must already be on that base). Nothing is pushed.
 - Settings can auto-accept cleanup gates. Both work settings run in SyncAiDync itself, so they
   act with no tab open. Start fills a manual check for any bare criterion.
+- The work graph works from the keyboard: arrow keys move between nodes, Home and End jump to the
+  ends, and Alt+Enter opens the selected node's session. The graph is one tab stop.
 - A failed node goes back to working when its session is resumed, and a node whose session ended
   when SyncAiDync last quit shows as failed instead of working.
 
