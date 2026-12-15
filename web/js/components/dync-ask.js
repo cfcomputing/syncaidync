@@ -2,7 +2,6 @@ import { DyncElement, html, escapeText } from "../lib/element.js";
 import { api, ApiError } from "../lib/api.js";
 import { store } from "../lib/store.js";
 import { openDialog } from "../lib/dialog.js";
-import { showToast } from "../lib/toast.js";
 import { actionRefused, latestTurn, openQuestions } from "../lib/journal.js";
 import { openNewSession } from "./dync-new-session.js";
 import { openNewWork } from "./dync-new-work.js";
@@ -46,6 +45,7 @@ export class DyncAsk extends DyncElement {
           <div class="ask-questions" data-questions hidden></div>
           <textarea name="text" rows="3" maxlength="${MAX_TEXT}" aria-label="Message for the lead"
             placeholder="Say what you want done, or answer the lead. It routes the work into a graph."></textarea>
+          <p class="ask-error" data-error role="alert" hidden></p>
           <div class="ask-row">
             <span class="ask-thinking muted sm" data-thinking role="status" hidden><span class="journal-dot" aria-hidden="true"></span>The lead is thinking…</span>
             <span class="muted sm ask-hint">⌘↩ to send</span>
@@ -115,10 +115,13 @@ export class DyncAsk extends DyncElement {
   async #toggleFollow() {
     const current = store.leadSettings;
     if (!current) return;
+    const error = this.querySelector("[data-error]");
     try {
       await api.put("/lead/settings", { ...current, follow_up: !current.follow_up });
+      error.hidden = true;
     } catch (e) {
-      showToast(e instanceof ApiError ? e.message : "Could not change follow-ups", { kind: "error" });
+      error.textContent = e instanceof ApiError ? e.message : "Could not change follow-ups.";
+      error.hidden = false;
     }
   }
 
@@ -128,12 +131,21 @@ export class DyncAsk extends DyncElement {
     const text = box.value.trim();
     if (!text) return;
     const button = form.querySelector("[data-send]");
+    const error = this.querySelector("[data-error]");
     button.disabled = true;
+    error.hidden = true;
     try {
       await api.post("/lead/ask", { text });
       box.value = "";
     } catch (e) {
-      showToast(e instanceof ApiError ? e.message : "Could not reach the lead", { kind: "error" });
+      // A toast would sit behind the open dialog, so the error shows here.
+      error.textContent =
+        e instanceof ApiError && e.status === 404
+          ? "This SyncAiDync server is older than the page and has no lead. Restart it from the new build."
+          : e instanceof ApiError
+            ? e.message
+            : "Could not reach the lead.";
+      error.hidden = false;
     } finally {
       button.disabled = !box.value.trim();
       box.focus();

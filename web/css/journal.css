@@ -387,3 +387,13 @@ dialog.ask-dialog {
   padding-top: 0.6rem;
   border-top: var(--border-width) solid var(--border);
 }
+.ask-error {
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  border: var(--border-width) solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--text);
+  font-size: 0.86rem;
+}
+.ask-error[hidden] { display: none; }
