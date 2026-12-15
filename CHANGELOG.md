@@ -12,6 +12,9 @@
 - **Ask** (Alt+N) replaces New and Work in the top bar: one place to tell the lead what you
   want, see its last turn, and answer its questions. Questions from the lead wait in Your move.
   New session and New work are still there inside it.
+- **Follow-ups**: when a node fails or a node's agent asks a question, the lead takes a turn by
+  itself, up to a cap per hour. Pause it from Ask; set the lead's agent, model, default
+  workspace and cap in **Settings → Lead**.
 
 ## 0.1.5
 

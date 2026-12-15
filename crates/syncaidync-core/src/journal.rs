@@ -158,6 +158,8 @@ pub fn trim(entries: &mut Vec<Entry>, max: usize) -> Vec<String> {
 pub struct WorkEvent {
     pub text: String,
     pub refs: Refs,
+    /// The lead should look at this one by itself (when follow-ups are on).
+    pub follow_up: bool,
 }
 
 fn gate_label(class: GateClass) -> &'static str {
@@ -182,6 +184,7 @@ pub fn work_events(before: Option<&Work>, after: &Work) -> Vec<WorkEvent> {
     let Some(before) = before else {
         let n = after.nodes.len();
         out.push(WorkEvent {
+            follow_up: false,
             text: format!(
                 "Work “{title}” started with {n} node{}.",
                 if n == 1 { "" } else { "s" }
@@ -196,6 +199,7 @@ pub fn work_events(before: Option<&Work>, after: &Work) -> Vec<WorkEvent> {
         let session = node.session.as_deref();
         let Some(prev) = before.nodes.iter().find(|p| p.id == node.id) else {
             out.push(WorkEvent {
+                follow_up: false,
                 text: format!("Node “{name}” added to “{title}”."),
                 refs: refs(Some(&node.id), session),
             });
@@ -224,6 +228,7 @@ pub fn work_events(before: Option<&Work>, after: &Work) -> Vec<WorkEvent> {
             };
             if let Some(text) = text {
                 out.push(WorkEvent {
+                    follow_up: node.status == NodeStatus::Failed,
                     text,
                     refs: refs(Some(&node.id), session),
                 });
@@ -239,12 +244,14 @@ pub fn work_events(before: Option<&Work>, after: &Work) -> Vec<WorkEvent> {
                     n => format!("{n} paths changed"),
                 };
                 out.push(WorkEvent {
+                    follow_up: false,
                     text: format!("Gate on “{name}”: {} ({paths}).", gate_label(g.class)),
                     refs: refs(Some(&node.id), session),
                 });
             }
             (true, None) if node.gate.as_ref().is_some_and(|g| g.accepted) => {
                 out.push(WorkEvent {
+                    follow_up: false,
                     text: format!("Gate on “{name}” accepted."),
                     refs: refs(Some(&node.id), session),
                 });
@@ -262,6 +269,7 @@ pub fn work_events(before: Option<&Work>, after: &Work) -> Vec<WorkEvent> {
         };
         if let Some(text) = text {
             out.push(WorkEvent {
+                follow_up: false,
                 text,
                 refs: refs(None, None),
             });
@@ -269,6 +277,7 @@ pub fn work_events(before: Option<&Work>, after: &Work) -> Vec<WorkEvent> {
     }
     if before.merged_at.is_none() && after.merged_at.is_some() {
         out.push(WorkEvent {
+            follow_up: false,
             text: format!("Work “{title}” was merged into its base."),
             refs: refs(None, None),
         });

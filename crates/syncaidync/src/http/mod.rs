@@ -181,6 +181,9 @@ pub async fn serve(
     let lead = crate::lead::Lead::load(&config.home, hub.clone());
     works.set_lead(&lead);
     works.reconcile_sessions(&registry).await;
+    // After the startup check: failures found there came from SyncAiDync being down, so the
+    // lead does not follow up on them by itself.
+    lead.set_links(&registry, &works);
     let mut app = AppState::new(config, hub);
     app.registry = Some(registry);
     app.reviews = Some(reviews);

@@ -1,14 +1,16 @@
 //! The lead's journal and settings, saved in `lead.json`.
 
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use serde::{Deserialize, Serialize};
 use syncaidync_core::{
-    action_summary, build_lead_prompt, clean_entry_text, edit_entry, node_from_action,
-    parse_lead_reply, select_journal, trim_journal, validate_lead_action, work_events, AgentId,
-    Entry, EntryKind, GoalStatus, LeadAction, LeadSettings, LeadState, Node, NodeBrief, Refs,
-    SessionBrief, Work, WorkBrief, WorkStatus, JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT,
+    action_summary, build_lead_prompt, clean_entry_text, edit_entry, follow_up_input,
+    node_from_action, parse_lead_reply, question_input, select_journal, take_auto_turn,
+    trim_journal, validate_lead_action, work_events, AgentId, BlockedKind, Entry, EntryKind,
+    GoalStatus, LeadAction, LeadSettings, LeadState, Node, NodeBrief, Refs, Session, SessionBrief,
+    State, Work, WorkBrief, WorkStatus, JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT,
 };
 use tokio::sync::Mutex;
 
@@ -45,6 +47,14 @@ pub struct Lead {
     /// One turn at a time; asks made during a turn wait their turn.
     turn: Mutex<()>,
     thinking: std::sync::atomic::AtomicBool,
+    me: Weak<Lead>,
+    links: OnceLock<(Weak<Registry>, Weak<Works>)>,
+    /// Start times of automatic turns in the last hour.
+    auto_times: std::sync::Mutex<Vec<u64>>,
+    /// When the lead last said it skipped a follow-up for the hourly cap.
+    cap_noted_at: std::sync::atomic::AtomicU64,
+    /// Session questions already handed to the lead, by session id and the time it blocked.
+    asked: std::sync::Mutex<HashSet<(String, u64)>>,
 }
 
 impl Lead {
@@ -54,13 +64,130 @@ impl Lead {
             Ok(Some(f)) => f,
             _ => LeadFile::default(),
         };
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
             inner: Mutex::new(file),
             saver: Saver::new(path),
             hub,
             turn: Mutex::new(()),
             thinking: std::sync::atomic::AtomicBool::new(false),
+            me: me.clone(),
+            links: OnceLock::new(),
+            auto_times: std::sync::Mutex::new(Vec::new()),
+            cap_noted_at: std::sync::atomic::AtomicU64::new(0),
+            asked: std::sync::Mutex::new(HashSet::new()),
         })
+    }
+
+    /// Give the lead what it needs to start turns by itself. Until then it never does.
+    pub fn set_links(&self, reg: &Arc<Registry>, works: &Arc<Works>) {
+        let _ = self.links.set((Arc::downgrade(reg), Arc::downgrade(works)));
+    }
+
+    fn links(&self) -> Option<(Arc<Registry>, Arc<Works>)> {
+        let (r, w) = self.links.get()?;
+        Some((r.upgrade()?, w.upgrade()?))
+    }
+
+    /// Start a turn without a message from you, if follow-ups are on and the hourly cap
+    /// allows. `trigger` is the entry that caused it; it joins the turn.
+    async fn start_auto(&self, trigger: Entry, input: String) {
+        let settings = self.inner.lock().await.settings.clone();
+        if !settings.follow_up {
+            return;
+        }
+        let (Some(me), Some((reg, works))) = (self.me.upgrade(), self.links()) else {
+            return;
+        };
+        let now = now_ms();
+        let allowed = {
+            let mut times = self.auto_times.lock().unwrap_or_else(|e| e.into_inner());
+            take_auto_turn(&mut times, now, settings.max_auto_turns_per_hour)
+        };
+        if !allowed {
+            use std::sync::atomic::Ordering;
+            let last = self.cap_noted_at.load(Ordering::Relaxed);
+            if now.saturating_sub(last) >= 3_600_000 {
+                self.cap_noted_at.store(now, Ordering::Relaxed);
+                let _ = self
+                    .add(
+                        EntryKind::Event,
+                        &format!(
+                            "The lead skipped a follow-up: it already took {} automatic turns \
+                             this hour. Raise the cap in Settings, or ask it yourself.",
+                            settings.max_auto_turns_per_hour
+                        ),
+                        Refs::default(),
+                        false,
+                        None,
+                    )
+                    .await;
+            }
+            return;
+        }
+        let turn = uuid_v4();
+        {
+            let mut g = self.inner.lock().await;
+            if let Some(e) = g.journal.iter_mut().find(|e| e.id == trigger.id) {
+                e.turn = Some(turn.clone());
+                self.hub.publish("lead_entry", &*e);
+            }
+            self.save(&g).await;
+        }
+        tokio::spawn(me.turn_task(turn, input, reg, works));
+    }
+
+    /// A turn as a boxed, `Send` future. Turns start sessions and sessions can start turns, so
+    /// the compiler needs this break in the cycle.
+    fn turn_task(
+        self: Arc<Self>,
+        turn: String,
+        input: String,
+        reg: Arc<Registry>,
+        works: Arc<Works>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        Box::pin(async move { self.run_turn(&turn, &input, reg, works).await })
+    }
+
+    /// A session changed. When a session in a work stops to ask a question, the lead hears it.
+    pub fn session_changed(&self, s: &Session) {
+        let (Some(work), Some(node)) = (s.work.clone(), s.node.clone()) else {
+            return;
+        };
+        let Some(blocked) = s.blocked.as_ref() else {
+            return;
+        };
+        if s.state != State::Blocked || blocked.kind != BlockedKind::Question || !s.live {
+            return;
+        }
+        {
+            let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+            if !asked.insert((s.id.clone(), s.state_since)) {
+                return;
+            }
+        }
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        let (id, title, message) = (s.id.clone(), s.title.clone(), blocked.message.clone());
+        // Run apart from the caller: it may hold the registry's or the works' locks.
+        tokio::spawn(async move {
+            let short: String = message.trim().chars().take(240).collect();
+            let text = if short.is_empty() {
+                format!("Session “{title}” stopped to ask a question.")
+            } else {
+                format!("Session “{title}” asks: {short}")
+            };
+            let refs = Refs {
+                work: Some(work.clone()),
+                node: Some(node.clone()),
+                session: Some(id.clone()),
+            };
+            let Ok(entry) = me.add(EntryKind::Event, &text, refs, false, None).await else {
+                return;
+            };
+            let input = question_input(&id, &title, &work, &node, &message);
+            me.start_auto(entry, input).await;
+        });
     }
 
     pub fn thinking(&self) -> bool {
@@ -94,11 +221,7 @@ impl Lead {
                 Some(turn.clone()),
             )
             .await?;
-        let lead = self.clone();
-        let id = turn.clone();
-        tokio::spawn(async move {
-            lead.run_turn(&id, &entry.text, reg, works).await;
-        });
+        tokio::spawn(self.clone().turn_task(turn.clone(), entry.text, reg, works));
         Ok(turn)
     }
 
@@ -392,9 +515,22 @@ impl Lead {
     pub async fn record_work(&self, before: Option<&Work>, after: &Work) {
         for ev in work_events(before, after) {
             let text: String = ev.text.chars().take(MAX_ENTRY_TEXT).collect();
-            let _ = self
+            let Ok(entry) = self
                 .add(EntryKind::Event, &text, ev.refs, false, None)
-                .await;
+                .await
+            else {
+                continue;
+            };
+            if ev.follow_up && self.links.get().is_some() {
+                let me = self.me.clone();
+                let input = follow_up_input(&format!("{text} (work “{}”)", after.title));
+                // Not inline: the caller holds the works' locks, and a turn reads works.
+                tokio::spawn(async move {
+                    if let Some(me) = me.upgrade() {
+                        me.start_auto(entry, input).await;
+                    }
+                });
+            }
         }
     }
 

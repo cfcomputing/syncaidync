@@ -681,6 +681,18 @@ An `ask_user` action writes an `action` entry whose text is the question and whi
 `question: true` (the field is left out when false). A question is open until a later
 `message` entry exists; open questions count in Your move.
 
+Follow-ups (WO-35). With `follow_up` on, the lead starts a turn by itself, with no `message`
+entry, when:
+
+- a node fails (its `event` entry carries the work's events' follow-up flag), or
+- a live session that belongs to a work becomes Blocked on a question; the server writes an
+  `event` entry "Session “T” asks: …" (first 240 characters), once per session and block.
+
+The triggering entry gets the new turn's id. The turn's input says no one wrote it, fences the
+agent's own words, and asks the lead to answer from the journal or ask you. At most
+`max_auto_turns_per_hour` such turns run per rolling hour; past that, one `event` entry per
+hour says a follow-up was skipped. Failures found by the startup check never start one.
+
 ## 8. HTTP API
 
 Base path `/api/v1`. JSON in, JSON out, unless noted. `{id}` is a session id, `{pid}` a pull id.

@@ -82,6 +82,10 @@ impl Works {
         let _ = self.lead.set(Arc::downgrade(lead));
     }
 
+    pub fn lead(&self) -> Option<Arc<crate::lead::Lead>> {
+        self.lead.get().and_then(Weak::upgrade)
+    }
+
     pub fn settings(&self) -> WorkSettings {
         *self.settings.lock().unwrap_or_else(|e| e.into_inner())
     }

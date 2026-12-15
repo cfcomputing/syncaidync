@@ -731,3 +731,123 @@ async fn the_lead_routes_a_message_into_a_running_work_and_refuses_bad_actions()
         .await;
     assert_eq!(status, 422);
 }
+
+async fn wait_journal(ctx: &Ctx, what: &str, f: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..400 {
+        let (_, lead) = ctx.call("GET", "/lead", None).await;
+        if let Some(e) = lead["journal"].as_array().unwrap().iter().find(|e| f(e)) {
+            return e.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    panic!("timed out waiting for {what}: {:#?}", journal_texts(&lead));
+}
+
+fn lead_answers(ctx: &Ctx, answer: Value) {
+    fs::write(
+        ctx.ts.home.join("fake/oneshot.json"),
+        json!({ "result": answer.to_string() }).to_string(),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_lead_follows_up_on_failures_and_questions_by_itself() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let work = ctx
+        .start_work(json!({ "kind": "scratch" }), vec![node_with("n1", &[])])
+        .await;
+    let id = work["id"].as_str().unwrap().to_string();
+    let s1 = node_session(&work, "n1");
+
+    // A node fails: the lead retries it without being asked.
+    lead_answers(
+        &ctx,
+        json!({ "reply": "The session ended early; retrying.",
+                "actions": [{ "type": "retry", "work": id, "node": "n1" }] }),
+    );
+    ctx.call("POST", &format!("/sessions/{s1}/stop"), None)
+        .await;
+    let failed = wait_journal(&ctx, "the failure joins a turn", |e| {
+        e["text"].as_str().unwrap().contains("failed") && e["turn"].is_string()
+    })
+    .await;
+    let turn = failed["turn"].as_str().unwrap().to_string();
+    let retried = wait_journal(&ctx, "the retry", |e| {
+        e["turn"] == turn.as_str() && e["kind"] == "action"
+    })
+    .await;
+    assert_eq!(retried["text"], "Retry node n1 — started again");
+    let w = ctx
+        .wait_work(&id, "n1 running again", |w| {
+            node_status(w, "n1") == "working" && node_session(w, "n1") != s1
+        })
+        .await;
+    let s2 = node_session(&w, "n1");
+
+    // The node's agent asks a question: the lead answers it in the session.
+    lead_answers(
+        &ctx,
+        json!({ "reply": "Answered from the journal.",
+                "actions": [{ "type": "send", "session": s2, "text": "Use Postgres." }] }),
+    );
+    ctx.reg()
+        .apply_agent_payload(
+            &s2,
+            AgentId::Claude,
+            &json!({ "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+                     "tool_input": { "questions": [{ "question": "Which DB?" }] } }),
+        )
+        .await
+        .unwrap();
+    let asked = wait_journal(&ctx, "the question event", |e| {
+        e["kind"] == "event" && e["text"].as_str().unwrap().ends_with("asks: Which DB?")
+    })
+    .await;
+    assert_eq!(asked["refs"]["session"], s2.as_str());
+    let sent = wait_journal(&ctx, "the answer", |e| {
+        e["kind"] == "action"
+            && e["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Reply to a session")
+    })
+    .await;
+    assert_eq!(sent["text"], "Reply to a session: Use Postgres. — sent");
+    assert_eq!(sent["turn"], asked["turn"]);
+    let typed = ctx.ts.home.join("fake/typed.txt");
+    for _ in 0..80 {
+        if fs::read_to_string(&typed)
+            .unwrap_or_default()
+            .contains("Use Postgres.")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(fs::read_to_string(&typed)
+        .unwrap_or_default()
+        .contains("Use Postgres."));
+
+    // With follow-ups off, a failure is recorded and left for you.
+    let (status, _) = ctx
+        .call("PUT", "/lead/settings", Some(json!({ "follow_up": false })))
+        .await;
+    assert_eq!(status, 200);
+    ctx.call("POST", &format!("/sessions/{s2}/stop"), None)
+        .await;
+    ctx.wait_work(&id, "failed again", |w| node_status(w, "n1") == "failed")
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    let last_fail = lead["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|e| e["text"].as_str().unwrap().contains("failed"))
+        .unwrap();
+    assert!(last_fail["turn"].is_null(), "{last_fail}");
+}

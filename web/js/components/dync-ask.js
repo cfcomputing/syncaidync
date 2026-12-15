@@ -37,7 +37,11 @@ export class DyncAsk extends DyncElement {
         <form class="dialog-body ask-body" data-form>
           <header class="ask-head">
             <h2 id="ask-title">Ask the lead</h2>
-            <a href="#/journal" class="ghost sm ask-journal" data-go>Journal</a>
+            <span class="ask-head-tools">
+              <button type="button" class="ghost sm ask-follow" data-follow aria-pressed="true"
+                title="When on, the lead takes a turn by itself when a node fails or a node's agent asks a question">Follow-ups on</button>
+              <a href="#/journal" class="ghost sm ask-journal" data-go>Journal</a>
+            </span>
           </header>
           <div class="ask-questions" data-questions hidden></div>
           <textarea name="text" rows="3" maxlength="${MAX_TEXT}" aria-label="Message for the lead"
@@ -88,6 +92,7 @@ export class DyncAsk extends DyncElement {
         return;
       }
       if (ev.target.closest("[data-answer]")) text.focus();
+      if (ev.target.closest("[data-follow]")) this.#toggleFollow();
     });
     this.cleanup(store.subscribe(() => this.#paint()));
   }
@@ -97,6 +102,16 @@ export class DyncAsk extends DyncElement {
     if (!dialog || dialog.open) return;
     this.#paint(true);
     openDialog(dialog, { focus: this.querySelector("textarea") });
+  }
+
+  async #toggleFollow() {
+    const current = store.leadSettings;
+    if (!current) return;
+    try {
+      await api.put("/lead/settings", { ...current, follow_up: !current.follow_up });
+    } catch (e) {
+      showToast(e instanceof ApiError ? e.message : "Could not change follow-ups", { kind: "error" });
+    }
   }
 
   async #send() {
@@ -120,12 +135,17 @@ export class DyncAsk extends DyncElement {
   #paint(force = false) {
     const dialog = this.querySelector("dialog");
     if (!dialog || (!dialog.open && !force)) return;
-    const key = `${store.journalRev}|${store.leadThinking}|${store.works.size}|${store.sessions.size}`;
+    const follow = store.leadSettings ? store.leadSettings.follow_up !== false : null;
+    const key = `${store.journalRev}|${store.leadThinking}|${store.works.size}|${store.sessions.size}|${follow}`;
     if (!force && key === this.#paintedKey) return;
     this.#paintedKey = key;
     const entries = [...store.journal.values()];
 
     this.querySelector("[data-thinking]").hidden = !store.leadThinking;
+    const followBtn = this.querySelector("[data-follow]");
+    followBtn.hidden = follow === null;
+    followBtn.setAttribute("aria-pressed", follow ? "true" : "false");
+    followBtn.textContent = follow ? "Follow-ups on" : "Follow-ups paused";
 
     const questions = openQuestions(entries);
     const qBox = this.querySelector("[data-questions]");

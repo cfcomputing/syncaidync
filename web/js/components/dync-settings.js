@@ -1,4 +1,5 @@
-import { DyncElement, html } from "../lib/element.js";
+import { DyncElement, html, escapeText } from "../lib/element.js";
+import { agentLabel } from "../lib/labels.js";
 import { openDialog } from "../lib/dialog.js";
 import * as prefs from "../lib/prefs.js";
 import * as themes from "../lib/themes.js";
@@ -39,6 +40,44 @@ export class DyncSettings extends DyncElement {
             </label>
             <p class="muted sm">Worktree nodes only. Merges frozen branches into the base with merge commits. Nothing is pushed. Skips when the repo is not on that base.</p>
             <p class="muted sm">Both run in SyncAiDync itself, so they act even with no tab open.</p>
+          </fieldset>
+
+          <fieldset data-lead-settings>
+            <legend>Lead</legend>
+            <div class="lead-grid">
+              <label>
+                <span>Agent</span>
+                <select name="lead_agent"></select>
+              </label>
+              <label>
+                <span>Model</span>
+                <input name="lead_model" list="lead-models" autocomplete="off" spellcheck="false" placeholder="Agent default" />
+                <datalist id="lead-models"></datalist>
+              </label>
+              <label>
+                <span>New works run in</span>
+                <select name="lead_ws_kind">
+                  <option value="scratch">Scratch folder</option>
+                  <option value="worktree">New worktree</option>
+                  <option value="folder">Existing folder</option>
+                </select>
+              </label>
+              <label data-lead-ws-path hidden>
+                <span data-lead-ws-path-label>Repository</span>
+                <input name="lead_ws_path" autocomplete="off" spellcheck="false" placeholder="~/code/app" />
+              </label>
+            </div>
+            <p class="muted sm">Used when you do not name a place. The lead runs this agent once per turn.</p>
+            <label class="row">
+              <input type="checkbox" name="lead_follow_up" />
+              <span>Follow up by itself</span>
+            </label>
+            <p class="muted sm">When a node fails or a node’s agent asks a question, the lead takes a turn without waiting for you.</p>
+            <label class="row lead-cap">
+              <span>At most</span>
+              <input type="number" name="lead_cap" min="0" max="120" step="1" inputmode="numeric" />
+              <span>automatic turns an hour</span>
+            </label>
           </fieldset>
 
           <fieldset>
@@ -143,6 +182,11 @@ export class DyncSettings extends DyncElement {
         this.#saveWorkSettings(form);
         return;
       }
+      if (String(ev.target.name || "").startsWith("lead_")) {
+        this.#syncLeadWorkspace(form);
+        this.#saveLeadSettings(form);
+        return;
+      }
       this.#saveFromForm();
     });
 
@@ -186,6 +230,65 @@ export class DyncSettings extends DyncElement {
     openDialog(this.#dialog);
   }
 
+  #syncLeadWorkspace(form) {
+    const kind = form.elements.lead_ws_kind.value;
+    const row = this.querySelector("[data-lead-ws-path]");
+    row.hidden = kind === "scratch";
+    this.querySelector("[data-lead-ws-path-label]").textContent = kind === "worktree" ? "Repository" : "Folder";
+  }
+
+  async #loadLeadSettings(form) {
+    const fields = this.querySelectorAll("[data-lead-settings] input, [data-lead-settings] select");
+    for (const f of fields) f.disabled = true;
+    try {
+      const [lead, meta] = await Promise.all([api.get("/lead"), api.get("/meta").catch(() => null)]);
+      const s = lead.settings || {};
+      const agents = (meta?.agents || []).filter((a) => a.id !== "shell" && (a.installed || a.id === s.agent));
+      const select = form.elements.lead_agent;
+      select.innerHTML = (agents.length ? agents : [{ id: s.agent || "claude", label: agentLabel(meta, s.agent || "claude") }])
+        .map((a) => `<option value="${escapeText(a.id)}">${escapeText(a.label || agentLabel(meta, a.id))}</option>`)
+        .join("");
+      select.value = s.agent || "claude";
+      const models = agents.find((a) => a.id === select.value)?.models || [];
+      this.querySelector("#lead-models").innerHTML = models
+        .slice(0, 50)
+        .map((m) => `<option value="${escapeText(m)}"></option>`)
+        .join("");
+      form.elements.lead_model.value = s.model || "";
+      const ws = s.workspace || { kind: "scratch" };
+      form.elements.lead_ws_kind.value = ws.kind || "scratch";
+      form.elements.lead_ws_path.value = ws.kind === "worktree" ? ws.repo || "" : ws.kind === "folder" ? ws.path || "" : "";
+      form.elements.lead_follow_up.checked = s.follow_up !== false;
+      form.elements.lead_cap.value = String(s.max_auto_turns_per_hour ?? 12);
+      this.#syncLeadWorkspace(form);
+      for (const f of fields) f.disabled = false;
+    } catch {
+      /* stays disabled: the server could not be reached */
+    }
+  }
+
+  async #saveLeadSettings(form) {
+    const kind = form.elements.lead_ws_kind.value;
+    const path = form.elements.lead_ws_path.value.trim();
+    if (kind !== "scratch" && !path) return; // wait until a path is typed
+    const workspace =
+      kind === "worktree" ? { kind, repo: path } : kind === "folder" ? { kind, path } : { kind: "scratch" };
+    const cap = Math.max(0, Math.min(120, Math.round(Number(form.elements.lead_cap.value) || 0)));
+    const body = {
+      agent: form.elements.lead_agent.value,
+      model: form.elements.lead_model.value.trim() || null,
+      workspace,
+      follow_up: form.elements.lead_follow_up.checked,
+      max_auto_turns_per_hour: cap,
+    };
+    try {
+      await api.put("/lead/settings", body);
+    } catch (e) {
+      showToast(e?.message || "Could not save the lead's settings", { kind: "error" });
+      this.#loadLeadSettings(form);
+    }
+  }
+
   async #loadWorkSettings(form) {
     const boxes = [form.elements.auto_accept_cleanup, form.elements.auto_merge_when_done];
     for (const b of boxes) b.disabled = true;
@@ -224,6 +327,7 @@ export class DyncSettings extends DyncElement {
     const form = this.querySelector("[data-form]");
     form.elements.show_archived_sessions.checked = prefs.get("show-archived-sessions", false);
     this.#loadWorkSettings(form);
+    this.#loadLeadSettings(form);
     const a = prefs.get("alerts", DEFAULT_ALERTS) || DEFAULT_ALERTS;
     form.elements.sound.checked = !!a.sound;
     form.elements.volume.value = String(a.volume ?? 0.7);

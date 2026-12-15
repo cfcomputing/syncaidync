@@ -274,6 +274,13 @@ dialog.ask-dialog {
   gap: 1rem;
 }
 .ask-head h2 { margin: 0; }
+.ask-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.ask-follow[aria-pressed="true"] { color: var(--ok); }
+.ask-follow[aria-pressed="false"] { color: var(--warn); }
 .ask-journal {
   font-size: 0.84rem;
   color: var(--text-muted);

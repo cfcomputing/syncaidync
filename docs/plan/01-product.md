@@ -233,6 +233,13 @@ say what you want; the lead routes it. The dialog shows:
   reason, with links to the work or session it touched.
 - "The lead is thinking…" while a turn runs.
 - **New session** and **New work**, for when you would rather do it yourself.
+- **Follow-ups on / paused**: whether the lead acts by itself.
+
+With follow-ups on, the lead takes a turn without you when a node fails or a node's agent stops
+to ask a question: it may retry, add a node, answer the agent, or ask you. The event and what
+the lead did show as one card in the Journal. **Settings → Lead** picks the lead's agent and
+model, where new works run when you do not say, follow-ups, and the most automatic turns an
+hour (default 12).
 
 ## 3. The board
 

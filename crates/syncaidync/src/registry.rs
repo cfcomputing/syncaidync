@@ -1138,6 +1138,9 @@ impl Registry {
 
     async fn publish_session(&self, session: &Session) {
         self.hub.publish("session", session);
+        if let Some(lead) = self.works().and_then(|w| w.lead()) {
+            lead.session_changed(session);
+        }
     }
 
     async fn persist(&self) {
