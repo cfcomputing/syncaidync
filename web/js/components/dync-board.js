@@ -19,7 +19,7 @@ import "./dync-empty-board.js";
 import "./dync-canvas.js";
 import { removeWork } from "./dync-work-group.js";
 import { relativeTime, absoluteTime } from "../lib/time.js";
-import { isPastWork, pastWorks, workEndedAt } from "../lib/work.js";
+import { isPastWork, pastKind, pastLabel, pastWorks, workEndedAt } from "../lib/work.js";
 
 const DEFAULT_BOARD = { layout: "rows", collapsed: [], free: {} };
 
@@ -450,14 +450,13 @@ export class DyncBoard extends DyncElement {
     this.#historyKey = key;
     rows.innerHTML = past
       .map((w) => {
-        const merged = !!w.merged_at;
         const nodes = w.nodes || [];
         const frozen = nodes.filter((n) => n.status === "frozen").length;
         const at = workEndedAt(w);
         const id = escapeText(w.id);
         return `<li class="work-history-row">
           <button type="button" class="ghost wh-title" data-history-open="${id}" title="Open this work">${escapeText(w.title || "Work")}</button>
-          <span class="work-badge" data-status="${merged ? "merged" : "dropped"}">${merged ? "Merged" : "Dropped"}</span>
+          <span class="work-badge" data-status="${pastKind(w)}">${pastLabel(w)}</span>
           <span class="muted sm wh-meta"><time datetime="${new Date(at).toISOString()}" title="${escapeText(absoluteTime(at))}">${escapeText(relativeTime(at))}</time> · ${frozen} of ${nodes.length} frozen</span>
           <span class="wh-actions">
             <button type="button" class="ghost sm" data-history-remove="${id}" aria-label="Remove ${escapeText(w.title || "work")} from history">Remove</button>

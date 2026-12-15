@@ -9,6 +9,7 @@ import {
   nodeNeedsRetry,
   nodeReadingOrder,
   isPastWork,
+  pastLabel,
   pastWorks,
   workEndedAt,
   strictestGate,
@@ -164,7 +165,7 @@ test("arrow keys move to the nearest node that way, by layout", () => {
   assert.deepEqual(nodeReadingOrder(p), ["n1", "n2", "n3", "n4"]);
 });
 
-test("dropped and merged works go to history, newest first", () => {
+test("done, merged, and dropped works go to history, newest first", () => {
   const works = new Map([
     ["a", { id: "a", status: "running", updated_at: 50 }],
     ["b", { id: "b", status: "dropped", updated_at: 20 }],
@@ -172,9 +173,12 @@ test("dropped and merged works go to history, newest first", () => {
     ["d", { id: "d", status: "done", merged_at: null, updated_at: 40 }],
   ]);
   assert.equal(isPastWork(works.get("a")), false);
-  assert.equal(isPastWork(works.get("d")), false);
+  assert.equal(isPastWork(works.get("d")), true);
+  assert.equal(pastLabel(works.get("b")), "Dropped");
+  assert.equal(pastLabel(works.get("c")), "Merged");
+  assert.equal(pastLabel(works.get("d")), "Done");
   assert.equal(isPastWork(works.get("b")), true);
   assert.equal(workEndedAt(works.get("c")), 30);
-  assert.deepEqual(pastWorks(works).map((w) => w.id), ["c", "b"]);
+  assert.deepEqual(pastWorks(works).map((w) => w.id), ["d", "c", "b"]);
   assert.deepEqual(pastWorks([]), []);
 });

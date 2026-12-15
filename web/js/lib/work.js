@@ -315,9 +315,21 @@ export function nodeReadingOrder(positions) {
     .map(([id]) => id);
 }
 
-/** A dropped or merged work: it leaves the board for the history list. */
+/** A finished (done), merged, or dropped work: it leaves the board for the history list. */
 export function isPastWork(work) {
-  return !!work && (work.status === "dropped" || !!work.merged_at);
+  return !!work && (work.status === "dropped" || work.status === "done" || !!work.merged_at);
+}
+
+/** How a past work ended: "merged", "dropped", or "done". */
+export function pastKind(work) {
+  if (work?.merged_at) return "merged";
+  return work?.status === "dropped" ? "dropped" : "done";
+}
+
+const PAST_LABELS = { merged: "Merged", dropped: "Dropped", done: "Done" };
+
+export function pastLabel(work) {
+  return PAST_LABELS[pastKind(work)];
 }
 
 /** When a past work ended: its merge, else its last change. */

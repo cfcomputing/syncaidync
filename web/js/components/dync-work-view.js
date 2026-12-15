@@ -5,6 +5,8 @@ import { stateLabel } from "../lib/labels.js";
 import {
   gateClassLabel,
   isPastWork,
+  pastKind,
+  pastLabel,
   layoutDraftGraph,
   neighborNode,
   nodeCounts,
@@ -228,7 +230,7 @@ export class DyncWorkView extends DyncElement {
     const done = w.status === "done";
     const endedAt = w.merged_at || w.updated_at;
     const ended = past
-      ? `<span class="muted sm" title="${escapeText(absoluteTime(endedAt))}">${w.merged_at ? "Merged" : "Dropped"} ${escapeText(absoluteTime(endedAt))}</span>`
+      ? `<span class="muted sm" title="${escapeText(absoluteTime(endedAt))}">${pastKind(w) === "done" ? "Finished" : pastLabel(w)} ${escapeText(absoluteTime(endedAt))}</span>`
       : "";
     bar.innerHTML = `
       <button type="button" class="ghost sm" data-action="back">← Board</button>
@@ -318,9 +320,15 @@ export class DyncWorkView extends DyncElement {
   #paintAlerts() {
     const host = this.querySelector("[data-alerts]");
     if (!host || !this.#work) return;
-    host.innerHTML = isPastWork(this.#work)
-      ? `<p class="muted sm work-past-note">This work is ${this.#work.merged_at ? "merged" : "dropped"}. It is kept here to look back on; nothing in it runs.</p>`
-      : workAlertsHtml(this.#work, { paths: true });
+    const w = this.#work;
+    if (!isPastWork(w)) {
+      host.innerHTML = workAlertsHtml(w, { paths: true });
+      return;
+    }
+    const kind = pastKind(w);
+    const canMerge = kind === "done" && w.workspace?.kind === "worktree";
+    const what = { merged: "merged", dropped: "dropped", done: "done" }[kind];
+    host.innerHTML = `<p class="muted sm work-past-note">This work is ${what}. It is kept here to look back on; nothing in it runs.${canMerge ? " Its branches are not merged yet: use Merge into base… when you are ready." : ""}</p>`;
   }
 
   #paintDetail() {
