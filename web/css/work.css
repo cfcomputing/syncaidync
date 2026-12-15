@@ -592,13 +592,20 @@ button.wg-node[data-gate] {
   min-height: 18rem;
 }
 
+.work-draft-graph {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  min-height: 0;
+}
 .work-draft-canvas-wrap {
   position: relative;
   display: flex;
+  flex: 1;
   min-height: 16rem;
   max-height: 26rem;
   overflow: auto;
-  padding-bottom: 2.75rem;
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-sm);
   background:
@@ -610,11 +617,8 @@ button.wg-node[data-gate] {
   margin: 0 auto;
 }
 .work-draft-add {
-  position: sticky;
-  left: 0.6rem;
-  bottom: 0.6rem;
-  align-self: flex-end;
-  margin: 0 0 -2.15rem 0.6rem;
+  align-self: flex-start;
+  white-space: nowrap;
 }
 
 .work-draft-inspector {

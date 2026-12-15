@@ -102,8 +102,10 @@ export class DyncNewWork extends DyncElement {
               <input name="title" autocomplete="off" maxlength="120" />
             </label>
             <div class="work-draft-layout">
-              <div class="work-draft-canvas-wrap">
-                <div class="work-draft-canvas" data-canvas></div>
+              <div class="work-draft-graph">
+                <div class="work-draft-canvas-wrap">
+                  <div class="work-draft-canvas" data-canvas></div>
+                </div>
                 <button type="button" class="ghost sm work-draft-add" data-add-node>+ Add node</button>
               </div>
               <aside class="work-draft-inspector" data-inspector>

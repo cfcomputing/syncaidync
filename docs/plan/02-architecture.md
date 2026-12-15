@@ -573,7 +573,8 @@ A multi-node effort. Edges are the `depends_on` lists on nodes (never stored twi
 - `merged_at` is set after a successful Merge into base (manual or Settings auto-merge).
   Auto-merge runs on the server when a worktree work becomes `done` with `auto_merge_when_done`
   on; it is tried once per work per run and skipped (with a `work_notice`) when blocked.
-- A `failed` node whose own session is resumed goes back to `working`.
+- A `failed` node whose own session is resumed goes back to `working`. At startup, a `working`
+  or `ready` node whose session ended with the last run is marked `failed`.
 - Node `kind`: `fix`, `audit`, `docs`, `review`, `other`.
 - Node `status`: `waiting`, `ready`, `working`, `frozen`, `failed`, `dropped`.
 - `fit.agent` is an AgentId (`claude`, `codex`, `pi`, `cursor`); never `shell` for a work node.

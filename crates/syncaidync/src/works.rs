@@ -194,6 +194,37 @@ impl Works {
         });
     }
 
+    /// At startup every session from the last run has ended: a node still marked working or
+    /// ready on one of them failed. Resuming that session puts it back to working.
+    pub async fn reconcile_sessions(&self, reg: &Registry) {
+        let _op = self.op.lock().await;
+        let all: Vec<Work> = self.inner.lock().await.values().cloned().collect();
+        for mut work in all {
+            if work.status == WorkStatus::Dropped {
+                continue;
+            }
+            let before = work.clone();
+            let stuck: Vec<(String, Option<String>)> = work
+                .nodes
+                .iter()
+                .filter(|n| matches!(n.status, NodeStatus::Working | NodeStatus::Ready))
+                .map(|n| (n.id.clone(), n.session.clone()))
+                .collect();
+            for (node, session) in stuck {
+                let live = match &session {
+                    Some(sid) => reg.get(sid).await.is_some_and(|s| s.live),
+                    None => false,
+                };
+                if session.is_some() && !live {
+                    mark_node_failed(&mut work, &node, now_ms());
+                }
+            }
+            if work != before {
+                self.store_publish(work).await;
+            }
+        }
+    }
+
     /// A failed node's own session was resumed: it is working again.
     pub async fn on_session_resumed(&self, session: &syncaidync_core::Session) {
         let (Some(work_id), Some(node_id)) = (&session.work, &session.node) else {

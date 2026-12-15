@@ -11,7 +11,8 @@
   auto-merge when done (repo must already be on that base). Nothing is pushed.
 - Settings can auto-accept cleanup gates. Both work settings run in SyncAiDync itself, so they
   act with no tab open. Start fills a manual check for any bare criterion.
-- A failed node goes back to working when its session is resumed.
+- A failed node goes back to working when its session is resumed, and a node whose session ended
+  when SyncAiDync last quit shows as failed instead of working.
 
 ## 0.1.4
 

@@ -165,6 +165,7 @@ pub async fn serve(
     let works = crate::works::Works::load(&config.home, hub.clone());
     registry.set_works(&works);
     works.set_registry(&registry);
+    works.reconcile_sessions(&registry).await;
     let mut app = AppState::new(config, hub);
     app.registry = Some(registry);
     app.reviews = Some(reviews);
