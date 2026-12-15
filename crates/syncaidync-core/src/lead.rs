@@ -491,6 +491,50 @@ pub fn question_input(session: &str, title: &str, work: &str, node: &str, asked:
     )
 }
 
+/// The journal line when a node's goal stops and waits for the person.
+pub fn pause_event(title: &str, message: &str, manual: &[String]) -> String {
+    let msg: String = message.trim().chars().take(240).collect();
+    match manual.len() {
+        0 => format!("Node “{title}” paused and waits for you: {msg}"),
+        n => format!(
+            "Node “{title}” finished its turn and waits for you to tick {n} check{}: {}",
+            if n == 1 { "" } else { "s" },
+            manual.join("; ").chars().take(600).collect::<String>()
+        ),
+    }
+}
+
+/// The input for a turn the lead starts when a node's goal pauses for the person.
+pub fn pause_input(
+    session: &str,
+    title: &str,
+    work: &str,
+    node: &str,
+    message: &str,
+    manual: &[String],
+) -> String {
+    let checks = if manual.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nChecks only the person can tick:\n{}",
+            manual
+                .iter()
+                .map(|c| format!("- {c}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    };
+    format!(
+        "No message from the person. Node {node} of work {work} (session {session}, “{title}”) \
+         stopped and its goal waits for the person: {}{checks}\n\
+         You cannot tick checks or freeze nodes. Ask the person (ask_user), in one or two \
+         sentences, to look at the node's work and tick its checks or press Freeze in the work \
+         view, naming what to look at. Add no other actions unless the journal says to.",
+        message.trim().chars().take(600).collect::<String>()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,6 +782,28 @@ mod tests {
         assert!(q.contains("<<<\nWhich DB?\n>>>"));
         assert!(q.contains("not the person's"));
         assert!(follow_up_input("Node “X” failed.").contains("Node “X” failed."));
+    }
+
+    #[test]
+    fn pauses_read_plainly() {
+        assert_eq!(
+            pause_event("Audit", "x", &["Repo noted".into(), "Screens taken".into()]),
+            "Node “Audit” finished its turn and waits for you to tick 2 checks: Repo noted; Screens taken"
+        );
+        assert_eq!(
+            pause_event("Audit", " Round limit reached ", &[]),
+            "Node “Audit” paused and waits for you: Round limit reached"
+        );
+        let i = pause_input(
+            "s1",
+            "Audit",
+            "w1",
+            "n1",
+            "Tick them",
+            &["Repo noted".into()],
+        );
+        assert!(i.contains("- Repo noted"));
+        assert!(i.contains("You cannot tick checks"));
     }
 
     #[test]

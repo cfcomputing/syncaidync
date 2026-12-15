@@ -5,6 +5,7 @@ import * as themes from "../lib/themes.js";
 import * as prefs from "../lib/prefs.js";
 import { openAsk, questionsCount } from "./dync-ask.js";
 import { openQuestions } from "../lib/journal.js";
+import { nodeWaitLabel } from "../lib/nodewait.js";
 import { openImport } from "./dync-import.js";
 import { openSettings } from "./dync-settings.js";
 import { store } from "../lib/store.js";
@@ -37,7 +38,7 @@ const BLOCKED_SHORT = {
 function queueItemLabel(session) {
   const raw = String(session?.title || "").trim() || "Untitled";
   const title = raw.length > 36 ? `${raw.slice(0, 33)}…` : raw;
-  let status = stateLabel(session);
+  let status = nodeWaitLabel(session) || stateLabel(session);
   if (session?.state === "blocked") {
     status = BLOCKED_SHORT[session.blocked?.kind] || "Blocked on you";
   }

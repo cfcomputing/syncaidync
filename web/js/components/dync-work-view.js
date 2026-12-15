@@ -23,6 +23,7 @@ import * as route from "../lib/route.js";
 import { acceptGate, dropWork, freezeNode, removeWork, retryNode, workAlertsHtml } from "./dync-work-group.js";
 import { absoluteTime } from "../lib/time.js";
 import * as prefs from "../lib/prefs.js";
+import { manualChecksLeft, nodeWaitLabel } from "../lib/nodewait.js";
 import "./dync-terminal.js";
 
 const KINDS = ["fix", "audit", "docs", "review", "other"];
@@ -48,6 +49,8 @@ export class DyncWorkView extends DyncElement {
   /** The terminal pane under the graph: shown or not, and its share of the height. */
   #termPrefs = { ...TERM_DEFAULT };
   #termKey = "";
+  /** What each node waits on you for, as last painted on the graph. */
+  #waitKey = "";
 
   mount() {
     this.#workId = this.getAttribute("work-id") || "";
@@ -90,6 +93,10 @@ export class DyncWorkView extends DyncElement {
     );
     this.on(this, "click", (ev) => this.#onClick(ev));
     this.on(this, "keydown", (ev) => this.#onGraphKey(ev));
+    this.on(this, "change", (ev) => {
+      const box = ev.target.closest?.("[data-manual-check]");
+      if (box) this.#tickCheck(box);
+    });
     this.#termPrefs = prefs.get("work-terminal", TERM_DEFAULT) || { ...TERM_DEFAULT };
     this.#bindTerminalPane();
     this.cleanup(store.subscribe(() => this.#sync()));
@@ -146,8 +153,15 @@ export class DyncWorkView extends DyncElement {
       }
       this.#paintBar();
       this.#paintGraph();
+      this.#waitKey = this.#nodeWaits();
       this.#paintAlerts();
       this.#paintEdit();
+    }
+    // A node session that starts or stops needing you changes the graph without a work event.
+    const waits = this.#nodeWaits();
+    if (!workChanged && waits !== this.#waitKey) {
+      this.#waitKey = waits;
+      this.#paintGraph();
     }
     const sid = this.#selected()?.session;
     const session = sid ? store.sessions.get(sid) || null : null;
@@ -156,6 +170,29 @@ export class DyncWorkView extends DyncElement {
       this.#paintDetail();
     }
     this.#paintTerminal();
+  }
+
+  async #tickCheck(box) {
+    const sid = this.#selected()?.session;
+    if (!sid) return;
+    box.disabled = true;
+    try {
+      await api.post(`/sessions/${encodeURIComponent(sid)}/goal/manual`, {
+        check: box.dataset.manualCheck,
+        done: box.checked,
+      });
+    } catch (e) {
+      box.checked = !box.checked;
+      showToast(e instanceof ApiError ? e.message : "Could not tick the check");
+    } finally {
+      box.disabled = false;
+    }
+  }
+
+  #nodeWaits() {
+    return (this.#work?.nodes || [])
+      .map((n) => (n.session ? nodeWaitLabel(store.sessions.get(n.session)) : ""))
+      .join("|");
   }
 
   #bindTerminalPane() {
@@ -399,15 +436,16 @@ export class DyncWorkView extends DyncElement {
         const sel = n.id === this.#selectedId ? " is-selected" : "";
         const tab = n.id === tabId ? "0" : "-1";
         const current = n.id === this.#selectedId ? ' aria-current="true"' : "";
-        return `<button type="button" class="ghost wg-node${sel}" tabindex="${tab}"${current} data-node-id="${escapeText(n.id)}" data-status="${escapeText(st)}"${gate ? " data-gate" : ""} style="left:${p.x}px;top:${p.y}px;width:${NODE_W}px;height:${NODE_H}px">
+        const wait = !gate && n.session && !isPastWork(w) ? nodeWaitLabel(store.sessions.get(n.session)) : "";
+        return `<button type="button" class="ghost wg-node${sel}" tabindex="${tab}"${current} data-node-id="${escapeText(n.id)}" data-status="${escapeText(st)}"${gate ? " data-gate" : ""}${wait ? " data-needs-you" : ""} style="left:${p.x}px;top:${p.y}px;width:${NODE_W}px;height:${NODE_H}px">
           <span class="wg-node-top">
             <span class="work-kind" data-kind="${escapeText(n.kind || "other")}">${escapeText(n.kind || "other")}</span>
             <span class="wg-node-fit">${escapeText(n.fit?.agent || "")}</span>
           </span>
           <span class="wg-node-title">${escapeText(n.title || n.id)}</span>
           <span class="wg-node-foot">
-            <span class="work-dot" data-status="${escapeText(gate ? "gate" : st)}"></span>
-            ${escapeText(gate ? "Waiting at a gate" : nodeStatusLabel(st))}
+            <span class="work-dot" data-status="${escapeText(gate ? "gate" : wait ? "you" : st)}"></span>
+            ${escapeText(gate ? "Waiting at a gate" : wait || nodeStatusLabel(st))}
           </span>
         </button>`;
       })
@@ -458,6 +496,20 @@ export class DyncWorkView extends DyncElement {
         ? `<span class="sc-dot" data-state="${escapeText(s.state)}"></span> ${escapeText(stateLabel(s))}`
         : "Session removed"
       : "Not started";
+    // A paused goal waiting on checks only you can tick: tick them here.
+    const left = s && !isPastWork(w) && s.goal?.status === "paused" ? manualChecksLeft(s.goal) : [];
+    const yourChecks = left.length
+      ? `<div class="work-your-checks" role="group" aria-label="Checks for you to tick">
+          <h3>Your checks</h3>
+          <p class="muted sm">The agent finished its turn. Tick each check that holds. When all do, the node freezes and the next nodes start. Or press Freeze to accept it as it is.</p>
+          <ul>${(s.goal.checks || [])
+            .filter((c) => c.kind === "manual")
+            .map(
+              (c) => `<li><label><input type="checkbox" data-manual-check="${escapeText(c.id)}"${c.done ? " checked" : ""} /> <span>${escapeText(c.title || c.id)}</span></label></li>`,
+            )
+            .join("")}</ul>
+        </div>`
+      : "";
     host.innerHTML = `<section class="work-detail">
       <header class="work-detail-head">
         <span class="work-kind" data-kind="${escapeText(n.kind || "other")}">${escapeText(n.kind || "other")}</span>
@@ -474,6 +526,7 @@ export class DyncWorkView extends DyncElement {
       ${n.goal?.text ? `<h3>Goal</h3><p>${escapeText(n.goal.text)}</p>` : ""}
       ${criteria ? `<h3>Done when</h3><ul class="work-criteria">${criteria}</ul>` : ""}
       ${n.brief ? `<h3>Brief</h3><p class="muted">${escapeText(n.brief)}</p>` : ""}
+      ${yourChecks}
       <div class="work-detail-actions">
         ${n.session && s ? `<button type="button" class="sm" data-open-session="${escapeText(n.session)}">Open session</button>` : ""}
         ${!isPastWork(w) && nodeNeedsRetry(n) ? `<button type="button" class="ghost sm" data-retry="${escapeText(n.id)}">Retry</button>` : ""}

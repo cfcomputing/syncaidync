@@ -687,7 +687,12 @@ entry, when:
 
 - a node fails (its `event` entry carries the work's events' follow-up flag), or
 - a live session that belongs to a work becomes Blocked on a question; the server writes an
-  `event` entry "Session “T” asks: …" (first 240 characters), once per session and block.
+  `event` entry "Session “T” asks: …" (first 240 characters), once per session and block, or
+- a live session that belongs to a work has its goal pause for any reason but `ended` (most
+  often `manual`: every command check passes and manual checks are left). The `event` entry
+  reads "Node “T” finished its turn and waits for you to tick N checks: …" (or "Node “T”
+  paused and waits for you: …"), once per session, goal and round. The lead cannot tick checks
+  or freeze, so its input asks it to tell you what to look at with `ask_user`.
 
 The triggering entry gets the new turn's id. The turn's input says no one wrote it, fences the
 agent's own words, and asks the lead to answer from the journal or ask you. At most

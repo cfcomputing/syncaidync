@@ -11,7 +11,7 @@ import { askConfirm } from "../lib/prompt.js";
 import { showToast } from "../lib/toast.js";
 import * as route from "../lib/route.js";
 import { store } from "../lib/store.js";
-import { needsYou } from "../lib/queue.js";
+import { nodeWaitLabel } from "../lib/nodewait.js";
 
 const PATHS_SHOWN = 8;
 
@@ -222,8 +222,9 @@ export class DyncWorkGroup extends DyncElement {
         const st = n.status || "waiting";
         const gate = (w.gates || []).some((g) => g.node === n.id);
         const session = n.session ? store.sessions.get(n.session) : null;
-        const waiting = !!session && needsYou(session) && !session.snoozed;
-        const hint = `${n.title || n.id} · ${nodeStatusLabel(st)}${gate ? " · gate" : ""}${waiting ? " · needs you" : ""}${session ? " · open its session" : ""}`;
+        const waitLabel = st === "working" ? nodeWaitLabel(session) : "";
+        const waiting = !!waitLabel;
+        const hint = `${n.title || n.id} · ${waitLabel || nodeStatusLabel(st)}${gate ? " · gate" : ""}${session ? " · open its session" : ""}`;
         const inner = `<span class="work-dot" data-status="${escapeText(gate ? "gate" : st)}"></span>
           <span class="wc-node-title">${escapeText(n.title || n.id)}</span>
           ${waiting ? `<span class="wc-node-you" aria-hidden="true"></span>` : ""}`;

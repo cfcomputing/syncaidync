@@ -1,6 +1,6 @@
 import { DyncElement, escapeText } from "../lib/element.js";
 import { store } from "../lib/store.js";
-import { needsYou } from "../lib/queue.js";
+import { nodeWaitLabel } from "../lib/nodewait.js";
 import {
   isPastWork,
   layoutDraftGraph,
@@ -69,7 +69,7 @@ export class DyncNodeGraph extends DyncElement {
     const sessions = (w?.nodes || [])
       .map((n) => {
         const ns = n.session ? store.sessions.get(n.session) : null;
-        return ns ? `${ns.id}:${ns.state}` : "";
+        return ns ? `${ns.id}:${ns.state}:${nodeWaitLabel(ns)}` : "";
       })
       .join("|");
     const key = `${s?.id}|${w?.id}|${w?.updated_at}|${store.journalRev}|${sessions}`;
@@ -94,13 +94,14 @@ export class DyncNodeGraph extends DyncElement {
       .map((n) => {
         const mine = n.id === s.node;
         const ns = n.session ? store.sessions.get(n.session) : null;
-        const waiting = !!ns && needsYou(ns) && !ns.snoozed;
+        const waitLabel = n.status === "working" ? nodeWaitLabel(ns) : "";
+        const waiting = !!waitLabel;
         const deps = (n.depends_on || []).length
           ? `<span class="ng-deps muted">after ${(n.depends_on || [])
               .map((d) => escapeText((w.nodes || []).find((x) => x.id === d)?.title || d))
               .join(", ")}</span>`
           : "";
-        const status = `${nodeStatusLabel(n.status)}${gated.has(n.id) ? " · gate" : ""}${waiting ? " · needs you" : ""}`;
+        const status = `${waitLabel || nodeStatusLabel(n.status)}${gated.has(n.id) ? " · gate" : ""}`;
         const title = escapeText(n.title || n.id);
         return `<li class="ng-node" data-status="${escapeText(n.status)}"${mine ? ' aria-current="true"' : ""}${waiting ? " data-needs-you" : ""}>
           <span class="work-dot" data-status="${escapeText(gated.has(n.id) ? "gate" : n.status)}" aria-hidden="true"></span>

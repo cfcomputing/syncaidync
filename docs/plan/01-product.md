@@ -237,8 +237,11 @@ say what you want; the lead routes it. The dialog shows:
 - **New session** and **New work**, for when you would rather do it yourself.
 - **Follow-ups on / paused**: whether the lead acts by itself.
 
-With follow-ups on, the lead takes a turn without you when a node fails or a node's agent stops
-to ask a question: it may retry, add a node, answer the agent, or ask you. The event and what
+With follow-ups on, the lead takes a turn without you when a node fails, a node's agent stops
+to ask a question, or a node's goal stops and waits for you (most often: the agent finished and
+only checks you tick are left). It may retry, add a node, answer the agent, or ask you. In the
+work view such a node reads "Needs your check" on the graph, and its detail lists the checks to
+tick; ticking the last one freezes the node and starts the next. The event and what
 the lead did show as one card in the Journal. **Settings → Lead** picks the lead's agent and
 model, where new works run when you do not say, follow-ups, and the most automatic turns an
 hour (default 12).

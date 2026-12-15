@@ -958,3 +958,37 @@ button.ng-title:hover { color: var(--accent-ink); text-decoration: underline; }
   margin: auto;
   font-size: 0.88rem;
 }
+
+/* —— A node waiting on you (checks to tick, a question, a pause) —— */
+.work-dot[data-status="you"] { background: var(--warn); }
+.wg-node[data-needs-you] {
+  border-color: var(--warn);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 35%, transparent), var(--shadow-sm);
+}
+.wg-node[data-needs-you] .wg-node-foot { color: var(--warn); font-weight: 600; }
+.work-your-checks {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.7rem;
+  border: var(--border-width) solid var(--warn);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+.work-your-checks h3 { margin-top: 0; }
+.work-your-checks ul {
+  list-style: none;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.work-your-checks label {
+  display: flex;
+  align-items: flex-start;
+  font-weight: 500;
+  color: var(--text);
+  gap: 0.5rem;
+  font-size: 0.88rem;
+}
+.work-your-checks input { flex: none; width: auto; margin: 0.15rem 0 0; }
+.work-your-checks label > span { flex: 1; min-width: 0; }

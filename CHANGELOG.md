@@ -19,6 +19,10 @@
   them and show when they need you. **Make it a work** turns a plain session into a one-node
   work (the lead can do it too), **Freeze** marks a working node done, and a node session's
   Session tool shows its work: sibling nodes, gates, and the lead's entries.
+- **Nodes that wait on you say so**: when a node's agent finishes and only your checks are
+  left, the graph, the work card and Your move say "Needs your check", the work view lists the
+  checks to tick (the last tick freezes the node and starts the next), and the lead asks you.
+  Before, such a node still read "Working" and the work sat still.
 - **Terminal in the graph**: the work view shows the selected node's live terminal under the
   graph, so you can watch and type while you move around it. Resize or hide it.
 

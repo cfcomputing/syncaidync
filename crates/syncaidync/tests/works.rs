@@ -917,3 +917,48 @@ async fn a_plain_session_becomes_a_work_and_you_can_freeze_its_node() {
         "{texts:?}"
     );
 }
+
+#[tokio::test]
+async fn a_node_waiting_on_your_checks_is_written_down_and_the_lead_asks_you() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let mut node = node_with("n1", &[]);
+    node["goal"]["checks"] = json!([{
+        "id": "c1", "criterion": "k1", "title": "Screenshots look right", "kind": "manual",
+        "stage": "quick", "command": null, "guards": [], "timeout_s": 30, "why": "eyes"
+    }]);
+    let work = ctx
+        .start_work(
+            json!({ "kind": "scratch" }),
+            vec![node, node_with("n2", &["n1"])],
+        )
+        .await;
+    let s1 = node_session(&work, "n1");
+    lead_answers(
+        &ctx,
+        json!({ "reply": "Step one is done and needs your look.",
+                "actions": [{ "type": "ask_user",
+                              "question": "Do the screenshots look right? Tick the check or Freeze the node." }] }),
+    );
+    ctx.turn(&s1).await;
+
+    let waits = wait_journal(&ctx, "the pause event", |e| {
+        e["kind"] == "event"
+            && e["text"]
+                .as_str()
+                .unwrap()
+                .contains("waits for you to tick 1 check")
+    })
+    .await;
+    assert_eq!(
+        waits["text"],
+        "Node “Two step task · Make done.txt” finished its turn and waits for you to tick 1 check: Screenshots look right"
+    );
+    assert_eq!(waits["refs"]["node"], "n1");
+    let asked = wait_journal(&ctx, "the question", |e| e["question"] == true).await;
+    assert_eq!(asked["turn"], waits["turn"]);
+    assert!(asked["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("Do the screenshots look right?"));
+}

@@ -7,10 +7,10 @@ use std::sync::{Arc, OnceLock, Weak};
 use serde::{Deserialize, Serialize};
 use syncaidync_core::{
     action_summary, build_lead_prompt, clean_entry_text, edit_entry, follow_up_input,
-    node_from_action, parse_lead_reply, question_input, select_journal, take_auto_turn,
-    trim_journal, validate_lead_action, work_events, AgentId, BlockedKind, Entry, EntryKind,
-    GoalStatus, LeadAction, LeadSettings, LeadState, Node, NodeBrief, Refs, Session, SessionBrief,
-    State, Work, WorkBrief, WorkStatus, JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT,
+    node_from_action, parse_lead_reply, pause_event, pause_input, question_input, select_journal,
+    take_auto_turn, trim_journal, validate_lead_action, work_events, AgentId, BlockedKind, Entry,
+    EntryKind, GoalStatus, LeadAction, LeadSettings, LeadState, Node, NodeBrief, Refs, Session,
+    SessionBrief, State, Work, WorkBrief, WorkStatus, JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT,
 };
 use tokio::sync::Mutex;
 
@@ -148,11 +148,13 @@ impl Lead {
         Box::pin(async move { self.run_turn(&turn, &input, reg, works).await })
     }
 
-    /// A session changed. When a session in a work stops to ask a question, the lead hears it.
+    /// A session changed. When a session in a work stops to ask a question, or its goal stops
+    /// and waits for you, the lead hears it.
     pub fn session_changed(&self, s: &Session) {
         let (Some(work), Some(node)) = (s.work.clone(), s.node.clone()) else {
             return;
         };
+        self.goal_paused(s, &work, &node);
         let Some(blocked) = s.blocked.as_ref() else {
             return;
         };
@@ -523,6 +525,53 @@ impl Lead {
     }
 
     /// Write what a stored change to a work produced. Generated text never fails the change.
+    fn goal_paused(&self, s: &Session, work: &str, node: &str) {
+        use syncaidync_core::goal::{CheckKind, PauseReason};
+        let Some(goal) = s.goal.as_ref() else {
+            return;
+        };
+        let Some(paused) = goal.paused.as_ref() else {
+            return;
+        };
+        // An ended session is a failed node; that has its own follow-up.
+        if goal.status != GoalStatus::Paused || paused.reason == PauseReason::Ended || !s.live {
+            return;
+        }
+        {
+            let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+            if !asked.insert((
+                format!("{}#paused", s.id),
+                goal.started_at + goal.round as u64,
+            )) {
+                return;
+            }
+        }
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        let manual: Vec<String> = goal
+            .checks
+            .iter()
+            .filter(|c| c.kind == CheckKind::Manual && !c.done)
+            .map(|c| c.title.clone())
+            .collect();
+        let (id, title, message) = (s.id.clone(), s.title.clone(), paused.message.clone());
+        let (work, node) = (work.to_string(), node.to_string());
+        tokio::spawn(async move {
+            let text = pause_event(&title, &message, &manual);
+            let refs = Refs {
+                work: Some(work.clone()),
+                node: Some(node.clone()),
+                session: Some(id.clone()),
+            };
+            let Ok(entry) = me.add(EntryKind::Event, &text, refs, false, None).await else {
+                return;
+            };
+            let input = pause_input(&id, &title, &work, &node, &message, &manual);
+            me.start_auto(entry, input).await;
+        });
+    }
+
     pub async fn record_work(&self, before: Option<&Work>, after: &Work) {
         for ev in work_events(before, after) {
             let text: String = ev.text.chars().take(MAX_ENTRY_TEXT).collect();
