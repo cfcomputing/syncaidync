@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.5
 
 - **New work** drafts a multi-node graph with a fit per node, then runs each node as a
   goal-backed session. Frozen nodes raise undo-priced gates; failed nodes can Retry; waiting
@@ -18,6 +18,8 @@
   ends, and Alt+Enter opens the selected node's session. The graph is one tab stop.
 - A failed node goes back to working when its session is resumed, and a node whose session ended
   when SyncAiDync last quit shows as failed instead of working.
+- Long lines in a diff scroll sideways within their hunk, and added and removed lines keep their
+  colour across the full width.
 
 ## 0.1.4
 
