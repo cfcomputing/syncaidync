@@ -34,6 +34,8 @@ const validators = {
       : null,
   "new-session": (v) => (v && typeof v === "object" ? v : null),
   "new-work": (v) => (v && typeof v === "object" ? v : null),
+  // Where new works from Ask run: { mode: "auto" | "scratch" | "worktree" | "folder", path? }.
+  "ask-where": (v) => (v && typeof v === "object" && typeof v.mode === "string" ? v : null),
   // Last arranged workspace layout; new sessions copy this until they get their own.
   "workspace-seed": (v) => (v && typeof v === "object" && Array.isArray(v.groups) ? v : null),
   "goal-defaults": (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : null),

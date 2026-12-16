@@ -1,0 +1,111 @@
+// Where new works from Ask run: the lead's default, or a workspace picked in the dialog.
+// Pure functions only, so they can be tested with node --test.
+
+/** How many recent repositories the picker lists. */
+export const MAX_REPOS = 8;
+
+/**
+ * A choice kept between visits.
+ * @typedef {{ mode: "auto" } | { mode: "scratch" } | { mode: "worktree", path: string } | { mode: "folder", path: string }} WhereChoice
+ */
+
+/** @returns {WhereChoice} */
+export function normalizeChoice(v) {
+  if (!v || typeof v !== "object") return { mode: "auto" };
+  if (v.mode === "scratch") return { mode: "scratch" };
+  if ((v.mode === "worktree" || v.mode === "folder") && typeof v.path === "string" && v.path.trim()) {
+    return { mode: v.mode, path: v.path.trim() };
+  }
+  return { mode: "auto" };
+}
+
+/** The value of a choice in the picker's select. */
+export function choiceValue(choice) {
+  const c = normalizeChoice(choice);
+  return c.mode === "worktree" || c.mode === "folder" ? `${c.mode}:${c.path}` : c.mode;
+}
+
+/** Read a select value back into a choice. "other" is not a choice by itself. */
+export function choiceFromValue(value) {
+  const v = String(value || "");
+  const at = v.indexOf(":");
+  if (at > 0) return normalizeChoice({ mode: v.slice(0, at), path: v.slice(at + 1) });
+  return normalizeChoice({ mode: v });
+}
+
+/**
+ * The workspace sent with an ask, or null to let the lead decide.
+ * @returns {null | { kind: "scratch" } | { kind: "worktree", repo: string, base: null } | { kind: "folder", path: string }}
+ */
+export function workspaceFor(choice) {
+  const c = normalizeChoice(choice);
+  if (c.mode === "scratch") return { kind: "scratch" };
+  if (c.mode === "worktree") return { kind: "worktree", repo: c.path, base: null };
+  if (c.mode === "folder") return { kind: "folder", path: c.path };
+  return null;
+}
+
+/** The last part of a path, for short labels. */
+export function baseName(path) {
+  const parts = String(path || "").replace(/\/+$/, "").split("/");
+  return parts[parts.length - 1] || String(path || "");
+}
+
+/** A workspace in a few words, for the picker. */
+export function describeWorkspace(ws) {
+  if (!ws || ws.kind === "scratch") return "Scratch folder";
+  if (ws.kind === "worktree") return `New worktree · ${baseName(ws.repo)}`;
+  if (ws.kind === "folder") return `Existing folder · ${baseName(ws.path)}`;
+  return "Scratch folder";
+}
+
+/**
+ * Options for the picker: the lead's default first, then a scratch folder, recent repositories
+ * as new worktrees, and the remembered choice if it is not among them.
+ * @param {{ path: string, name?: string }[]} repos
+ * @param {object | null} leadDefault the lead's default workspace from Settings
+ * @param {WhereChoice} current
+ * @returns {{ value: string, label: string, group?: string }[]}
+ */
+export function whereOptions(repos, leadDefault, current) {
+  const out = [
+    { value: "auto", label: `Lead decides (default: ${describeWorkspace(leadDefault)})` },
+    { value: "scratch", label: "Scratch folder" },
+  ];
+  const seen = new Set();
+  for (const r of (repos || []).slice(0, MAX_REPOS)) {
+    if (!r || typeof r.path !== "string" || seen.has(r.path)) continue;
+    seen.add(r.path);
+    out.push({ value: `worktree:${r.path}`, label: `New worktree · ${r.name || baseName(r.path)}`, group: "Recent repositories" });
+  }
+  const c = normalizeChoice(current);
+  if (c.mode === "worktree" && !seen.has(c.path)) {
+    out.push({ value: choiceValue(c), label: `New worktree · ${baseName(c.path)}`, group: "Recent repositories" });
+  }
+  if (c.mode === "folder") {
+    out.push({ value: choiceValue(c), label: `Existing folder · ${baseName(c.path)}`, group: "Recent repositories" });
+  }
+  out.push({ value: "other", label: "Other repository or folder…" });
+  return out;
+}
+
+/** Show a path under a home folder as ~/…, the way people type it. */
+export function shortPath(path) {
+  return String(path || "").replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+}
+
+/**
+ * The line under the picker that says where the work will land.
+ * @param {WhereChoice} choice
+ * @param {object | null} leadDefault
+ * @param {string} home SyncAiDync's home folder
+ */
+export function whereHint(choice, leadDefault, home) {
+  const c = normalizeChoice(choice);
+  const scratchAt = home ? `${shortPath(String(home).replace(/\/+$/, ""))}/scratch/` : "the scratch folder";
+  const ws = c.mode === "auto" ? leadDefault || { kind: "scratch" } : workspaceFor(c);
+  const lead = c.mode === "auto" ? "Unless you name a place, new works run in " : "New works run in ";
+  if (ws.kind === "worktree") return `${lead}a new worktree of ${ws.repo}`;
+  if (ws.kind === "folder") return `${lead}${ws.path}`;
+  return `${lead}a new folder under ${scratchAt}`;
+}

@@ -182,8 +182,65 @@ fn kind_word(kind: EntryKind) -> &'static str {
     }
 }
 
+/// Where new works go in one turn: the lead's default, and what the person picked in Ask, if
+/// anything. A pick wins over the default and over any workspace the lead names.
+#[derive(Debug, Clone, Copy)]
+pub struct TurnWorkspace<'a> {
+    pub default: &'a WorkWorkspace,
+    pub chosen: Option<&'a WorkWorkspace>,
+}
+
+impl TurnWorkspace<'_> {
+    /// The workspace a `start_work` runs in.
+    pub fn resolve(&self, asked: Option<&WorkWorkspace>) -> WorkWorkspace {
+        self.chosen.or(asked).unwrap_or(self.default).clone()
+    }
+}
+
+/// A workspace in plain words, for the lead's prompt and the journal.
+pub fn describe_workspace(ws: &WorkWorkspace) -> String {
+    match ws {
+        WorkWorkspace::Worktree { repo, base } => match base.as_deref().map(str::trim) {
+            Some(b) if !b.is_empty() => format!("a new worktree of {repo} from {b}"),
+            _ => format!("a new worktree of {repo}"),
+        },
+        WorkWorkspace::Folder { path } => format!("the existing folder {path}"),
+        WorkWorkspace::Scratch => "a new scratch folder".to_string(),
+    }
+}
+
+/// Check a workspace the person picked in Ask before the turn starts.
+pub fn check_chosen_workspace(ws: &WorkWorkspace) -> Result<(), String> {
+    let path = |what: &str, p: &str| -> Result<(), String> {
+        let p = p.trim();
+        if p.is_empty() {
+            return Err(format!("Pick a {what} for the work."));
+        }
+        if p.chars().count() > 4096 {
+            return Err(format!("The {what} path is too long."));
+        }
+        Ok(())
+    };
+    match ws {
+        WorkWorkspace::Worktree { repo, base } => {
+            path("repository", repo)?;
+            if base.as_deref().is_some_and(|b| b.chars().count() > 255) {
+                return Err("The base branch name is too long.".into());
+            }
+            Ok(())
+        }
+        WorkWorkspace::Folder { path: p } => path("folder", p),
+        WorkWorkspace::Scratch => Ok(()),
+    }
+}
+
 /// The whole prompt for one lead turn.
-pub fn build_turn_prompt(journal: &[&Entry], state: &LeadState, input: &str) -> String {
+pub fn build_turn_prompt(
+    journal: &[&Entry],
+    state: &LeadState,
+    input: &str,
+    workspace: TurnWorkspace<'_>,
+) -> String {
     let mut s = String::new();
     s.push_str(
         "You are the lead in SyncAiDync, a local board for AI coding agents. The person talks \
@@ -226,6 +283,28 @@ pub fn build_turn_prompt(journal: &[&Entry], state: &LeadState, input: &str) -> 
          Use a path only when the person or the journal names it; omit workspace to use the \
          default. Use only ids that appear in STATE.\n\n",
     );
+    s.push_str("WORKSPACE:\n");
+    match workspace.chosen {
+        Some(ws) => s.push_str(&format!(
+            "The person chose where new works run this turn: {}. Every start_work runs there; \
+             leave workspace out.\n\n",
+            describe_workspace(ws)
+        )),
+        None => {
+            s.push_str(&format!(
+                "When you leave workspace out, a new work runs in {}.\n",
+                describe_workspace(workspace.default)
+            ));
+            if matches!(workspace.default, WorkWorkspace::Scratch) {
+                s.push_str(
+                    "A scratch folder starts empty. When the task is about code in an existing \
+                     repository and neither the message nor the journal says which one, use \
+                     ask_user to ask which repository instead of starting the work.\n",
+                );
+            }
+            s.push('\n');
+        }
+    }
     s.push_str("JOURNAL (oldest first; [pinned] entries always apply):\n");
     if journal.is_empty() {
         s.push_str("(empty)\n");
@@ -631,11 +710,83 @@ mod tests {
     #[test]
     fn the_prompt_carries_rules_journal_state_and_input() {
         let e = entry("a", "Prefer worktrees", true);
-        let p = build_turn_prompt(&[&e], &state(), "  add tests  ");
+        let scratch = WorkWorkspace::Scratch;
+        let auto = TurnWorkspace {
+            default: &scratch,
+            chosen: None,
+        };
+        let p = build_turn_prompt(&[&e], &state(), "  add tests  ", auto);
         assert!(p.contains("note [pinned]: Prefer worktrees"));
         assert!(p.contains("\"id\":\"w1\""));
         assert!(p.ends_with("NOW:\nadd tests\n"));
         assert!(p.contains("You cannot accept gates"));
+    }
+
+    #[test]
+    fn the_prompt_says_where_new_works_run() {
+        let scratch = WorkWorkspace::Scratch;
+        let repo = WorkWorkspace::Worktree {
+            repo: "~/code/app".into(),
+            base: Some("main".into()),
+        };
+        let auto = |default| TurnWorkspace {
+            default,
+            chosen: None,
+        };
+        let p = build_turn_prompt(&[], &state(), "fix it", auto(&scratch));
+        assert!(p.contains("runs in a new scratch folder"));
+        assert!(p.contains("ask_user to ask which repository"));
+        let p = build_turn_prompt(&[], &state(), "fix it", auto(&repo));
+        assert!(p.contains("runs in a new worktree of ~/code/app from main"));
+        assert!(!p.contains("ask which repository"));
+        let picked = TurnWorkspace {
+            default: &scratch,
+            chosen: Some(&repo),
+        };
+        let p = build_turn_prompt(&[], &state(), "fix it", picked);
+        assert!(p.contains("The person chose where new works run this turn: a new worktree"));
+        assert!(!p.contains("ask which repository"));
+    }
+
+    #[test]
+    fn a_picked_workspace_wins_over_the_lead_and_the_default() {
+        let scratch = WorkWorkspace::Scratch;
+        let folder = WorkWorkspace::Folder {
+            path: "~/notes".into(),
+        };
+        let repo = WorkWorkspace::Worktree {
+            repo: "~/code/app".into(),
+            base: None,
+        };
+        let auto = TurnWorkspace {
+            default: &scratch,
+            chosen: None,
+        };
+        assert_eq!(auto.resolve(None), scratch);
+        assert_eq!(auto.resolve(Some(&folder)), folder);
+        let picked = TurnWorkspace {
+            default: &scratch,
+            chosen: Some(&repo),
+        };
+        assert_eq!(picked.resolve(Some(&folder)), repo);
+        assert_eq!(describe_workspace(&repo), "a new worktree of ~/code/app");
+        assert_eq!(describe_workspace(&folder), "the existing folder ~/notes");
+    }
+
+    #[test]
+    fn a_picked_workspace_needs_a_path() {
+        assert!(check_chosen_workspace(&WorkWorkspace::Scratch).is_ok());
+        assert!(check_chosen_workspace(&WorkWorkspace::Folder { path: "  ".into() }).is_err());
+        assert!(check_chosen_workspace(&WorkWorkspace::Worktree {
+            repo: "~/a".into(),
+            base: Some("x".repeat(300)),
+        })
+        .is_err());
+        assert!(check_chosen_workspace(&WorkWorkspace::Worktree {
+            repo: "~/a".into(),
+            base: None,
+        })
+        .is_ok());
     }
 
     #[test]

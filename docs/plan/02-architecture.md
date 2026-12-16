@@ -645,9 +645,11 @@ Work decide rules (pure):
 
 ### 7.12 Lead turn
 
-`POST /lead/ask` writes a `message` entry with a new turn id and returns 202 at once. The turn
-runs in the background, one at a time (later asks wait). It is one one-shot run of the lead's
-agent with this prompt:
+`POST /lead/ask` writes a `message` entry with a new turn id and returns 202 at once. An optional
+`workspace` (the Where picker in Ask: worktree, folder or scratch) sets where every
+`start_work` of that turn runs, over the lead's choice and the default; follow-up turns never
+carry one. The turn runs in the background, one at a time (later asks wait). It is one one-shot
+run of the lead's agent with this prompt:
 
 1. Fixed rules and the action shapes below.
 2. Journal: every pinned entry, then the newest others up to 24 000 characters, oldest first.
@@ -803,7 +805,7 @@ All goal routes on a session without a goal → 404.
 | `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
 | `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |
 | `GET /lead` | | `{ version, settings, journal: [Entry], thinking }` (journal oldest first) |
-| `POST /lead/ask` | `{ text }` | 202 `{ turn }` (§7.12) |
+| `POST /lead/ask` | `{ text, workspace? }` | 202 `{ turn }` (§7.12); 400 when a picked workspace has no path |
 | `POST /lead/journal` | `{ text, pinned?, refs? }` | 201 Entry (`note`) |
 | `PATCH /lead/journal/{id}` | `{ text?, pinned? }` (at least one) | Entry |
 | `DELETE /lead/journal/{id}` | | 204 |

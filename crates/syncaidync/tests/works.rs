@@ -730,6 +730,34 @@ async fn the_lead_routes_a_message_into_a_running_work_and_refuses_bad_actions()
         .call("POST", "/lead/ask", Some(json!({ "text": "   " })))
         .await;
     assert_eq!(status, 422);
+
+    // A workspace picked in Ask needs a path, and an unknown kind is refused.
+    let (status, body) = ctx
+        .call(
+            "POST",
+            "/lead/ask",
+            Some(json!({ "text": "fix it", "workspace": { "kind": "folder", "path": "  " } })),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    let (status, _) = ctx
+        .call(
+            "POST",
+            "/lead/ask",
+            Some(json!({ "text": "fix it", "workspace": { "kind": "elsewhere" } })),
+        )
+        .await;
+    assert!((400..500).contains(&status), "{status}");
+    let before = journal_texts(&ctx.call("GET", "/lead", None).await.1).len();
+    let (status, body) = ctx
+        .call(
+            "POST",
+            "/lead/ask",
+            Some(json!({ "text": "fix it", "workspace": { "kind": "scratch" } })),
+        )
+        .await;
+    assert_eq!(status, 202, "{body}");
+    wait_lead_idle(&ctx, before + 2).await;
 }
 
 async fn wait_journal(ctx: &Ctx, what: &str, f: impl Fn(&Value) -> bool) -> Value {

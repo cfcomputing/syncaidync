@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Where** in Ask picks where new works run: let the lead decide (it says its default), a
+  scratch folder, a new worktree of a recent repository, or any other repository or folder.
+  The choice is remembered, and the line under it shows where work will land, including the
+  real scratch folder under `~/.syncaidync/scratch/`. The journal says where each new work
+  started.
+- When new works default to a scratch folder and a task is about code in a repository you did
+  not name, the lead asks which repository instead of starting in an empty folder.
+
 ## 0.1.6
 
 - **Journal** keeps a record of what happens in your works: starts, freezes, failures, gates,

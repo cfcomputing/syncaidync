@@ -83,7 +83,7 @@ the moment that terminal ends. The one-shot design keeps the security model as i
 }
 ```
 
-Routes (all under `/api/v1`, credential as today): `GET /lead`, `POST /lead/ask { text }`,
+Routes (all under `/api/v1`, credential as today): `GET /lead`, `POST /lead/ask { text, workspace? }`,
 `PATCH /lead/journal/{id} { text?, pinned? }`, `DELETE /lead/journal/{id}`,
 `PUT /lead/settings`. SSE: `lead_entry`, `lead_entry_gone`, `lead_turn { state }`.
 

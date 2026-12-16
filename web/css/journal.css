@@ -297,6 +297,36 @@ dialog.ask-dialog {
   width: 100%;
 }
 .ask-row .ask-thinking { margin-right: auto; }
+.ask-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  width: 100%;
+}
+.dialog-body .ask-where-pick {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.ask-where-pick select { width: auto; max-width: 22rem; }
+.ask-where-other {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.ask-where-other[hidden] { display: none; }
+.ask-where-other select { width: auto; flex: none; }
+.ask-where-other input { flex: 1 1 auto; min-width: 8rem; }
+.ask-where-hint {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .ask-thinking {
   display: inline-flex;
   align-items: center;

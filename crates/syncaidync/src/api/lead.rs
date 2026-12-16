@@ -5,7 +5,9 @@ use std::sync::Arc;
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use serde::Deserialize;
-use syncaidync_core::{AgentId, EntryKind, LeadSettings, Refs};
+use syncaidync_core::{
+    check_chosen_workspace, AgentId, EntryKind, LeadSettings, Refs, WorkWorkspace,
+};
 
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::json::{empty, json_response, read_json};
@@ -34,15 +36,23 @@ pub async fn get(state: &AppState) -> ApiResult<Response<Body>> {
 #[serde(deny_unknown_fields)]
 struct AskBody {
     text: String,
+    /// Where new works run this turn, picked in Ask. Left out, the lead decides.
+    #[serde(default)]
+    workspace: Option<WorkWorkspace>,
 }
 
 /// Tell the lead something. The message is written at once; the turn runs in the background
 /// and its reply and actions arrive as journal entries.
 pub async fn ask(state: &AppState, req: Request<Incoming>) -> ApiResult<Response<Body>> {
     let body: AskBody = read_json(req).await?;
+    if let Some(ws) = &body.workspace {
+        check_chosen_workspace(ws).map_err(ApiError::bad_request)?;
+    }
     let reg = state.registry.clone().ok_or_else(ApiError::internal)?;
     let works = state.works.clone().ok_or_else(ApiError::internal)?;
-    let turn = lead(state)?.ask(&body.text, reg, works).await?;
+    let turn = lead(state)?
+        .ask(&body.text, body.workspace, reg, works)
+        .await?;
     json_response(StatusCode::ACCEPTED, &serde_json::json!({ "turn": turn }))
 }
 

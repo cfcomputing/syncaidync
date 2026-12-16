@@ -44,10 +44,11 @@ pub use journal::{
 };
 pub use json_extract::extract_json;
 pub use lead::{
-    action_summary, build_turn_prompt as build_lead_prompt, follow_up_input, node_from_action,
-    parse_reply as parse_lead_reply, pause_event, pause_input, question_input, select_journal,
-    take_auto_turn, validate_action as validate_lead_action, LeadAction, LeadReply, LeadState,
-    NodeBrief, SessionBrief, WorkBrief, JOURNAL_BUDGET,
+    action_summary, build_turn_prompt as build_lead_prompt, check_chosen_workspace,
+    describe_workspace, follow_up_input, node_from_action, parse_reply as parse_lead_reply,
+    pause_event, pause_input, question_input, select_journal, take_auto_turn,
+    validate_action as validate_lead_action, LeadAction, LeadReply, LeadState, NodeBrief,
+    SessionBrief, TurnWorkspace as LeadTurnWorkspace, WorkBrief, JOURNAL_BUDGET,
 };
 pub use model::{
     default_title, mark_ended, mark_launching, mark_startup_blocked, push_tool, set_title, Blocked,

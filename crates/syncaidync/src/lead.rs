@@ -6,11 +6,12 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use serde::{Deserialize, Serialize};
 use syncaidync_core::{
-    action_summary, build_lead_prompt, clean_entry_text, edit_entry, follow_up_input,
-    node_from_action, parse_lead_reply, pause_event, pause_input, question_input, select_journal,
-    take_auto_turn, trim_journal, validate_lead_action, work_events, AgentId, BlockedKind, Entry,
-    EntryKind, GoalStatus, LeadAction, LeadSettings, LeadState, Node, NodeBrief, Refs, Session,
-    SessionBrief, State, Work, WorkBrief, WorkStatus, JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT,
+    action_summary, build_lead_prompt, clean_entry_text, describe_workspace, edit_entry,
+    follow_up_input, node_from_action, parse_lead_reply, pause_event, pause_input, question_input,
+    select_journal, take_auto_turn, trim_journal, validate_lead_action, work_events, AgentId,
+    BlockedKind, Entry, EntryKind, GoalStatus, LeadAction, LeadSettings, LeadState,
+    LeadTurnWorkspace, Node, NodeBrief, Refs, Session, SessionBrief, State, Work, WorkBrief,
+    WorkStatus, WorkWorkspace, JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT,
 };
 use tokio::sync::Mutex;
 
@@ -133,7 +134,7 @@ impl Lead {
             }
             self.save(&g).await;
         }
-        tokio::spawn(me.turn_task(turn, input, reg, works));
+        tokio::spawn(me.turn_task(turn, input, None, reg, works));
     }
 
     /// A turn as a boxed, `Send` future. Turns start sessions and sessions can start turns, so
@@ -142,10 +143,14 @@ impl Lead {
         self: Arc<Self>,
         turn: String,
         input: String,
+        chosen: Option<WorkWorkspace>,
         reg: Arc<Registry>,
         works: Arc<Works>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-        Box::pin(async move { self.run_turn(&turn, &input, reg, works).await })
+        Box::pin(async move {
+            self.run_turn(&turn, &input, chosen.as_ref(), reg, works)
+                .await
+        })
     }
 
     /// A session changed. When a session in a work stops to ask a question, or its goal stops
@@ -210,6 +215,7 @@ impl Lead {
     pub async fn ask(
         self: &Arc<Self>,
         text: &str,
+        chosen: Option<WorkWorkspace>,
         reg: Arc<Registry>,
         works: Arc<Works>,
     ) -> Result<String, ApiError> {
@@ -223,11 +229,21 @@ impl Lead {
                 Some(turn.clone()),
             )
             .await?;
-        tokio::spawn(self.clone().turn_task(turn.clone(), entry.text, reg, works));
+        tokio::spawn(
+            self.clone()
+                .turn_task(turn.clone(), entry.text, chosen, reg, works),
+        );
         Ok(turn)
     }
 
-    async fn run_turn(&self, turn: &str, input: &str, reg: Arc<Registry>, works: Arc<Works>) {
+    async fn run_turn(
+        &self,
+        turn: &str,
+        input: &str,
+        chosen: Option<&WorkWorkspace>,
+        reg: Arc<Registry>,
+        works: Arc<Works>,
+    ) {
         let _one = self.turn.lock().await;
         self.set_thinking(true, turn);
         let settings = self.inner.lock().await.settings.clone();
@@ -238,7 +254,16 @@ impl Lead {
             .into_iter()
             .filter(|e| e.turn.as_deref() != Some(turn))
             .collect();
-        let prompt = build_lead_prompt(&select_journal(&earlier, JOURNAL_BUDGET), &state, input);
+        let workspace = LeadTurnWorkspace {
+            default: &settings.workspace,
+            chosen,
+        };
+        let prompt = build_lead_prompt(
+            &select_journal(&earlier, JOURNAL_BUDGET),
+            &state,
+            input,
+            workspace,
+        );
         let answer = crate::oneshot::run(settings.agent, settings.model.as_deref(), &prompt).await;
         let reply = match answer {
             Err(e) => Err(e.into_api().message),
@@ -277,8 +302,13 @@ impl Lead {
                             if matches!(action, LeadAction::StartWork { .. }) {
                                 started += 1;
                             }
-                            self.carry_out(action, &settings, &state, &reg, &works, turn)
-                                .await
+                            let ctx = TurnCtx {
+                                id: turn,
+                                settings: &settings,
+                                workspace,
+                                state: &state,
+                            };
+                            self.carry_out(action, ctx, &reg, &works).await
                         }
                     };
                     // A note writes itself; everything else gets a line saying what happened.
@@ -304,12 +334,16 @@ impl Lead {
     async fn carry_out(
         &self,
         action: &LeadAction,
-        settings: &LeadSettings,
-        state: &LeadState,
+        ctx: TurnCtx<'_>,
         reg: &Arc<Registry>,
         works: &Arc<Works>,
-        turn: &str,
     ) -> (Result<String, String>, Refs) {
+        let TurnCtx {
+            id: turn,
+            settings,
+            workspace: where_to,
+            state,
+        } = ctx;
         let err = |e: ApiError| e.message;
         match action {
             LeadAction::StartWork {
@@ -317,9 +351,8 @@ impl Lead {
                 title,
                 workspace,
             } => {
-                let ws = workspace
-                    .clone()
-                    .unwrap_or_else(|| settings.workspace.clone());
+                let ws = where_to.resolve(workspace.as_ref());
+                let place = describe_workspace(&ws);
                 let installed = works::installed_agents();
                 let draft = match works
                     .draft(
@@ -361,7 +394,7 @@ impl Lead {
                 {
                     Ok(w) => (
                         Ok(format!(
-                            "started “{}” with {} node{}",
+                            "started “{}” with {} node{} in {place}",
                             w.title,
                             w.nodes.len(),
                             if w.nodes.len() == 1 { "" } else { "s" }
@@ -711,4 +744,13 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// What one action of a turn runs with.
+#[derive(Clone, Copy)]
+struct TurnCtx<'a> {
+    id: &'a str,
+    settings: &'a LeadSettings,
+    workspace: LeadTurnWorkspace<'a>,
+    state: &'a LeadState,
 }

@@ -5,6 +5,15 @@ import { openDialog } from "../lib/dialog.js";
 import { actionRefused, latestTurn, openQuestions } from "../lib/journal.js";
 import { openNewSession } from "./dync-new-session.js";
 import { openNewWork } from "./dync-new-work.js";
+import * as prefs from "../lib/prefs.js";
+import {
+  choiceFromValue,
+  choiceValue,
+  normalizeChoice,
+  whereHint,
+  whereOptions,
+  workspaceFor,
+} from "../lib/askwhere.js";
 
 const MAX_TEXT = 4000;
 
@@ -29,6 +38,9 @@ function chipsHtml(refs) {
  */
 export class DyncAsk extends DyncElement {
   #paintedKey = "";
+  #paintedWs = "";
+  #repos = [];
+  #where = normalizeChoice(prefs.get("ask-where", null));
 
   mount() {
     this.render(
@@ -45,6 +57,22 @@ export class DyncAsk extends DyncElement {
           <div class="ask-questions" data-questions hidden></div>
           <textarea name="text" rows="3" maxlength="${MAX_TEXT}" aria-label="Message for the lead"
             placeholder="Say what you want done, or answer the lead. It routes the work into a graph."></textarea>
+          <div class="ask-where">
+            <label class="ask-where-pick">
+              <span>Where</span>
+              <select name="where" data-where aria-describedby="ask-where-hint"></select>
+            </label>
+            <span class="ask-where-other" data-where-other hidden>
+              <select name="where_kind" aria-label="Kind of workspace">
+                <option value="worktree">New worktree</option>
+                <option value="folder">Existing folder</option>
+              </select>
+              <input name="where_path" autocomplete="off" spellcheck="false" placeholder="~/code/app"
+                aria-label="Repository or folder path" />
+              <button type="button" class="ghost sm" data-where-use>Use</button>
+            </span>
+            <p class="muted sm ask-where-hint" id="ask-where-hint" data-where-hint></p>
+          </div>
           <p class="ask-error" data-error role="alert" hidden></p>
           <div class="ask-row">
             <span class="ask-thinking muted sm" data-thinking role="status" hidden><span class="journal-dot" aria-hidden="true"></span>The lead is thinking…</span>
@@ -70,6 +98,20 @@ export class DyncAsk extends DyncElement {
       ev.preventDefault();
       this.#send();
     });
+    this.on(form.elements.where, "change", () => {
+      const value = form.elements.where.value;
+      if (value === "other") {
+        this.#showOther(true);
+        return;
+      }
+      this.#setWhere(choiceFromValue(value));
+    });
+    this.on(form.elements.where_path, "keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        this.#useOther();
+      }
+    });
     this.on(text, "keydown", (ev) => {
       if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
         ev.preventDefault();
@@ -91,6 +133,10 @@ export class DyncAsk extends DyncElement {
         openNewWork();
         return;
       }
+      if (ev.target.closest("[data-where-use]")) {
+        this.#useOther();
+        return;
+      }
       if (ev.target.closest("[data-answer]")) text.focus();
       if (ev.target.closest("[data-follow]")) this.#toggleFollow();
     });
@@ -107,9 +153,78 @@ export class DyncAsk extends DyncElement {
       this.querySelector("[data-send]").disabled = false;
     }
     if (dialog.open) return void box.focus();
+    this.#fillWhere();
+    this.#loadRepos();
     this.#paint(true);
     openDialog(dialog, { focus: box });
     queueMicrotask(() => box.setSelectionRange(box.value.length, box.value.length));
+  }
+
+  async #loadRepos() {
+    try {
+      const data = await api.get("/repos");
+      this.#repos = Array.isArray(data?.repos) ? data.repos : [];
+    } catch {
+      this.#repos = [];
+    }
+    this.#fillWhere();
+  }
+
+  /** Fill the Where picker and the line that says where new works land. */
+  #fillWhere() {
+    const select = this.querySelector("[data-where]");
+    if (!select) return;
+    const leadDefault = store.leadSettings?.workspace || null;
+    const opts = whereOptions(this.#repos, leadDefault, this.#where);
+    const loose = opts.filter((o) => !o.group);
+    const groups = [...new Set(opts.filter((o) => o.group).map((o) => o.group))];
+    const option = (o) => `<option value="${escapeText(o.value)}">${escapeText(o.label)}</option>`;
+    select.innerHTML = [
+      ...loose.slice(0, 2).map(option),
+      ...groups.map(
+        (g) =>
+          `<optgroup label="${escapeText(g)}">${opts.filter((o) => o.group === g).map(option).join("")}</optgroup>`,
+      ),
+      ...loose.slice(2).map(option),
+    ].join("");
+    const other = this.querySelector("[data-where-other]");
+    select.value = other.hidden ? choiceValue(this.#where) : "other";
+    this.querySelector("[data-where-hint]").textContent = other.hidden
+      ? whereHint(this.#where, leadDefault, store.meta?.home || "")
+      : "Type the path of a repository or folder, then Use.";
+  }
+
+  #setWhere(choice) {
+    this.#where = normalizeChoice(choice);
+    prefs.set("ask-where", this.#where);
+    this.#showOther(false);
+  }
+
+  #showOther(on) {
+    const other = this.querySelector("[data-where-other]");
+    other.hidden = !on;
+    this.#fillWhere();
+    if (on) {
+      const form = this.querySelector("[data-form]");
+      const w = this.#where;
+      if (w.mode === "worktree" || w.mode === "folder") {
+        form.elements.where_kind.value = w.mode;
+        form.elements.where_path.value = w.path;
+      }
+      form.elements.where_path.focus();
+    }
+  }
+
+  /** Take the typed path. Returns false when there is none. */
+  #useOther() {
+    const form = this.querySelector("[data-form]");
+    const path = form.elements.where_path.value.trim();
+    if (!path) {
+      form.elements.where_path.focus();
+      return false;
+    }
+    this.#setWhere({ mode: form.elements.where_kind.value, path });
+    return true;
   }
 
   async #toggleFollow() {
@@ -132,10 +247,16 @@ export class DyncAsk extends DyncElement {
     if (!text) return;
     const button = form.querySelector("[data-send]");
     const error = this.querySelector("[data-error]");
+    if (!this.querySelector("[data-where-other]").hidden && !this.#useOther()) {
+      error.textContent = "Type a path for the work, or pick another place.";
+      error.hidden = false;
+      return;
+    }
     button.disabled = true;
     error.hidden = true;
     try {
-      await api.post("/lead/ask", { text });
+      const workspace = workspaceFor(this.#where);
+      await api.post("/lead/ask", workspace ? { text, workspace } : { text });
       box.value = "";
     } catch (e) {
       // A toast would sit behind the open dialog, so the error shows here.
@@ -156,8 +277,13 @@ export class DyncAsk extends DyncElement {
     const dialog = this.querySelector("dialog");
     if (!dialog || (!dialog.open && !force)) return;
     const follow = store.leadSettings ? store.leadSettings.follow_up !== false : null;
-    const key = `${store.journalRev}|${store.leadThinking}|${store.works.size}|${store.sessions.size}|${follow}`;
+    const leadWs = JSON.stringify(store.leadSettings?.workspace || null);
+    const key = `${store.journalRev}|${store.leadThinking}|${store.works.size}|${store.sessions.size}|${follow}|${leadWs}`;
     if (!force && key === this.#paintedKey) return;
+    if (leadWs !== this.#paintedWs) {
+      this.#paintedWs = leadWs;
+      this.#fillWhere();
+    }
     this.#paintedKey = key;
     const entries = [...store.journal.values()];
 
