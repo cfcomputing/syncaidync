@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6
 
 - **Journal** keeps a record of what happens in your works: starts, freezes, failures, gates,
   merges. Add notes of your own, pin what matters, and edit or delete any entry. It is the
