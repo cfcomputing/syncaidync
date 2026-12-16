@@ -159,6 +159,12 @@ word for it.
 | Journal entry kinds | `message`, `reply`, `action`, `event`, `note` | You / Lead / Did / Happened / Note |
 | An entry the lead always reads | `pinned` | Pinned |
 | Take a plain session into a one-node work | `adopt` | Make it a work |
+| The map with the lead at the core and every work around it | `center` | Command center (button: Center) |
+| The lead's spot in the middle of the map | `core` | Lead |
+| How strongly something on the map asks for attention | `glow`: `you`, `working`, `failed`, `done`, `idle` | (color only) |
+| The console that is always docked and talks through the lead | `driver` | Driver |
+| Reopen a finished work | `wake` | Wake |
+| Bring a past prompt, question or work in as a quoted reference | `recall` | Recall |
 
 ## 6. Code conventions
 

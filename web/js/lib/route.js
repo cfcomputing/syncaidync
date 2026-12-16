@@ -13,6 +13,9 @@ export function parse(hash) {
   if (parts.length === 0) {
     return { name: "board", id: null, tool: null, solo: false };
   }
+  if (parts[0] === "center" && parts.length === 1) {
+    return { name: "center", id: null, tool: null, solo: false };
+  }
   if (parts[0] === "journal" && parts.length === 1) {
     return { name: "journal", id: null, tool: null, solo: false };
   }
@@ -40,6 +43,7 @@ export function format(route) {
   if (!route || route.name === "board") return "#/";
   if (route.name === "pulls") return "#/pulls";
   if (route.name === "journal") return "#/journal";
+  if (route.name === "center") return "#/center";
   if (route.name === "pull" && route.id) return `#/p/${route.id}`;
   if (route.name === "work" && route.id) return `#/w/${route.id}`;
   if (route.name === "session" && route.id) {

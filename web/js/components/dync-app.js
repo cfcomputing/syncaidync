@@ -7,6 +7,7 @@ import "./dync-board.js";
 import "./dync-workspace.js";
 import "./dync-work-view.js";
 import "./dync-journal.js";
+import "./dync-center.js";
 import "./dync-pulls.js";
 import "./dync-pull.js";
 
@@ -104,6 +105,13 @@ export class DyncApp extends DyncElement {
       const el = document.createElement("dync-work-view");
       el.setAttribute("work-id", r.id);
       main.appendChild(el);
+      return;
+    }
+    if (r.name === "center") {
+      if (!main.querySelector("dync-center")) {
+        main.innerHTML = "";
+        main.appendChild(document.createElement("dync-center"));
+      }
       return;
     }
     if (r.name === "journal") {

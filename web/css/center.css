@@ -1,0 +1,145 @@
+/* Command center: the lead at the core, works around it. The map itself is a canvas. */
+
+.shell-main > dync-center {
+  flex: 1;
+  min-height: 0;
+  display: block;
+  height: 100%;
+}
+
+.center {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 62%),
+    var(--bg);
+}
+.center-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+.center-canvas:focus-visible {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.center-hud {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  pointer-events: none;
+  font-family: var(--font-mono);
+}
+.center-title {
+  margin: 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+}
+.center-counts {
+  margin: 0.25rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+.center-you { color: var(--warn); }
+.center-failed { color: var(--danger); }
+
+.center-tools {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  display: flex;
+  gap: 0.4rem;
+}
+
+.center-tip {
+  position: absolute;
+  z-index: 2;
+  max-width: 18rem;
+  padding: 0.4rem 0.6rem;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--glass-strong);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-size: 0.8rem;
+}
+.center-tip[hidden] { display: none; }
+.center-tip span { color: var(--text-muted); }
+
+.center-panel {
+  position: absolute;
+  right: 1rem;
+  bottom: 3rem;
+  width: min(20rem, calc(100% - 2rem));
+  padding: 0.85rem 1rem;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--glass-strong);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--shadow), var(--edge-light);
+}
+.center-panel[hidden] { display: none; }
+.center-kind {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+}
+.center-kind[data-glow="you"] { color: var(--warn); }
+.center-kind[data-glow="failed"] { color: var(--danger); }
+.center-kind[data-glow="done"] { color: var(--text-muted); }
+.center-name {
+  margin: 0.2rem 0 0.15rem;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.center-panel p { margin: 0; }
+.center-panel-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.7rem;
+}
+
+.center-help {
+  position: absolute;
+  left: 1rem;
+  bottom: 0.9rem;
+  margin: 0;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+}
+
+/* The same things as a list, for screen readers and keyboard users who prefer links. */
+.center-list {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.center-list:focus-within {
+  width: auto;
+  height: auto;
+  left: 1rem;
+  top: 4.5rem;
+  max-height: 60%;
+  overflow: auto;
+  clip-path: none;
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius-sm);
+  background: var(--glass-strong);
+  z-index: 3;
+}

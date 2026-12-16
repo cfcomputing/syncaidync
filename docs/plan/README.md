@@ -71,6 +71,10 @@ was deferred.
 | WO-34 | One entry point: Ask the lead | [25](25-phase-15-lead.md) | 33 | web | done |
 | WO-35 | Follow-ups from events | [25](25-phase-15-lead.md) | 33 | both | done |
 | WO-36 | Graph first: adopt sessions, graph in the workspace | [25](25-phase-15-lead.md) | 34 | both | done |
+| WO-37 | Command center map | [26](26-phase-16-command-center.md) | 36 | web | done |
+| WO-38 | Driver console | [26](26-phase-16-command-center.md) | 37 | both | waits on questions |
+| WO-39 | Wake, Recall, and the prompt and question bank | [26](26-phase-16-command-center.md) | 38 | both | waits on questions |
+| WO-40 | Command center polish | [26](26-phase-16-command-center.md) | 37 | web | not started |
 
 ## What can run side by side
 
