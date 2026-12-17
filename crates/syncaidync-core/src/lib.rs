@@ -44,7 +44,7 @@ pub use journal::{
 };
 pub use json_extract::extract_json;
 pub use lead::{
-    action_summary, build_turn_prompt as build_lead_prompt, check_chosen_workspace,
+    action_summary, build_turn_prompt as build_lead_prompt, check_chosen_workspace, describe_about,
     describe_workspace, follow_up_input, node_from_action, parse_reply as parse_lead_reply,
     pause_event, pause_input, question_input, select_journal, take_auto_turn,
     validate_action as validate_lead_action, LeadAction, LeadReply, LeadState, NodeBrief,

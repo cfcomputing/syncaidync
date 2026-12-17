@@ -4,7 +4,16 @@ import { openDialog } from "../lib/dialog.js";
 import { openQuestions } from "../lib/journal.js";
 import { openNewSession } from "./dync-new-session.js";
 import { openNewWork } from "./dync-new-work.js";
+import * as route from "../lib/route.js";
 import "./dync-driver.js";
+
+/** The session or work open on screen, for the driver to point at. */
+function onScreen() {
+  const r = route.current();
+  if (r?.name === "session" && r.id) return { session: r.id };
+  if (r?.name === "work" && r.id) return { work: r.id };
+  return null;
+}
 
 /**
  * Talk to the lead from any screen: the driver in a window, with ways to start a session or
@@ -41,13 +50,17 @@ export class DyncAsk extends DyncElement {
     });
   }
 
-  /** @param {{ text?: string }} [opts] text to start the message with */
+  /**
+   * @param {{ text?: string, about?: object | null }} [opts] text to start the message with,
+   *   and what to point at; left out, the driver points at the session or work on screen
+   */
   open(opts = {}) {
     const dialog = this.querySelector("dialog");
     const term = this.querySelector("dync-driver");
     if (!dialog || !term) return;
+    const about = "about" in opts ? opts.about : onScreen();
     if (!dialog.open) openDialog(dialog, { focus: this.querySelector("textarea") });
-    queueMicrotask(() => term.focusPrompt(opts));
+    queueMicrotask(() => term.focusPrompt({ ...opts, about }));
   }
 }
 
@@ -58,7 +71,7 @@ if (typeof customElements !== "undefined" && !customElements.get("dync-ask")) {
 /**
  * Talk to the lead from anywhere: the docked driver when the command center is showing,
  * otherwise the driver in a window.
- * @param {{ text?: string }} [opts]
+ * @param {{ text?: string, about?: object | null }} [opts]
  */
 export function openAsk(opts) {
   const docked = document.querySelector("dync-center dync-driver");

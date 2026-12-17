@@ -60,7 +60,7 @@ export class DyncNodeGraph extends DyncElement {
     const open = ev.target.closest("[data-open-session]");
     if (open) return void route.go({ name: "session", id: open.dataset.openSession });
     if (ev.target.closest("[data-open-work]")) return void route.go({ name: "work", id: w.id });
-    if (ev.target.closest("[data-ask-work]")) openAsk({ text: `About “${w.title || "this work"}”: ` });
+    if (ev.target.closest("[data-ask-work]")) openAsk({ about: { work: w.id } });
   }
 
   #paint(force = false) {

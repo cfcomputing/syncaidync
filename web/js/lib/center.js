@@ -90,6 +90,7 @@ function angles(count, offset = 0) {
  *   id: string, kind: "core"|"work"|"node"|"session"|"past",
  *   x: number, y: number, r: number, glow: Glow, label: string, detail: string,
  *   href: string|null, work?: string, angle?: number,
+ *   about?: { work?: string, node?: string, session?: string },
  * }} Item
  * @typedef {{ from: string, to: string, kind: "arm"|"dep"|"orbit"|"past" }} Link
  */
@@ -147,6 +148,7 @@ export function layoutCenter({ works, sessions, thinking = false }) {
       detail: `${workStatusLabel(w.status)} · ${frozen}/${nodes.length} frozen`,
       href: `#/w/${encodeURIComponent(w.id)}`,
       work: w.id,
+      about: { work: w.id },
       angle: a,
     });
     links.push({ from: "core", to: wid, kind: "arm" });
@@ -178,6 +180,7 @@ export function layoutCenter({ works, sessions, thinking = false }) {
           detail: (s && nodeWaitLabel(s)) || nodeStatusLabel(n.status),
           href: s && !s.archived ? `#/s/${encodeURIComponent(s.id)}` : `#/w/${encodeURIComponent(w.id)}`,
           work: w.id,
+          about: s ? { work: w.id, node: n.id, session: s.id } : { work: w.id, node: n.id },
         });
         const deps = (n.depends_on || []).filter((dep) => nodes.some((m) => m.id === dep));
         if (deps.length) for (const dep of deps) links.push({ from: `n:${w.id}:${dep}`, to: nid, kind: "dep" });
@@ -198,6 +201,7 @@ export function layoutCenter({ works, sessions, thinking = false }) {
       label: s.title || "Session",
       detail: stateLabel(s),
       href: `#/s/${encodeURIComponent(s.id)}`,
+      about: { session: s.id },
     });
     links.push({ from: "core", to: sid, kind: "orbit" });
   });
@@ -215,6 +219,7 @@ export function layoutCenter({ works, sessions, thinking = false }) {
       detail: pastLabel(w),
       href: `#/w/${encodeURIComponent(w.id)}`,
       work: w.id,
+      about: { work: w.id },
     });
     links.push({ from: "core", to: pid, kind: "past" });
   });

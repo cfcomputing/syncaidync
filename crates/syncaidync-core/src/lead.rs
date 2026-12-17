@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::AgentId;
 use crate::goal::{Criterion, Limits, NewGoal, ReviewerConfig};
-use crate::journal::{Entry, EntryKind};
+use crate::journal::{Entry, EntryKind, Refs};
 use crate::json_extract::extract_json;
 use crate::model::State;
 use crate::work::{
@@ -234,12 +234,67 @@ pub fn check_chosen_workspace(ws: &WorkWorkspace) -> Result<(), String> {
     }
 }
 
+/// The line that tells the lead what the person is pointing at in the driver: a session, a
+/// node or a work, with titles from STATE and the ids, so the lead can act on it. None when
+/// nothing is pointed at.
+pub fn describe_about(about: &Refs, state: &LeadState) -> Option<String> {
+    let session = about.session.as_deref().map(|id| match state.session(id) {
+        Some(s) => format!(
+            "session “{}” (id {}, {})",
+            one_line(&s.title),
+            id,
+            state_word(s)
+        ),
+        None => format!("session {id}"),
+    });
+    let work = about.work.as_deref().map(|id| (id, state.work(id)));
+    let node = about.node.as_deref().map(|id| {
+        let title = work
+            .and_then(|(_, w)| w)
+            .and_then(|w| w.nodes.iter().find(|n| n.id == id))
+            .map(|n| one_line(&n.title));
+        match title {
+            Some(t) => format!("node “{t}” (id {id})"),
+            None => format!("node {id}"),
+        }
+    });
+    let work = work.map(|(id, w)| match w {
+        Some(w) => format!("work “{}” (id {})", one_line(&w.title), id),
+        None => format!("work {id}"),
+    });
+    let place = match (node, work) {
+        (Some(n), Some(w)) => Some(format!("{n} of {w}")),
+        (None, Some(w)) => Some(w),
+        (Some(n), None) => Some(n),
+        (None, None) => None,
+    };
+    let what = match (session, place) {
+        (Some(s), Some(p)) => format!("{s}, which runs {p}"),
+        (Some(s), None) => s,
+        (None, Some(p)) => p,
+        (None, None) => return None,
+    };
+    Some(format!("The person is pointing at {what}."))
+}
+
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ").chars().take(120).collect()
+}
+
+fn state_word(s: &SessionBrief) -> String {
+    match &s.blocked {
+        Some(why) => format!("blocked: {why}"),
+        None => format!("{:?}", s.state).to_lowercase(),
+    }
+}
+
 /// The whole prompt for one lead turn.
 pub fn build_turn_prompt(
     journal: &[&Entry],
     state: &LeadState,
     input: &str,
     workspace: TurnWorkspace<'_>,
+    about: &Refs,
 ) -> String {
     let mut s = String::new();
     s.push_str(
@@ -319,7 +374,16 @@ pub fn build_turn_prompt(
     }
     s.push_str("\nSTATE (JSON):\n");
     s.push_str(&serde_json::to_string(state).unwrap_or_else(|_| "{}".into()));
-    s.push_str("\n\nNOW:\n");
+    s.push_str("\n\n");
+    if let Some(line) = describe_about(about, state) {
+        s.push_str("ABOUT:\n");
+        s.push_str(&line);
+        s.push_str(
+            " Read NOW as being about it. To pass something on to that agent, use send (or \
+             more when its goal is met) with that session id, not another one.\n\n",
+        );
+    }
+    s.push_str("NOW:\n");
     s.push_str(input.trim());
     s.push('\n');
     s
@@ -617,7 +681,6 @@ pub fn pause_input(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::journal::Refs;
 
     fn state() -> LeadState {
         LeadState {
@@ -715,7 +778,7 @@ mod tests {
             default: &scratch,
             chosen: None,
         };
-        let p = build_turn_prompt(&[&e], &state(), "  add tests  ", auto);
+        let p = build_turn_prompt(&[&e], &state(), "  add tests  ", auto, &Refs::default());
         assert!(p.contains("note [pinned]: Prefer worktrees"));
         assert!(p.contains("\"id\":\"w1\""));
         assert!(p.ends_with("NOW:\nadd tests\n"));
@@ -733,19 +796,57 @@ mod tests {
             default,
             chosen: None,
         };
-        let p = build_turn_prompt(&[], &state(), "fix it", auto(&scratch));
+        let p = build_turn_prompt(&[], &state(), "fix it", auto(&scratch), &Refs::default());
         assert!(p.contains("runs in a new scratch folder"));
         assert!(p.contains("ask_user to ask which repository"));
-        let p = build_turn_prompt(&[], &state(), "fix it", auto(&repo));
+        let p = build_turn_prompt(&[], &state(), "fix it", auto(&repo), &Refs::default());
         assert!(p.contains("runs in a new worktree of ~/code/app from main"));
         assert!(!p.contains("ask which repository"));
         let picked = TurnWorkspace {
             default: &scratch,
             chosen: Some(&repo),
         };
-        let p = build_turn_prompt(&[], &state(), "fix it", picked);
+        let p = build_turn_prompt(&[], &state(), "fix it", picked, &Refs::default());
         assert!(p.contains("The person chose where new works run this turn: a new worktree"));
         assert!(!p.contains("ask which repository"));
+    }
+
+    #[test]
+    fn the_prompt_names_what_the_person_points_at() {
+        let ws = WorkWorkspace::Scratch;
+        let auto = TurnWorkspace {
+            default: &ws,
+            chosen: None,
+        };
+        let none = build_turn_prompt(&[], &state(), "fix it", auto, &Refs::default());
+        assert!(!none.contains("ABOUT:"));
+        let about = Refs {
+            work: Some("w1".into()),
+            node: Some("n1".into()),
+            session: Some("s1".into()),
+        };
+        let p = build_turn_prompt(&[], &state(), "fix it", auto, &about);
+        assert!(p.contains(
+            "The person is pointing at session “Audit” (id s1, ready), which runs node “Audit” \
+             (id n1) of work “Export” (id w1)."
+        ));
+        assert!(p.find("ABOUT:") < p.find("NOW:"));
+        let blocked = Refs {
+            session: Some("s3".into()),
+            ..Refs::default()
+        };
+        assert_eq!(
+            describe_about(&blocked, &state()).as_deref(),
+            Some("The person is pointing at session “Asking” (id s3, blocked: question).")
+        );
+        let work = Refs {
+            work: Some("w1".into()),
+            ..Refs::default()
+        };
+        assert_eq!(
+            describe_about(&work, &state()).as_deref(),
+            Some("The person is pointing at work “Export” (id w1).")
+        );
     }
 
     #[test]

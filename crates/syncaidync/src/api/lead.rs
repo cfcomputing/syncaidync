@@ -39,6 +39,69 @@ struct AskBody {
     /// Where new works run this turn, picked in Ask. Left out, the lead decides.
     #[serde(default)]
     workspace: Option<WorkWorkspace>,
+    /// What the driver points at: a session, a node or a work. Its ids go to the lead with the
+    /// message and stay on the message in the journal.
+    #[serde(default)]
+    about: AboutBody,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct AboutBody {
+    #[serde(default)]
+    work: Option<String>,
+    #[serde(default)]
+    node: Option<String>,
+    #[serde(default)]
+    session: Option<String>,
+}
+
+const MAX_ID: usize = 64;
+
+/// Check what the driver points at against the board, and fill in a session's work and node.
+async fn resolve_about(
+    about: AboutBody,
+    reg: &crate::registry::Registry,
+    works: &crate::works::Works,
+) -> ApiResult<Refs> {
+    let clean = |id: Option<String>| -> ApiResult<Option<String>> {
+        match id.map(|s| s.trim().to_string()) {
+            None => Ok(None),
+            Some(s) if s.is_empty() => Ok(None),
+            Some(s) if s.len() > MAX_ID => Err(ApiError::bad_request("That id is too long.")),
+            Some(s) => Ok(Some(s)),
+        }
+    };
+    let mut out = Refs {
+        work: clean(about.work)?,
+        node: clean(about.node)?,
+        session: clean(about.session)?,
+    };
+    if let Some(id) = &out.session {
+        let s = reg
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::bad_request("That session is no longer on the board."))?;
+        if out.work.is_none() && out.node.is_none() {
+            out.work = s.work.clone();
+            out.node = s.node.clone();
+        }
+    }
+    if out.node.is_some() && out.work.is_none() {
+        return Err(ApiError::bad_request("A node needs its work."));
+    }
+    if let Some(id) = &out.work {
+        let w = works
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::bad_request("That work is no longer on the board."))?;
+        if let Some(node) = &out.node {
+            if !w.nodes.iter().any(|n| &n.id == node) {
+                return Err(ApiError::bad_request("That node is not in the work."));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Tell the lead something. The message is written at once; the turn runs in the background
@@ -50,8 +113,9 @@ pub async fn ask(state: &AppState, req: Request<Incoming>) -> ApiResult<Response
     }
     let reg = state.registry.clone().ok_or_else(ApiError::internal)?;
     let works = state.works.clone().ok_or_else(ApiError::internal)?;
+    let about = resolve_about(body.about, &reg, &works).await?;
     let turn = lead(state)?
-        .ask(&body.text, body.workspace, reg, works)
+        .ask(&body.text, body.workspace, about, reg, works)
         .await?;
     json_response(StatusCode::ACCEPTED, &serde_json::json!({ "turn": turn }))
 }

@@ -185,6 +185,40 @@ dync-driver { display: block; min-height: 0; }
   font-weight: 700;
   text-shadow: 0 0 6px var(--dr-glow);
 }
+.driver-target {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 45%;
+  margin-top: 0.2rem;
+  padding: 0 0.1rem 0 0.5rem;
+  border: var(--border-width) solid color-mix(in srgb, var(--dr-glow) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dr-glow) 14%, transparent);
+  color: var(--term-fg);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.driver-target[hidden] { display: none; }
+.driver-target-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.driver-untarget {
+  min-width: 0;
+  min-height: 0;
+  margin-left: 0.15rem;
+  padding: 0 0.35rem;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--term-dim);
+  font: inherit;
+  line-height: 1.4;
+}
+.driver-untarget:hover,
+.driver-untarget:focus-visible { color: var(--term-fg); }
 .driver-line textarea {
   flex: 1;
   min-height: 0;

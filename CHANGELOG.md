@@ -12,7 +12,9 @@
   questions, oldest at the top. Enter sends, Shift+Enter starts a new line, and the up arrow
   brings back earlier prompts. In the command center it is docked at the bottom left (fold it
   down to the prompt line; the map fits beside it, and `/` jumps to it). From other screens it
-  opens in a window.
+  opens in a window. It points at what you select on the map, or at the session or work on
+  screen (`→ api tests`; × or Esc to clear): what you type still goes to the lead, with that
+  session's, node's or work's ids attached, and the message keeps a link to it.
 - **Command center** (Center in the top bar): the lead at the core and every work around it as
   an arm with its nodes clustered at the end. Plain sessions orbit close in; finished works
   drift to a dim outer ring. Things that need you glow amber, working ones pulse, failed ones

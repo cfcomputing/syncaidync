@@ -315,6 +315,8 @@ export class DyncCenter extends DyncElement {
   #select(id, move = false) {
     this.#selected = id;
     const it = id ? this.#byId.get(id) : null;
+    // The driver points at what is selected; its messages still go through the lead.
+    this.querySelector("dync-driver")?.pointAt?.(it?.about || null);
     if (move && it) {
       if ((it.kind === "work" || it.kind === "node") && it.work) {
         if (this.#focusWork !== it.work || it.kind === "work") this.#fitWork(it.work);

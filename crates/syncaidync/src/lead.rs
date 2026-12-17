@@ -134,7 +134,7 @@ impl Lead {
             }
             self.save(&g).await;
         }
-        tokio::spawn(me.turn_task(turn, input, None, reg, works));
+        tokio::spawn(me.turn_task(turn, input, TurnAsk::default(), reg, works));
     }
 
     /// A turn as a boxed, `Send` future. Turns start sessions and sessions can start turns, so
@@ -143,14 +143,11 @@ impl Lead {
         self: Arc<Self>,
         turn: String,
         input: String,
-        chosen: Option<WorkWorkspace>,
+        asked: TurnAsk,
         reg: Arc<Registry>,
         works: Arc<Works>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-        Box::pin(async move {
-            self.run_turn(&turn, &input, chosen.as_ref(), reg, works)
-                .await
-        })
+        Box::pin(async move { self.run_turn(&turn, &input, &asked, reg, works).await })
     }
 
     /// A session changed. When a session in a work stops to ask a question, or its goal stops
@@ -216,6 +213,7 @@ impl Lead {
         self: &Arc<Self>,
         text: &str,
         chosen: Option<WorkWorkspace>,
+        about: Refs,
         reg: Arc<Registry>,
         works: Arc<Works>,
     ) -> Result<String, ApiError> {
@@ -224,15 +222,18 @@ impl Lead {
             .add(
                 EntryKind::Message,
                 text,
-                Refs::default(),
+                about.clone(),
                 false,
                 Some(turn.clone()),
             )
             .await?;
-        tokio::spawn(
-            self.clone()
-                .turn_task(turn.clone(), entry.text, chosen, reg, works),
-        );
+        tokio::spawn(self.clone().turn_task(
+            turn.clone(),
+            entry.text,
+            TurnAsk { chosen, about },
+            reg,
+            works,
+        ));
         Ok(turn)
     }
 
@@ -240,10 +241,11 @@ impl Lead {
         &self,
         turn: &str,
         input: &str,
-        chosen: Option<&WorkWorkspace>,
+        asked: &TurnAsk,
         reg: Arc<Registry>,
         works: Arc<Works>,
     ) {
+        let chosen = asked.chosen.as_ref();
         let _one = self.turn.lock().await;
         self.set_thinking(true, turn);
         let settings = self.inner.lock().await.settings.clone();
@@ -263,6 +265,7 @@ impl Lead {
             &state,
             input,
             workspace,
+            &asked.about,
         );
         let answer = crate::oneshot::run(settings.agent, settings.model.as_deref(), &prompt).await;
         let reply = match answer {
@@ -744,6 +747,14 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// What came with a message from the driver: where new works run, and what it points at.
+/// Follow-up turns the lead takes by itself have neither.
+#[derive(Default)]
+struct TurnAsk {
+    chosen: Option<WorkWorkspace>,
+    about: Refs,
 }
 
 /// What one action of a turn runs with.

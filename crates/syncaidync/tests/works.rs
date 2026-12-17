@@ -758,6 +758,50 @@ async fn the_lead_routes_a_message_into_a_running_work_and_refuses_bad_actions()
         .await;
     assert_eq!(status, 202, "{body}");
     wait_lead_idle(&ctx, before + 2).await;
+
+    // What the driver points at must be on the board, and stays on the message.
+    for (about, why) in [
+        (json!({ "session": "nope" }), "unknown session"),
+        (json!({ "work": "nope" }), "unknown work"),
+        (json!({ "work": id, "node": "nope" }), "unknown node"),
+        (json!({ "node": "n1" }), "node without work"),
+        (json!({ "work": "x".repeat(65) }), "long id"),
+    ] {
+        let (status, body) = ctx
+            .call(
+                "POST",
+                "/lead/ask",
+                Some(json!({ "text": "fix it", "about": about })),
+            )
+            .await;
+        assert_eq!(status, 400, "{why}: {body}");
+    }
+    let (status, _) = ctx
+        .call(
+            "POST",
+            "/lead/ask",
+            Some(json!({ "text": "fix it", "about": { "pick": 1 } })),
+        )
+        .await;
+    assert!((400..500).contains(&status), "{status}");
+    let before = journal_texts(&ctx.call("GET", "/lead", None).await.1).len();
+    let (status, body) = ctx
+        .call(
+            "POST",
+            "/lead/ask",
+            Some(json!({ "text": "how is it going?", "about": { "work": id, "node": "n1" } })),
+        )
+        .await;
+    assert_eq!(status, 202, "{body}");
+    let lead = wait_lead_idle(&ctx, before + 2).await;
+    let asked = lead["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["turn"] == body["turn"] && e["kind"] == "message")
+        .unwrap();
+    assert_eq!(asked["refs"]["work"], id.as_str());
+    assert_eq!(asked["refs"]["node"], "n1");
 }
 
 async fn wait_journal(ctx: &Ctx, what: &str, f: impl Fn(&Value) -> bool) -> Value {

@@ -76,6 +76,13 @@ test("the layout puts the lead at the core, works on a ring, nodes outward along
   assert.ok(r(by["n:a:n1"]) > RING.works && r(by["n:a:n2"]) > r(by["n:a:n1"]));
   assert.equal(by["n:a:n1"].href, "#/s/s1");
   assert.equal(by["n:a:n2"].href, "#/w/a");
+  // What the driver points at when each is selected.
+  assert.deepEqual(by["w:a"].about, { work: "a" });
+  assert.deepEqual(by["n:a:n1"].about, { work: "a", node: "n1", session: "s1" });
+  assert.deepEqual(by["n:a:n2"].about, { work: "a", node: "n2" });
+  assert.deepEqual(by["s:s9"].about, { session: "s9" });
+  assert.deepEqual(by["p:old"].about, { work: "old" });
+  assert.equal(by.core.about, undefined);
   assert.equal(by["s:s9"].glow, "you");
   assert.ok(Math.abs(r(by["s:s9"]) - RING.sessions) < 1e-6);
   assert.equal(by["p:old"].kind, "past");

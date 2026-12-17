@@ -648,7 +648,11 @@ Work decide rules (pure):
 `POST /lead/ask` writes a `message` entry with a new turn id and returns 202 at once. An optional
 `workspace` (the Where picker in Ask: worktree, folder or scratch) sets where every
 `start_work` of that turn runs, over the lead's choice and the default; follow-up turns never
-carry one. The turn runs in the background, one at a time (later asks wait). It is one one-shot
+carry one. An optional `about { work?, node?, session? }` says what the driver points at; ids
+must be on the board (a node needs its work; a session alone gets its work and node filled in),
+each at most 64 characters. They are stored as the message's `refs`, and the prompt gains an
+ABOUT line naming them with titles before the message. Messages always go to the lead, never
+straight into a session's terminal. The turn runs in the background, one at a time (later asks wait). It is one one-shot
 run of the lead's agent with this prompt:
 
 1. Fixed rules and the action shapes below.
@@ -657,7 +661,8 @@ run of the lead's agent with this prompt:
 3. State (JSON): works that are not dropped (newest 20) with each node's id, title, status,
    session and whether it waits at a gate; sessions that are not archived (most recently changed
    40) with state, live, blocked kind, whether a goal is met, and work/node; installed agents.
-4. The message.
+4. ABOUT, when the driver points at something: its titles and ids.
+5. The message.
 
 The answer must hold one JSON object `{ reply, actions: [Action] }`; unknown action types or
 fields are refused. At most 6 actions run, at most 2 of them `start_work`. Core checks each
@@ -805,7 +810,7 @@ All goal routes on a session without a goal → 404.
 | `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
 | `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |
 | `GET /lead` | | `{ version, settings, journal: [Entry], thinking }` (journal oldest first) |
-| `POST /lead/ask` | `{ text, workspace? }` | 202 `{ turn }` (§7.12); 400 when a picked workspace has no path |
+| `POST /lead/ask` | `{ text, workspace?, about? }` | 202 `{ turn }` (§7.12); 400 when a picked workspace has no path or `about` names something not on the board |
 | `POST /lead/journal` | `{ text, pinned?, refs? }` | 201 Entry (`note`) |
 | `PATCH /lead/journal/{id}` | `{ text?, pinned? }` (at least one) | Entry |
 | `DELETE /lead/journal/{id}` | | 204 |

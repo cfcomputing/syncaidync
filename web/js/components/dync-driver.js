@@ -3,6 +3,7 @@ import { api, ApiError } from "../lib/api.js";
 import { store } from "../lib/store.js";
 import { actionRefused, conversation, openQuestions, promptHistory } from "../lib/journal.js";
 import * as prefs from "../lib/prefs.js";
+import { aboutLabel, normalizeAbout, sameAbout } from "../lib/driver.js";
 import {
   choiceFromValue,
   choiceValue,
@@ -40,7 +41,7 @@ function rowHtml(row) {
   const text = escapeText(e.text || "");
   const chips = chipsHtml(e.refs);
   if (e.kind === "message") {
-    return `<div class="dr-row dr-you"><span class="dr-tag">you ›</span><span class="dr-text">${text}</span></div>`;
+    return `<div class="dr-row dr-you"><span class="dr-tag">you ›</span><span class="dr-text">${text}${chips}</span></div>`;
   }
   if (e.kind === "reply") {
     return `<div class="dr-row dr-lead"><span class="dr-tag">lead</span><span class="dr-text">${text}</span></div>`;
@@ -62,6 +63,7 @@ function rowHtml(row) {
  * The driver: one running conversation with the lead, typed into like a terminal.
  * The log is the journal, oldest at the top; the prompt sits under it. Enter sends,
  * Shift+Enter starts a new line, and the up and down arrows walk through what you said before.
+ * It can point at a session, a node or a work: messages still go to the lead, with its ids.
  * With the `docked` attribute it can fold down to its prompt line.
  * Fires `driver-go` when a link in it is followed, and `driver-fold` when it folds or opens.
  */
@@ -74,6 +76,8 @@ export class DyncDriver extends DyncElement {
   /** Index into the prompt history while walking it; -1 means the draft. */
   #recall = -1;
   #draft = "";
+  /** What the driver points at: a session, a node or a work. Null means the lead at large. */
+  #about = null;
 
   mount() {
     const docked = this.hasAttribute("docked");
@@ -103,6 +107,11 @@ export class DyncDriver extends DyncElement {
           <p class="driver-error" data-error role="alert" hidden></p>
           <label class="driver-line">
             <span class="driver-caret" aria-hidden="true">›</span>
+            <span class="driver-target" data-target hidden>
+              <span class="driver-target-name" data-target-name></span>
+              <button type="button" class="driver-untarget" data-untarget
+                title="Talk to the lead about everything (Esc)" aria-label="Stop pointing at it">×</button>
+            </span>
             <textarea name="text" rows="1" maxlength="${MAX_TEXT}" spellcheck="true" autocomplete="off"
               aria-label="Message for the lead" aria-describedby="driver-keys"></textarea>
             <button type="submit" class="sm driver-send" data-send disabled title="Send (Enter)">Send</button>
@@ -156,6 +165,11 @@ export class DyncDriver extends DyncElement {
       }
       if (ev.target.closest("[data-follow]")) return void this.#toggleFollow();
       if (ev.target.closest("[data-fold]")) return void this.#setFolded(!this.#folded());
+      if (ev.target.closest("[data-untarget]")) {
+        this.pointAt(null);
+        text.focus();
+        return;
+      }
       if (ev.target.closest("[data-answer]")) text.focus();
     });
     this.cleanup(store.subscribe(() => this.#paint()));
@@ -165,11 +179,13 @@ export class DyncDriver extends DyncElement {
 
   /**
    * Put the caret in the prompt, unfolding the driver first.
-   * @param {{ text?: string }} [opts] text to start the message with, when the prompt is empty
+   * @param {{ text?: string, about?: object | null }} [opts] text to start the message with,
+   *   when the prompt is empty; what to point at, when given
    */
   focusPrompt(opts = {}) {
     const box = this.querySelector("textarea");
     if (!box) return;
+    if ("about" in opts) this.pointAt(opts.about);
     if (this.#folded()) this.#setFolded(false);
     if (opts.text && !box.value.trim()) {
       box.value = opts.text;
@@ -179,6 +195,33 @@ export class DyncDriver extends DyncElement {
     box.focus();
     box.setSelectionRange(box.value.length, box.value.length);
     this.#toBottom();
+  }
+
+  /**
+   * Point the driver at a session, a node or a work, or at nothing. Messages still go to the
+   * lead, with the target's ids attached.
+   * @param {{ work?: string, node?: string, session?: string } | null} about
+   */
+  pointAt(about) {
+    const next = normalizeAbout(about);
+    if (sameAbout(next, this.#about)) return;
+    this.#about = next;
+    this.#paintTarget();
+  }
+
+  #paintTarget() {
+    const box = this.querySelector("[data-target]");
+    if (!box) return;
+    const label = this.#about ? aboutLabel(this.#about, store.works, store.sessions) : null;
+    if (this.#about && !label) this.#about = null;
+    box.hidden = !label;
+    const name = label ? (label.within ? `${label.name} · ${label.within}` : label.name) : "";
+    this.querySelector("[data-target-name]").textContent = label ? `→ ${label.name}` : "";
+    box.title = name;
+    this.querySelector("textarea").setAttribute(
+      "aria-label",
+      label ? `Message for the lead about ${name}` : "Message for the lead",
+    );
   }
 
   // ---- folding (docked only) ----
@@ -207,6 +250,12 @@ export class DyncDriver extends DyncElement {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();
       this.#send();
+      return;
+    }
+    if (ev.key === "Escape" && this.#about && !box.value) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.pointAt(null);
       return;
     }
     const atStart = box.selectionStart === 0 && box.selectionEnd === 0;
@@ -261,7 +310,10 @@ export class DyncDriver extends DyncElement {
     error.hidden = true;
     try {
       const workspace = workspaceFor(this.#where);
-      await api.post("/lead/ask", workspace ? { text, workspace } : { text });
+      const body = { text };
+      if (workspace) body.workspace = workspace;
+      if (this.#about) body.about = this.#about;
+      await api.post("/lead/ask", body);
       box.value = "";
       this.#recall = -1;
       this.#draft = "";
@@ -388,6 +440,7 @@ export class DyncDriver extends DyncElement {
     }
     if (!force && key === this.#paintedKey) return;
     this.#paintedKey = key;
+    this.#paintTarget();
 
     const followBtn = this.querySelector("[data-follow]");
     followBtn.hidden = follow === null;
