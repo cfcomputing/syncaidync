@@ -114,7 +114,7 @@ export class DyncNewWork extends DyncElement {
             </div>
             <p class="error" data-graph-error hidden></p>
             <p class="muted sm" data-folder-parallel-hint hidden>
-              Existing folder that is not a git repo shares one tree across nodes. Prefer New worktree for parallel isolation.
+              Nodes work in this folder itself, on whatever is checked out, one at a time. Use New worktree to run them side by side on their own branches.
             </p>
           </div>
 

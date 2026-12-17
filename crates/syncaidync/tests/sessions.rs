@@ -437,3 +437,98 @@ async fn ended_terminal_replays_at_its_last_size() {
     }
     ts.shutdown().await;
 }
+
+async fn session_state(ts: &TestServer, id: &str) -> serde_json::Value {
+    let (status, _, resp) = request(
+        "GET",
+        &format!("{}/api/v1/sessions", ts.base()),
+        &ts.host(),
+        &[("Authorization", &format!("Bearer {}", ts.key()))],
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let list: serde_json::Value = serde_json::from_slice(&resp).unwrap();
+    let all = list
+        .get("sessions")
+        .unwrap_or(&list)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    all.into_iter()
+        .find(|s| s["id"] == id)
+        .expect("the session")
+}
+
+async fn wait_state(ts: &TestServer, id: &str, want: &str) -> serde_json::Value {
+    for _ in 0..200 {
+        let s = session_state(ts, id).await;
+        if s["state"] == want {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!(
+        "session never became {want}: {}",
+        session_state(ts, id).await
+    );
+}
+
+/// Codex shows approval prompts only in its terminal, under an "Action Required" title it keeps
+/// re-sending. The board says the session needs you until the prompt is answered.
+#[tokio::test]
+async fn a_codex_approval_prompt_needs_you_until_it_is_answered() {
+    use std::os::unix::fs::PermissionsExt;
+    let ts = start_server().await;
+    let script = ts.home.join("fake-codex");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n\
+         stty raw -echo 2>/dev/null\n\
+         printf 'Would you like to run the following command?\\r\\n  1. Yes, proceed (y)\\r\\n'\n\
+         ( while :; do printf '\\033]0;[ ! ] Action Required | t\\007'; sleep 0.2; done ) &\n\
+         blink=$!\n\
+         dd bs=1 count=1 >/dev/null 2>&1\n\
+         kill $blink\n\
+         printf '\\033]0;[ x ] Working | t\\007answered\\r\\n'\n\
+         exec sleep 30\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::env::set_var("SYNCAIDYNC_BIN_CODEX", &script);
+
+    let body = serde_json::to_vec(&json!({
+        "agent": "codex",
+        "workspace": { "kind": "scratch" },
+        "title": "codex asks",
+        "prompt": "fetch the repo"
+    }))
+    .unwrap();
+    let (status, _, resp) = request(
+        "POST",
+        &format!("{}/api/v1/sessions", ts.base()),
+        &ts.host(),
+        &[
+            ("Authorization", &format!("Bearer {}", ts.key())),
+            ("Content-Type", "application/json"),
+            ("Origin", &format!("http://127.0.0.1:{}", ts.port())),
+        ],
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&resp));
+    let session: serde_json::Value = serde_json::from_slice(&resp).unwrap();
+    let id = session["id"].as_str().unwrap().to_string();
+
+    let blocked = wait_state(&ts, &id, "blocked").await;
+    assert_eq!(blocked["blocked"]["kind"], "approval", "{blocked}");
+
+    let mut ws = open_terminal(&ts, &id, false).await;
+    ws.send(Message::Binary(Bytes::from_static(b"y")))
+        .await
+        .unwrap();
+    read_until(&mut ws, b"answered", 5000).await;
+    let working = wait_state(&ts, &id, "working").await;
+    assert!(working["blocked"].is_null(), "{working}");
+    ts.shutdown().await;
+}

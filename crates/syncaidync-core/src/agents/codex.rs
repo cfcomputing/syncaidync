@@ -8,6 +8,25 @@ use crate::startup::Marker;
 
 use super::{Adapter, AgentId, LaunchPlan, LaunchRequest, Observes, OneShotPlan};
 
+/// Whether Codex is waiting for an approval, read from the newest terminal title in `tail`
+/// (raw terminal output). Codex titles the window "Action Required" while an approval prompt
+/// is open and keeps re-sending that title, so the newest title is always near the end even
+/// when the prompt text itself has scrolled far back. None when `tail` has no title.
+pub fn awaiting_approval(tail: &str) -> Option<bool> {
+    let mut newest = None;
+    let mut rest = tail;
+    while let Some(at) = rest.find("\x1b]") {
+        let body = &rest[at + 2..];
+        let end = body.find(['\x07', '\x1b']).unwrap_or(body.len());
+        let (kind, title) = body[..end].split_once(';').unwrap_or(("", ""));
+        if (kind == "0" || kind == "2") && end < body.len() {
+            newest = Some(title);
+        }
+        rest = &body[end..];
+    }
+    newest.map(|t| t.to_lowercase().contains("action required"))
+}
+
 const MARKERS: &[Marker] = &[
     Marker {
         needle: "sign in with chatgpt",
@@ -235,6 +254,25 @@ pub fn codex_signals(payload: &Value) -> Vec<Signal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_approval_shows_in_the_newest_title() {
+        let prompt = "Would you like to run the following command?\r\n  1. Yes, proceed (y)\r\n";
+        let blink = "\x1b]0;[ . ] Action Required | Deploy | repo\x07\x1b]0;[ ! ] Action Required | Deploy | repo\x07";
+        let tail = format!("{prompt}{}", blink.repeat(80));
+        assert_eq!(awaiting_approval(&tail), Some(true));
+        // Answered: the title moves on.
+        let after = format!("{tail}\x1b[2J working…\x1b]0;[ ⠋ ] Deploy | repo\x07");
+        assert_eq!(awaiting_approval(&after), Some(false));
+        // ST-terminated titles count too; other OSC kinds and cut-off titles do not.
+        assert_eq!(
+            awaiting_approval("\x1b]2;Action Required\x1b\\"),
+            Some(true)
+        );
+        assert_eq!(awaiting_approval("\x1b]8;;http://x\x07"), None);
+        assert_eq!(awaiting_approval("\x1b]0;Action Requ"), None);
+        assert_eq!(awaiting_approval("plain output"), None);
+    }
 
     #[test]
     fn oneshot_args_and_jsonl_reply() {

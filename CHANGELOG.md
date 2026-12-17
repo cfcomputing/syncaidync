@@ -26,6 +26,13 @@
   every work including the lead's. Codex nodes could otherwise sit at a sandbox approval prompt
   the board cannot see, and could not fetch, push or deploy. New session, New work and pull
   sessions start with it ticked too. Gates and checks still stop agents.
+- **Codex approvals show on the board**: when a Codex session stops at an approval prompt in its
+  terminal, it now shows as needing you (Your move, the lead and the map all see it) instead of
+  looking busy, and goes back to working once you answer.
+- **Existing folder means in place**: a work in an existing folder now runs every node in that
+  folder itself, on whatever branch is checked out, one node at a time, instead of giving each
+  node a worktree on a `dync/…` branch. Pushes and deploys then act on the branch you expect.
+  New worktree still runs nodes side by side, each on its own branch.
 - **Driver touches**: the glow follows the lead (ready, thinking with a running timer, amber
   when it asks you); `/help` and `/journal`; ↺ on any earlier message puts it back in the
   prompt; times on hover.

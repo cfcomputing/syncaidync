@@ -723,13 +723,23 @@ fn deps_frozen(work: &Work, node: &Node) -> bool {
     })
 }
 
+/// Mark waiting nodes whose dependencies are frozen as ready. A work in an existing folder
+/// runs its nodes in place, in that one folder, so it runs them one at a time: nothing new is
+/// ready while a node is ready or working, and then only the first in graph order.
 pub fn mark_ready(work: &mut Work) {
-    let ready_ids: Vec<String> = work
+    let mut ready_ids: Vec<String> = work
         .nodes
         .iter()
         .filter(|n| n.status == NodeStatus::Waiting && deps_frozen(work, n))
         .map(|n| n.id.clone())
         .collect();
+    if matches!(work.workspace, WorkWorkspace::Folder { .. }) {
+        let busy = work
+            .nodes
+            .iter()
+            .any(|n| matches!(n.status, NodeStatus::Ready | NodeStatus::Working));
+        ready_ids.truncate(if busy { 0 } else { 1 });
+    }
     for n in &mut work.nodes {
         if ready_ids.iter().any(|id| id == &n.id) {
             n.status = NodeStatus::Ready;
@@ -1797,6 +1807,52 @@ mod tests {
         assert!(!wants_auto_merge(&work, &WorkSettings::default()));
         work.merged_at = Some(8);
         assert!(!wants_auto_merge(&work, &on));
+    }
+
+    #[test]
+    fn a_folder_work_runs_one_node_at_a_time_in_graph_order() {
+        let mut work = new_work(
+            "w1".into(),
+            "T".into(),
+            "do the thing".into(),
+            false,
+            WorkWorkspace::Folder {
+                path: "~/app".into(),
+            },
+            vec![
+                node("n1", NodeKind::Docs, &[], AgentId::Pi),
+                node("n2", NodeKind::Docs, &[], AgentId::Pi),
+                node("n3", NodeKind::Docs, &["n1"], AgentId::Pi),
+            ],
+            1,
+        )
+        .unwrap();
+        let status = |w: &Work| w.nodes.iter().map(|n| n.status).collect::<Vec<_>>();
+        use NodeStatus::*;
+        // n1 and n2 have no dependencies, but only n1 starts.
+        assert_eq!(status(&work), [Ready, Waiting, Waiting]);
+        mark_working(&mut work, "n1", "s1", 2).unwrap();
+        mark_ready(&mut work);
+        assert_eq!(status(&work), [Working, Waiting, Waiting]);
+        freeze_node(&mut work, "n1", "fp".into(), None, 3).unwrap();
+        // Both n2 and n3 can run now: n2 comes first in the graph.
+        assert_eq!(status(&work)[1..], [Ready, Waiting]);
+
+        // A worktree work still runs independent nodes side by side.
+        let parallel = new_work(
+            "w2".into(),
+            "T".into(),
+            "do the thing".into(),
+            false,
+            WorkWorkspace::Scratch,
+            vec![
+                node("n1", NodeKind::Docs, &[], AgentId::Pi),
+                node("n2", NodeKind::Docs, &[], AgentId::Pi),
+            ],
+            1,
+        )
+        .unwrap();
+        assert_eq!(status(&parallel), [Ready, Ready]);
     }
 
     #[test]

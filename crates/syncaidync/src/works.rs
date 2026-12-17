@@ -770,9 +770,9 @@ async fn spawn_node(
                 .map_err(workspace_api)?
         }
         WorkWorkspace::Folder { path } => {
-            // Git folders get an isolated worktree per node. Non-git folders share the path
-            // (prefer edges so nodes stay serial, or use New worktree for parallel isolation).
-            folder_workspace(home, path, &branch).await?
+            // In place: every node works in the folder itself, on whatever is checked out, one
+            // node at a time (mark_ready). New worktree is the way to isolate nodes.
+            folder_workspace(path).await?
         }
         WorkWorkspace::Scratch => {
             workspaces::create_scratch(home, &format!("{}-{}", work.id, node.id))
@@ -805,29 +805,10 @@ async fn spawn_node(
     Ok(session.id)
 }
 
-async fn folder_workspace(
-    home: &Path,
-    path: &str,
-    branch: &str,
-) -> Result<syncaidync_core::Workspace, ApiError> {
+async fn folder_workspace(path: &str) -> Result<syncaidync_core::Workspace, ApiError> {
     let root = workspaces::expand_tilde(path);
     if !root.is_dir() {
         return Err(ApiError::bad_request("That folder does not exist."));
-    }
-    if git::is_repo(&root).await {
-        let top = git::toplevel(&root)
-            .await
-            .map_err(|e| ApiError::unprocessable(e.message))?;
-        let base = match git::current_branch(&top).await {
-            Ok(b) if !b.trim().is_empty() => b,
-            _ => git::default_branch(&top)
-                .await
-                .unwrap_or_else(|_| "HEAD".into()),
-        };
-        let branch = free_branch(&top.to_string_lossy(), branch).await;
-        return workspaces::create_worktree(home, &top.to_string_lossy(), &base, &branch)
-            .await
-            .map_err(workspace_api);
     }
     workspaces::create_folder(path).await.map_err(workspace_api)
 }

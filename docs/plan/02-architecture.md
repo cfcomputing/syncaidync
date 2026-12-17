@@ -578,6 +578,16 @@ A multi-node effort. Edges are the `depends_on` lists on nodes (never stored twi
 - A `failed` node whose own session is resumed goes back to `working`. At startup, a `working`
   or `ready` node whose session ended with the last run is marked `failed`.
 - Node `kind`: `fix`, `audit`, `docs`, `review`, `other`.
+- Where nodes run: a `worktree` work gives each node its own worktree and branch, so nodes
+  whose dependencies are frozen run side by side. A `folder` work runs every node in the folder
+  itself, on whatever is checked out (git or not), one node at a time: a node becomes `ready`
+  only when no other node is `ready` or `working`, the first in graph order. A `scratch` work
+  gives each node its own scratch folder.
+- Each node's session runs with `autonomy` when the work's own `autonomy` or the `autonomy`
+  work setting is on.
+- Codex sessions have no hooks for approvals: while Codex titles its terminal "Action
+  Required" the session is `blocked` with kind `approval`, and it goes back to `working` once
+  the title moves on.
 - Node `status`: `waiting`, `ready`, `working`, `frozen`, `failed`, `dropped`.
 - `fit.agent` is an AgentId (`claude`, `codex`, `pi`, `cursor`); never `shell` for a work node.
 - `goal` on a node is the NewGoal payload used when the session starts (same fields as

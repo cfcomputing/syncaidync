@@ -855,6 +855,41 @@ impl Registry {
         }
     }
 
+    /// Codex shows approval prompts only in its terminal. While one is open the session needs
+    /// you; once it is answered, the session is working again.
+    async fn check_codex_approval(&self, id: &str) {
+        let (state, kind, term) = {
+            let g = self.inner.lock().await;
+            let Some(s) = g.sessions.get(id) else { return };
+            (
+                s.state,
+                s.blocked.as_ref().map(|b| b.kind),
+                g.terminals.get(id).cloned(),
+            )
+        };
+        let watching = match state {
+            State::Working => true,
+            State::Blocked => kind == Some(BlockedKind::Approval),
+            _ => false,
+        };
+        let Some(term) = term.filter(|_| watching) else {
+            return;
+        };
+        let bytes = term.snapshot().await;
+        let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
+        let signal = match (
+            state,
+            syncaidync_core::agents::codex_awaiting_approval(&tail),
+        ) {
+            (State::Working, Some(true)) => Signal::ApprovalNeeded {
+                message: "Waiting for your approval in its terminal".into(),
+            },
+            (State::Blocked, Some(false)) => Signal::PromptSubmitted,
+            _ => return,
+        };
+        let _ = self.apply_signal(id, signal).await;
+    }
+
     async fn on_exit(&self, id: String, token: &str, code: Option<i32>) {
         let ended = {
             let mut g = self.inner.lock().await;
@@ -1025,6 +1060,7 @@ impl Registry {
         });
 
         let watch_activity = observes == Observes::Activity;
+        let watch_codex = session.agent == AgentId::Codex;
         let startup_input = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let startup_input_out = startup_input.clone();
         let started = std::time::Instant::now();
@@ -1037,6 +1073,9 @@ impl Registry {
             tokio::spawn(async move {
                 reg.check_startup_markers(&id, check_startup && started.elapsed().as_secs() < 60)
                     .await;
+                if watch_codex {
+                    reg.check_codex_approval(&id).await;
+                }
                 if watch_activity {
                     reg.apply_activity(&id, ActivityEvent::Output { at: now_ms() })
                         .await;

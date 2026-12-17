@@ -10,7 +10,7 @@ mod shell;
 
 pub use activity::{ActivityEvent, ActivityWatcher};
 pub use claude::{claude_ids, claude_settings_json, claude_signals, ClaudeAdapter};
-pub use codex::{codex_signals, CodexAdapter};
+pub use codex::{awaiting_approval as codex_awaiting_approval, codex_signals, CodexAdapter};
 pub use cursor::{awaiting_command_approval, CursorAdapter};
 pub use detail::tool_detail;
 pub use pi::PiAdapter;
