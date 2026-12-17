@@ -186,7 +186,8 @@ Set for every process started inside a session terminal:
   logs/signals.jsonl           only with SYNCAIDYNC_DEBUG_SIGNALS=1
   goals/<session-id>.json      GoalRecord rounds and check output (WO-21)
   works.json                   { "version": 1, "works": [Work, ...], "settings": WorkSettings } (WO-29+)
-  lead.json                    { "version": 1, "settings": LeadSettings, "journal": [Entry, ...] } (WO-32+)
+  lead.json                    { "version": 1, "settings": LeadSettings, "journal": [Entry, ...], "thread"?: LeadThread } (WO-32+)
+  lead/                        the folder the lead's agent runs in, so it finds its conversation again (WO-38a)
   run/<session-id>/            per-session generated files (for example claude-settings.json)
 ```
 
@@ -664,6 +665,17 @@ run of the lead's agent with this prompt:
 4. ABOUT, when the driver points at something: its titles and ids.
 5. The message.
 
+**Ongoing conversation (WO-38a).** When the lead's agent can keep a conversation across print
+runs (`Adapter::lead_plan`: claude with `--session-id` then `--resume`, pi with `--session-id`;
+still no tools), turns run in `~/.syncaidync/lead/` and continue one conversation, recorded as
+`LeadThread { agent, id, turns, started_at, last_at }` in `lead.json`. The first turn of a
+conversation sends the prompt above. Later turns send only: a one-line reminder of the reply
+shape, the workspace line, the action, event and note entries written since the last turn
+started (up to 24 000 characters, newest kept), the state, ABOUT and the message. If continuing
+fails, the same turn starts a new conversation with the full prompt. A conversation ends after
+60 turns, when the lead's agent changes, or on `DELETE /lead/thread`. Other agents (codex,
+cursor) send the full prompt every turn.
+
 The answer must hold one JSON object `{ reply, actions: [Action] }`; unknown action types or
 fields are refused. At most 6 actions run, at most 2 of them `start_work`. Core checks each
 action against the state the lead was shown before the server runs it through the same code as
@@ -809,12 +821,13 @@ All goal routes on a session without a goal → 404.
 | `GET /works/{id}/merge` | | `{ repo, base, branches, blocked }` for frozen worktree nodes; 422 if not `done` |
 | `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
 | `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |
-| `GET /lead` | | `{ version, settings, journal: [Entry], thinking }` (journal oldest first) |
+| `GET /lead` | | `{ version, settings, journal: [Entry], thinking, thread: { turns, started_at } \| null }` (journal oldest first) |
 | `POST /lead/ask` | `{ text, workspace?, about? }` | 202 `{ turn }` (§7.12); 400 when a picked workspace has no path or `about` names something not on the board |
 | `POST /lead/journal` | `{ text, pinned?, refs? }` | 201 Entry (`note`) |
 | `PATCH /lead/journal/{id}` | `{ text?, pinned? }` (at least one) | Entry |
 | `DELETE /lead/journal/{id}` | | 204 |
 | `PUT /lead/settings` | LeadSettings | LeadSettings |
+| `DELETE /lead/thread` | | 200 `{ thread: null }`; the next turn starts a new conversation and an event says so |
 
 Starting a work creates one session per initially ready node with that node's fit and goal,
 `work`/`node` set on the Session. Further nodes start when their dependencies freeze (server
@@ -961,6 +974,7 @@ Base path `/agent/v1`. Bearer signal token.
 | `lead_entry` | Entry (added or changed) |
 | `lead_entry_gone` | `{ id }` |
 | `lead_settings` | LeadSettings |
+| `lead_thread` | `{ turns, started_at }` or null |
 | `lead_turn` | `{ turn, state }` (`thinking` or `idle`) |
 | `work_notice` | `{ id, kind, message }` — auto-merge outcome for a toast (`kind`: `ok`, `error`, or empty) |
 

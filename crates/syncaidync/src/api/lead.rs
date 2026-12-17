@@ -28,6 +28,7 @@ pub async fn get(state: &AppState) -> ApiResult<Response<Body>> {
             "settings": file.settings,
             "journal": file.journal,
             "thinking": lead.thinking(),
+            "thread": crate::lead::thread_summary(file.thread.as_ref()),
         }),
     )
 }
@@ -177,4 +178,14 @@ pub async fn settings_put(state: &AppState, req: Request<Incoming>) -> ApiResult
         ));
     }
     json_response(StatusCode::OK, &lead(state)?.set_settings(next).await)
+}
+
+/// Start a new conversation with the lead on its next turn. The journal stays.
+pub async fn new_thread(state: &AppState) -> ApiResult<Response<Body>> {
+    let lead = lead(state)?;
+    lead.new_thread().await?;
+    json_response(
+        StatusCode::OK,
+        &serde_json::json!({ "thread": lead.thread().await }),
+    )
 }

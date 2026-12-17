@@ -143,6 +143,21 @@ impl Adapter for ClaudeAdapter {
         }
     }
 
+    fn lead_plan(
+        &self,
+        model: Option<&str>,
+        prompt: &str,
+        thread: &str,
+        resume: bool,
+    ) -> Option<OneShotPlan> {
+        // Still no tools and no hooks; only the conversation is kept, by an id we choose.
+        let mut plan = self.oneshot(model, prompt);
+        plan.args
+            .push(if resume { "--resume" } else { "--session-id" }.into());
+        plan.args.push(thread.into());
+        Some(plan)
+    }
+
     fn oneshot_reply(&self, stdout: &str) -> Option<String> {
         let v: Value = serde_json::from_str(stdout.trim()).ok()?;
         v.get("result")
@@ -376,6 +391,21 @@ mod tests {
         assert_eq!(plan.stdin.as_deref(), Some("hello"));
         let reply = a.oneshot_reply(r#"{"result":"plan text"}"#).unwrap();
         assert_eq!(reply, "plan text");
+    }
+
+    #[test]
+    fn the_lead_keeps_one_conversation_without_tools() {
+        let a = ClaudeAdapter;
+        let first = a.lead_plan(None, "hello", "t-1", false).unwrap();
+        let next = a.lead_plan(None, "again", "t-1", true).unwrap();
+        for plan in [&first, &next] {
+            assert!(plan.args.contains(&"-p".into()));
+            let tools = plan.args.iter().position(|a| a == "--tools").unwrap();
+            assert_eq!(plan.args[tools + 1], "");
+        }
+        assert_eq!(&first.args[first.args.len() - 2..], ["--session-id", "t-1"]);
+        assert_eq!(&next.args[next.args.len() - 2..], ["--resume", "t-1"]);
+        assert_eq!(next.stdin.as_deref(), Some("again"));
     }
 
     #[test]

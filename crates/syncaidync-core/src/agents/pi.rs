@@ -125,6 +125,29 @@ impl Adapter for PiAdapter {
         OneShotPlan { args, stdin: None }
     }
 
+    fn lead_plan(
+        &self,
+        model: Option<&str>,
+        prompt: &str,
+        thread: &str,
+        _resume: bool,
+    ) -> Option<OneShotPlan> {
+        // `--session-id` creates the session the first time and continues it after.
+        let mut args = vec![
+            "pi".into(),
+            "--print".into(),
+            "--no-tools".into(),
+            "--session-id".into(),
+            thread.into(),
+        ];
+        if let Some(m) = model.filter(|m| !m.is_empty()) {
+            args.push("--model".into());
+            args.push(m.into());
+        }
+        args.push(prompt.into());
+        Some(OneShotPlan { args, stdin: None })
+    }
+
     fn oneshot_reply(&self, stdout: &str) -> Option<String> {
         let t = stdout.trim();
         if t.is_empty() {
@@ -166,6 +189,17 @@ mod tests {
         assert!(plan.stdin.is_none());
         assert_eq!(plan.args.last().map(String::as_str), Some("prompt text"));
         assert_eq!(a.oneshot_reply("  out  ").as_deref(), Some("out"));
+    }
+
+    #[test]
+    fn the_lead_keeps_one_session_without_tools() {
+        let a = PiAdapter;
+        let plan = a.lead_plan(None, "prompt text", "t-1", true).unwrap();
+        assert!(plan.args.contains(&"--no-tools".into()));
+        assert!(!plan.args.contains(&"--no-session".into()));
+        let at = plan.args.iter().position(|a| a == "--session-id").unwrap();
+        assert_eq!(plan.args[at + 1], "t-1");
+        assert_eq!(plan.args.last().map(String::as_str), Some("prompt text"));
     }
 
     #[test]

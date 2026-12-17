@@ -55,6 +55,25 @@ pub struct Entry {
     pub question: bool,
 }
 
+/// The lead's ongoing conversation with its agent: each turn continues it, so the lead
+/// remembers what was said rather than only what the journal keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeadThread {
+    /// The agent that holds the conversation; another agent starts a new one.
+    pub agent: AgentId,
+    /// The conversation's id in that agent.
+    pub id: String,
+    /// Turns taken in it so far.
+    pub turns: u32,
+    /// When it started, in ms.
+    pub started_at: u64,
+    /// When its last turn started, in ms: journal entries from then on are new to it.
+    pub last_at: u64,
+}
+
+/// After this many turns the lead starts a new conversation, carrying the journal over.
+pub const MAX_THREAD_TURNS: u32 = 60;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeadSettings {
     #[serde(default = "default_agent")]

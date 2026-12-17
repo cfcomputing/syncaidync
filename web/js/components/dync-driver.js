@@ -3,7 +3,16 @@ import { api, ApiError } from "../lib/api.js";
 import { store } from "../lib/store.js";
 import { actionRefused, conversation, openQuestions, promptHistory } from "../lib/journal.js";
 import * as prefs from "../lib/prefs.js";
-import { aboutLabel, normalizeAbout, sameAbout } from "../lib/driver.js";
+import {
+  DRIVER_COMMANDS,
+  aboutLabel,
+  driverCommand,
+  normalizeAbout,
+  sameAbout,
+  thinkingFor,
+} from "../lib/driver.js";
+import { askConfirm } from "../lib/prompt.js";
+import { absoluteTime, relativeTime } from "../lib/time.js";
 import {
   choiceFromValue,
   choiceValue,
@@ -40,11 +49,12 @@ function rowHtml(row) {
   const e = row.entry;
   const text = escapeText(e.text || "");
   const chips = chipsHtml(e.refs);
+  const when = e.at ? ` title="${escapeText(absoluteTime(e.at))}"` : "";
   if (e.kind === "message") {
-    return `<div class="dr-row dr-you"><span class="dr-tag">you ›</span><span class="dr-text">${text}${chips}</span></div>`;
+    return `<div class="dr-row dr-you"${when}><span class="dr-tag">you ›</span><span class="dr-text">${text}${chips}</span><button type="button" class="dr-reuse" data-reuse="${escapeText(e.id)}" title="Put this back in the prompt" aria-label="Put this message back in the prompt">↺</button></div>`;
   }
   if (e.kind === "reply") {
-    return `<div class="dr-row dr-lead"><span class="dr-tag">lead</span><span class="dr-text">${text}</span></div>`;
+    return `<div class="dr-row dr-lead"${when}><span class="dr-tag">lead</span><span class="dr-text">${text}</span></div>`;
   }
   if (e.kind === "action" && e.question) {
     return `<div class="dr-row dr-ask"${row.open ? " data-open" : ""}><span class="dr-tag">${row.open ? "asks ?" : "asked"}</span><span class="dr-text">${text}${chips}</span></div>`;
@@ -78,6 +88,9 @@ export class DyncDriver extends DyncElement {
   #draft = "";
   /** What the driver points at: a session, a node or a work. Null means the lead at large. */
   #about = null;
+  /** A line from SyncAiDync itself under the log, such as /help; cleared by the next send. */
+  #notice = "";
+  #timer = 0;
 
   mount() {
     const docked = this.hasAttribute("docked");
@@ -86,7 +99,11 @@ export class DyncDriver extends DyncElement {
         <header class="driver-head">
           <span class="driver-who"><span class="driver-dot" aria-hidden="true"></span>lead</span>
           <span class="driver-state" data-state role="status"></span>
+          <span class="driver-memory" data-memory hidden></span>
           <span class="driver-tools">
+            <button type="button" class="ghost sm driver-new" data-new-thread hidden
+              title="Start a new conversation with the lead. It still reads the journal. (/new)"
+              aria-label="New conversation">New</button>
             <button type="button" class="ghost sm driver-follow" data-follow aria-pressed="true"
               title="When on, the lead takes a turn by itself when a node fails or a node's agent asks a question">Follow-ups on</button>
             <a href="#/journal" class="ghost sm driver-link" data-go>Journal</a>
@@ -122,7 +139,7 @@ export class DyncDriver extends DyncElement {
               <select name="where" data-where></select>
             </label>
             <span class="driver-hint" data-where-hint></span>
-            <span class="driver-keys" id="driver-keys">↵ send · ⇧↵ new line · ↑ earlier</span>
+            <span class="driver-keys" id="driver-keys">↵ send · ⇧↵ new line · ↑ earlier · /help</span>
           </div>
         </form>
       </section>`,
@@ -165,6 +182,19 @@ export class DyncDriver extends DyncElement {
       }
       if (ev.target.closest("[data-follow]")) return void this.#toggleFollow();
       if (ev.target.closest("[data-fold]")) return void this.#setFolded(!this.#folded());
+      if (ev.target.closest("[data-new-thread]")) return void this.#newThread();
+      const reuse = ev.target.closest("[data-reuse]");
+      if (reuse) {
+        const entry = store.journal.get(reuse.dataset.reuse);
+        if (entry) {
+          text.value = entry.text || "";
+          this.#recall = -1;
+          this.#fit();
+          text.focus();
+          text.setSelectionRange(text.value.length, text.value.length);
+        }
+        return;
+      }
       if (ev.target.closest("[data-untarget]")) {
         this.pointAt(null);
         text.focus();
@@ -173,6 +203,7 @@ export class DyncDriver extends DyncElement {
       if (ev.target.closest("[data-answer]")) text.focus();
     });
     this.cleanup(store.subscribe(() => this.#paint()));
+    this.cleanup(() => clearInterval(this.#timer));
     this.#fillWhere();
     this.#paint(true);
   }
@@ -299,6 +330,14 @@ export class DyncDriver extends DyncElement {
     const box = form.elements.text;
     const text = box.value.trim();
     if (!text) return;
+    const command = driverCommand(text);
+    if (command) {
+      box.value = "";
+      this.#fit();
+      this.#run(command);
+      return;
+    }
+    this.#notice = "";
     const button = form.querySelector("[data-send]");
     const error = this.querySelector("[data-error]");
     if (!this.querySelector("[data-where-other]").hidden && !this.#useOther()) {
@@ -331,6 +370,58 @@ export class DyncDriver extends DyncElement {
       button.disabled = !box.value.trim();
       box.focus();
     }
+  }
+
+  /** Do a driver command. */
+  #run(command) {
+    if (command === "/new") return void this.#newThread();
+    if (command === "/journal") {
+      this.dispatchEvent(new CustomEvent("driver-go", { bubbles: true }));
+      location.hash = "#/journal";
+      return;
+    }
+    this.#notice = Object.entries(DRIVER_COMMANDS)
+      .map(([c, what]) => `${c}  ${what}`)
+      .join("\n");
+    this.#paint(true);
+  }
+
+  async #newThread() {
+    if (!store.leadThread) {
+      this.#notice = "The lead starts a conversation on its next turn.";
+      this.#paint(true);
+      return;
+    }
+    const ok = await askConfirm({
+      title: "Start a new conversation?",
+      message:
+        "The lead forgets what was said in this conversation. It still reads the journal, its pinned notes and your works.",
+      confirmLabel: "Start new",
+    });
+    if (!ok) return;
+    const error = this.querySelector("[data-error]");
+    try {
+      await api.del("/lead/thread");
+      this.#notice = "";
+      error.hidden = true;
+    } catch (e) {
+      error.textContent = e instanceof ApiError ? e.message : "Could not start a new conversation.";
+      error.hidden = false;
+    }
+    this.querySelector("textarea")?.focus();
+  }
+
+  /** Tick the thinking timer once a second while the lead thinks. */
+  #tick() {
+    const state = this.querySelector("[data-state]");
+    if (!state) return;
+    if (!store.leadThinking) {
+      clearInterval(this.#timer);
+      this.#timer = 0;
+      return;
+    }
+    const took = thinkingFor(store.leadThinkingSince);
+    state.textContent = took ? `thinking · ${took}` : "thinking";
   }
 
   // ---- where new works run ----
@@ -433,7 +524,8 @@ export class DyncDriver extends DyncElement {
     if (!log) return;
     const follow = store.leadSettings ? store.leadSettings.follow_up !== false : null;
     const leadWs = JSON.stringify(store.leadSettings?.workspace || null);
-    const key = `${store.journalRev}|${store.leadThinking}|${store.works.size}|${store.sessions.size}|${follow}`;
+    const thread = store.leadThread ? `${store.leadThread.turns}:${store.leadThread.started_at}` : "";
+    const key = `${store.journalRev}|${store.leadThinking}|${store.works.size}|${store.sessions.size}|${follow}|${thread}`;
     if (leadWs !== this.#paintedWs) {
       this.#paintedWs = leadWs;
       this.#fillWhere();
@@ -449,10 +541,27 @@ export class DyncDriver extends DyncElement {
 
     const entries = [...store.journal.values()];
     const asks = openQuestions(entries).length;
+    const mood = store.leadThinking ? "thinking" : asks ? "asks" : "ready";
     const state = this.querySelector("[data-state]");
-    state.textContent = store.leadThinking ? "thinking" : asks ? `asks you ${asks === 1 ? "a question" : `${asks} questions`}` : "ready";
-    state.dataset.state = store.leadThinking ? "thinking" : asks ? "asks" : "ready";
-    this.querySelector(".driver").dataset.thinking = store.leadThinking ? "true" : "false";
+    state.textContent =
+      mood === "thinking" ? "thinking" : asks ? `asks you ${asks === 1 ? "a question" : `${asks} questions`}` : "ready";
+    state.dataset.state = mood;
+    const box = this.querySelector(".driver");
+    box.dataset.thinking = store.leadThinking ? "true" : "false";
+    box.dataset.mood = mood;
+    if (store.leadThinking && !this.#timer) {
+      this.#timer = setInterval(() => this.#tick(), 1000);
+    }
+    this.#tick();
+
+    const memory = this.querySelector("[data-memory]");
+    const convo = store.leadThread;
+    memory.hidden = !convo;
+    this.querySelector("[data-new-thread]").hidden = !convo;
+    if (convo) {
+      memory.textContent = `${convo.turns} ${convo.turns === 1 ? "turn" : "turns"}`;
+      memory.title = `The lead remembers this conversation, started ${relativeTime(convo.started_at)}.`;
+    }
     this.querySelector("textarea").placeholder = asks
       ? "Answer the lead…"
       : "Tell the lead what you want done";
@@ -467,6 +576,9 @@ export class DyncDriver extends DyncElement {
         ? ""
         : `<p class="dr-empty">Say what you want done. The lead plans it as a work, starts the agents and comes back to you here.</p>`,
       ...rows.map(rowHtml),
+      this.#notice
+        ? `<div class="dr-row dr-sys" role="note"><span class="dr-tag">sync</span><span class="dr-text">${escapeText(this.#notice)}</span></div>`
+        : "",
       store.leadThinking ? `<div class="dr-row dr-lead dr-pending"><span class="dr-tag">lead</span><span class="dr-text"><span class="dr-cursor" aria-hidden="true"></span><span class="visually-hidden">thinking</span></span></div>` : "",
     ].join("");
     if (stick) this.#toBottom();

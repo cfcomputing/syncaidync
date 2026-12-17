@@ -1,6 +1,7 @@
 /** Live sessions/pulls/meta via SSE. */
 
 import { api } from "./api.js";
+import { leadThread } from "./driver.js";
 
 const listeners = new Set();
 
@@ -15,6 +16,10 @@ export const store = {
   journalRev: 0,
   leadSettings: null,
   leadThinking: false,
+  /** When the lead's last turn started thinking, for the driver's timer. */
+  leadThinkingSince: 0,
+  /** The lead's ongoing conversation, `{ turns, started_at }`, or null before its first turn. */
+  leadThread: null,
   meta: null,
   update: null,
   connected: false,
@@ -78,6 +83,10 @@ function applyEvent(type, data) {
       break;
     case "lead_turn":
       store.leadThinking = data?.state === "thinking";
+      store.leadThinkingSince = store.leadThinking ? Date.now() : 0;
+      break;
+    case "lead_thread":
+      store.leadThread = leadThread(data);
       break;
     case "lead_settings":
       if (data && typeof data === "object") store.leadSettings = data;
@@ -146,6 +155,8 @@ function loadLead() {
       store.journalRev++;
       store.leadSettings = lead?.settings || null;
       store.leadThinking = !!lead?.thinking;
+      if (store.leadThinking && !store.leadThinkingSince) store.leadThinkingSince = Date.now();
+      store.leadThread = leadThread(lead?.thread);
       emit();
     })
     .catch(() => {})

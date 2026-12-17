@@ -95,6 +95,19 @@ pub trait Adapter {
     fn startup_markers(&self) -> &'static [Marker];
     fn oneshot(&self, model: Option<&str>, prompt: &str) -> OneShotPlan;
     fn oneshot_reply(&self, stdout: &str) -> Option<String>;
+    /// A one-shot run that belongs to one long conversation, for the lead: start conversation
+    /// `thread` (`resume` false) or continue it (`resume` true). The run's reply reads like
+    /// `oneshot_reply`. None when the agent cannot keep a conversation across runs; the lead
+    /// then sends its whole context every turn.
+    fn lead_plan(
+        &self,
+        _model: Option<&str>,
+        _prompt: &str,
+        _thread: &str,
+        _resume: bool,
+    ) -> Option<OneShotPlan> {
+        None
+    }
 }
 
 const CLAUDE: ClaudeAdapter = ClaudeAdapter;

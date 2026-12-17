@@ -23,7 +23,13 @@ dync-driver { display: block; min-height: 0; }
   transition: border-color 0.4s ease, box-shadow 0.4s ease;
   overflow: hidden;
 }
-.driver[data-thinking="true"] { --dr-glow: var(--accent-2, var(--accent)); }
+/* The glow follows the lead: accent when ready, the second accent while it thinks, amber
+   when it asks you something. */
+.driver[data-mood="thinking"] { --dr-glow: var(--accent-2, var(--accent)); }
+.driver[data-mood="asks"] { --dr-glow: var(--warn); }
+.driver[data-mood="thinking"] {
+  animation: dr-breathe 2.4s ease-in-out infinite;
+}
 
 .driver-head {
   display: flex;
@@ -55,6 +61,22 @@ dync-driver { display: block; min-height: 0; }
 }
 .driver-state[data-state="thinking"] { color: var(--accent-ink); }
 .driver-state[data-state="asks"] { color: var(--warn); }
+.driver-memory {
+  padding: 0 0.45rem;
+  border: var(--border-width) dashed color-mix(in srgb, var(--term-fg) 22%, transparent);
+  border-radius: 999px;
+  color: var(--term-dim);
+  font-size: 0.7rem;
+  white-space: nowrap;
+  cursor: help;
+}
+.driver-memory[hidden] { display: none; }
+.driver-state {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.driver-head { min-width: 0; }
+.driver-head .ghost { white-space: nowrap; }
 .driver-tools {
   display: inline-flex;
   align-items: center;
@@ -87,7 +109,8 @@ dync-driver { display: block; min-height: 0; }
 
 .dr-row {
   display: grid;
-  grid-template-columns: 3.6rem 1fr;
+  grid-template-columns: 3.6rem 1fr auto;
+  align-items: start;
   gap: 0.5rem;
   margin: 0 0 0.25rem;
 }
@@ -122,6 +145,29 @@ dync-driver { display: block; min-height: 0; }
 .dr-ask[data-open] .dr-tag { color: var(--warn); font-weight: 700; }
 .dr-ask[data-open] .dr-text { color: var(--term-fg); }
 
+.dr-reuse {
+  min-width: 0;
+  min-height: 0;
+  padding: 0 0.3rem;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--term-dim);
+  font: inherit;
+  line-height: 1.5;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.dr-row:hover .dr-reuse,
+.dr-reuse:focus-visible { opacity: 1; }
+.dr-reuse:hover { color: var(--accent-ink); }
+.dr-sys .dr-tag { color: var(--accent-ink); }
+.dr-sys .dr-text {
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--term-fg) 6%, transparent);
+  color: var(--term-dim);
+}
 .dr-chip {
   display: inline-block;
   margin-left: 0.4rem;
@@ -294,8 +340,16 @@ dync-driver { display: block; min-height: 0; }
 
 @keyframes dr-blink { 50% { opacity: 0; } }
 @keyframes dr-pulse { 50% { opacity: 0.35; } }
+@keyframes dr-breathe {
+  50% {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--dr-glow) 30%, transparent),
+      0 10px 48px -8px color-mix(in srgb, var(--dr-glow) 70%, transparent);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .dr-cursor,
+  .driver[data-mood="thinking"],
   .driver[data-thinking="true"] .driver-dot { animation: none; }
 }
 

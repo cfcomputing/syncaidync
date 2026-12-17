@@ -338,6 +338,67 @@ pub fn build_turn_prompt(
          Use a path only when the person or the journal names it; omit workspace to use the \
          default. Use only ids that appear in STATE.\n\n",
     );
+    push_workspace(&mut s, workspace);
+    s.push_str("JOURNAL (oldest first; [pinned] entries always apply):\n");
+    push_entries(&mut s, journal);
+    push_now(&mut s, state, about, input);
+    s
+}
+
+/// The prompt for a later turn in the lead's ongoing conversation. The rules, the reply shape
+/// and the journal up to its last turn are already in the conversation, so this sends only what
+/// is new since then, the board as it is now, and the message.
+pub fn build_next_turn_prompt(
+    new: &[&Entry],
+    state: &LeadState,
+    input: &str,
+    workspace: TurnWorkspace<'_>,
+    about: &Refs,
+) -> String {
+    let mut s = String::from(
+        "Your next turn as the lead. The rules and action shapes from the start of this \
+         conversation still apply. Reply with one JSON object and nothing else: \
+         {\"reply\":\"…\",\"actions\":[...]}. Use only ids that appear in STATE below.\n\n",
+    );
+    push_workspace(&mut s, workspace);
+    s.push_str("NEW IN THE JOURNAL since your last turn (oldest first):\n");
+    push_entries(&mut s, new);
+    push_now(&mut s, state, about, input);
+    s
+}
+
+/// Journal entries the lead has not seen in its conversation: what it did and how that went,
+/// what happened in works, and notes, written since `since` (when its last turn started),
+/// leaving out `turn`'s own entries. The newest that fit `budget` characters, oldest first.
+pub fn entries_since<'a>(
+    journal: &'a [Entry],
+    since: u64,
+    turn: &str,
+    budget: usize,
+) -> Vec<&'a Entry> {
+    let fresh: Vec<&Entry> = journal
+        .iter()
+        .filter(|e| e.at >= since && e.turn.as_deref() != Some(turn))
+        .filter(|e| {
+            matches!(
+                e.kind,
+                EntryKind::Action | EntryKind::Event | EntryKind::Note
+            )
+        })
+        .collect();
+    let mut used = 0;
+    let mut keep = 0;
+    for e in fresh.iter().rev() {
+        used += e.text.len() + 48;
+        if used > budget {
+            break;
+        }
+        keep += 1;
+    }
+    fresh[fresh.len() - keep..].to_vec()
+}
+
+fn push_workspace(s: &mut String, workspace: TurnWorkspace<'_>) {
     s.push_str("WORKSPACE:\n");
     match workspace.chosen {
         Some(ws) => s.push_str(&format!(
@@ -360,11 +421,13 @@ pub fn build_turn_prompt(
             s.push('\n');
         }
     }
-    s.push_str("JOURNAL (oldest first; [pinned] entries always apply):\n");
-    if journal.is_empty() {
+}
+
+fn push_entries(s: &mut String, entries: &[&Entry]) {
+    if entries.is_empty() {
         s.push_str("(empty)\n");
     }
-    for e in journal {
+    for e in entries {
         s.push_str(&format!(
             "- {}{}: {}\n",
             kind_word(e.kind),
@@ -372,6 +435,9 @@ pub fn build_turn_prompt(
             e.text.replace('\n', " ")
         ));
     }
+}
+
+fn push_now(s: &mut String, state: &LeadState, about: &Refs, input: &str) {
     s.push_str("\nSTATE (JSON):\n");
     s.push_str(&serde_json::to_string(state).unwrap_or_else(|_| "{}".into()));
     s.push_str("\n\n");
@@ -386,7 +452,6 @@ pub fn build_turn_prompt(
     s.push_str("NOW:\n");
     s.push_str(input.trim());
     s.push('\n');
-    s
 }
 
 /// Read the lead's answer. Anything that is not the expected JSON is refused.
@@ -809,6 +874,51 @@ mod tests {
         let p = build_turn_prompt(&[], &state(), "fix it", picked, &Refs::default());
         assert!(p.contains("The person chose where new works run this turn: a new worktree"));
         assert!(!p.contains("ask which repository"));
+    }
+
+    #[test]
+    fn a_later_turn_sends_only_what_is_new() {
+        let at = |id: &str, kind, ms, turn: Option<&str>| Entry {
+            at: ms,
+            kind,
+            turn: turn.map(Into::into),
+            ..entry(id, &format!("text {id}"), false)
+        };
+        let journal = vec![
+            at("old", EntryKind::Event, 5, None),
+            at("did", EntryKind::Action, 10, Some("t1")),
+            at("said", EntryKind::Reply, 10, Some("t1")),
+            at("asked", EntryKind::Message, 10, Some("t1")),
+            at("ev", EntryKind::Event, 12, None),
+            at("note", EntryKind::Note, 13, None),
+            at("mine", EntryKind::Message, 14, Some("t2")),
+        ];
+        let ids = |v: Vec<&Entry>| v.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(entries_since(&journal, 10, "t2", 10_000)),
+            ["did", "ev", "note"]
+        );
+        // Over budget, the newest win.
+        assert_eq!(ids(entries_since(&journal, 10, "t2", 120)), ["ev", "note"]);
+
+        let ws = WorkWorkspace::Scratch;
+        let auto = TurnWorkspace {
+            default: &ws,
+            chosen: None,
+        };
+        let new = entries_since(&journal, 10, "t2", 10_000);
+        let p = build_next_turn_prompt(&new, &state(), " and docs ", auto, &Refs::default());
+        assert!(p.starts_with("Your next turn as the lead."));
+        assert!(
+            !p.contains("Action shapes"),
+            "the rules are already in the conversation"
+        );
+        assert!(p.contains("- did: text did\n- happened: text ev\n- note: text note\n"));
+        assert!(!p.contains("text old"));
+        assert!(p.contains("STATE (JSON):"));
+        assert!(p.ends_with("NOW:\nand docs\n"));
+        let empty = build_next_turn_prompt(&[], &state(), "hi", auto, &Refs::default());
+        assert!(empty.contains("since your last turn (oldest first):\n(empty)\n"));
     }
 
     #[test]

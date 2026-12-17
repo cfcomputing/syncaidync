@@ -51,7 +51,7 @@ belongs to the lead.
 |---|---|---|
 | WO-38 | Driver console: docked on every screen, replaces the Ask dialog, shows its target (`lead ›`, `lead → work/node ›`), streams the lead's turn, verbs `open`, `back`, `wake`, `recall` | Answers to questions 1 and 2 |
 | WO-39 | Wake and Recall: wake a finished work (new node or Keep working), recall a work, prompt or question into the driver as a fenced reference; the prompt and question bank behind Recall | WO-38; the bank's scope (which prompts, which questions, own store or Journal view) |
-| WO-38a | Driver, first step (built): the Ask dialog becomes one running conversation with the lead, typed into like a terminal. Docked at the bottom left of the command center (folds to its prompt line; the map fits beside it), and in a window from every other screen. Enter sends, Shift+Enter starts a line, the up and down arrows walk earlier prompts, `/` on the map jumps to it. It points at what is selected on the map, or the session or work on screen (`› → api tests`, × or Esc to clear); messages still go to the lead with those ids (answer to question 1). | — |
+| WO-38a | Driver, first step (built): the Ask dialog becomes one running conversation with the lead, typed into like a terminal. Docked at the bottom left of the command center (folds to its prompt line; the map fits beside it), and in a window from every other screen. Enter sends, Shift+Enter starts a line, the up and down arrows walk earlier prompts, `/` on the map jumps to it. It points at what is selected on the map, or the session or work on screen (`› → api tests`, × or Esc to clear); messages still go to the lead with those ids (answer to question 1). The lead keeps one conversation across turns (claude, pi), shown as "N turns" with New and `/new`; the glow follows its state (ready, thinking with a timer, asks you); `/help`, `/journal`; ↺ puts an earlier message back in the prompt. | — |
 | WO-40 | Polish: tilt and depth on the map, data rails along live arms, color cycling with the accent theme | WO-37 |
 
 ## Open questions for Chris
@@ -59,7 +59,8 @@ belongs to the lead.
 1. ~~When the driver targets a session, does typing go straight into that session's terminal,
    or always through the lead?~~ **Answered 2026-12-16: always through the lead, with the
    session's id noted.**
-2. Does the lead stay a server-run turn per message, or become a long-running agent session
-   that acts through SyncAiDync commands, so it is literally the one terminal?
+2. ~~Does the lead stay a server-run turn per message, or become a long-running agent
+   session?~~ **Answered 2026-12-16: turns stay server-run but continue one conversation
+   (WO-38a); a live lead session is left for later, if it still feels needed.**
 3. Does the center replace the board as the home screen, or stay beside it? (WO-37 puts it
    beside the board.)

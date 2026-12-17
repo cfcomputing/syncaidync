@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aboutLabel, normalizeAbout, sameAbout } from "../js/lib/driver.js";
+import {
+  aboutLabel,
+  driverCommand,
+  leadThread,
+  normalizeAbout,
+  sameAbout,
+  thinkingFor,
+} from "../js/lib/driver.js";
 
 const works = new Map([["w1", { id: "w1", title: "Add CSV export", nodes: [{ id: "n2", title: "API endpoint" }] }]]);
 const sessions = new Map([["s1", { id: "s1", title: "api tests" }]]);
@@ -39,4 +46,28 @@ test("a target that left the board reads as nothing", () => {
   assert.equal(aboutLabel({ work: "gone" }, works, sessions), null);
   assert.equal(aboutLabel({ work: "w1", node: "gone" }, works, sessions), null);
   assert.equal(aboutLabel(null, works, sessions), null);
+});
+
+test("the lead's conversation is read only in its known shape", () => {
+  assert.deepEqual(leadThread({ turns: 3, started_at: 100, id: "secret" }), { turns: 3, started_at: 100 });
+  assert.equal(leadThread(null), null);
+  assert.equal(leadThread({ turns: -1, started_at: 1 }), null);
+  assert.equal(leadThread({ turns: 1.5, started_at: 1 }), null);
+  assert.equal(leadThread({ turns: 1 }), null);
+  assert.equal(leadThread("x"), null);
+});
+
+test("only a whole known command is a driver command", () => {
+  assert.equal(driverCommand(" /NEW "), "/new");
+  assert.equal(driverCommand("/journal"), "/journal");
+  assert.equal(driverCommand("/new tests for the export"), null);
+  assert.equal(driverCommand("/constructor"), null);
+  assert.equal(driverCommand("fix it"), null);
+});
+
+test("the thinking timer reads in seconds, then minutes", () => {
+  assert.equal(thinkingFor(0, 5000), "");
+  assert.equal(thinkingFor(1000, 5500), "4s");
+  assert.equal(thinkingFor(0 + 1, 65_001), "1m 05s");
+  assert.equal(thinkingFor(10_000, 5000), "");
 });

@@ -15,6 +15,14 @@
   opens in a window. It points at what you select on the map, or at the session or work on
   screen (`→ api tests`; × or Esc to clear): what you type still goes to the lead, with that
   session's, node's or work's ids attached, and the message keeps a link to it.
+- **The lead remembers**: with Claude or pi as the lead's agent, every turn continues one
+  conversation, so the lead remembers what you said and what it thought, not only what the
+  journal keeps. Later turns send only what is new. The driver shows "N turns"; **New** (or
+  `/new`) starts over, and the lead still reads the journal. Codex still gets the whole context
+  each turn.
+- **Driver touches**: the glow follows the lead (ready, thinking with a running timer, amber
+  when it asks you); `/help` and `/journal`; ↺ on any earlier message puts it back in the
+  prompt; times on hover.
 - **Command center** (Center in the top bar): the lead at the core and every work around it as
   an arm with its nodes clustered at the end. Plain sessions orbit close in; finished works
   drift to a dim outer ring. Things that need you glow amber, working ones pulse, failed ones

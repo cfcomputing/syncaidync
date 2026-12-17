@@ -1,6 +1,6 @@
 //! Run an agent once for plans / takeaways (no tools, empty temp cwd).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -57,13 +57,53 @@ pub async fn run(
     prompt: &str,
 ) -> Result<String, OneshotError> {
     // Build the plan without holding `&dyn Adapter` across awaits (not Sync).
-    let mut plan = {
+    let plan = {
         let adapter = adapter_for(agent).ok_or_else(|| {
             OneshotError::BadRequest("That agent cannot run one-shot plans.".into())
         })?;
         adapter.oneshot(model, prompt)
     };
-    if plan.stdin.is_none() && prompt.len() > MAX_ARG_PROMPT {
+    execute(agent, plan, prompt.len(), None).await
+}
+
+/// True when `agent` can keep the lead's conversation across runs.
+pub fn keeps_conversation(agent: AgentId) -> bool {
+    adapter_for(agent).is_some_and(|a| a.lead_plan(None, "", "", false).is_some())
+}
+
+/// One turn in the lead's ongoing conversation `thread`, run in `dir`: the agent finds its
+/// conversation again by the folder it ran in, so the folder stays.
+pub async fn run_lead(
+    agent: AgentId,
+    model: Option<&str>,
+    prompt: &str,
+    thread: &str,
+    resume: bool,
+    dir: &Path,
+) -> Result<String, OneshotError> {
+    let plan = {
+        let adapter = adapter_for(agent).ok_or_else(|| {
+            OneshotError::BadRequest("That agent cannot run one-shot plans.".into())
+        })?;
+        adapter.lead_plan(model, prompt, thread, resume)
+    }
+    .ok_or_else(|| {
+        OneshotError::BadRequest("That agent cannot keep the lead's conversation.".into())
+    })?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| OneshotError::Unavailable(format!("Could not make the lead's folder: {e}")))?;
+    execute(agent, plan, prompt.len(), Some(dir)).await
+}
+
+/// Run a plan and read its reply. With no `dir`, it runs in a new empty temp folder that is
+/// removed afterwards.
+async fn execute(
+    agent: AgentId,
+    mut plan: OneShotPlan,
+    prompt_len: usize,
+    dir: Option<&Path>,
+) -> Result<String, OneshotError> {
+    if plan.stdin.is_none() && prompt_len > MAX_ARG_PROMPT {
         return Err(OneshotError::BadRequest(
             "That prompt is too large to pass as a command argument.".into(),
         ));
@@ -81,9 +121,15 @@ pub async fn run(
         .await
         .map_err(|_| OneshotError::Unavailable("Could not start a one-shot run.".into()))?;
 
-    let tmp = make_temp_dir().map_err(OneshotError::Unavailable)?;
-    let result = run_in_dir(&tmp, &plan).await;
-    let _ = tokio::fs::remove_dir_all(&tmp).await;
+    let result = match dir {
+        Some(dir) => run_in_dir(dir, &plan).await,
+        None => {
+            let tmp = make_temp_dir().map_err(OneshotError::Unavailable)?;
+            let result = run_in_dir(&tmp, &plan).await;
+            let _ = tokio::fs::remove_dir_all(&tmp).await;
+            result
+        }
+    };
     let (stdout, stderr, code) = result?;
 
     if code != Some(0) {

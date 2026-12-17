@@ -29,7 +29,11 @@ fn fake_claude(dir: &Path) -> PathBuf {
         &script,
         &format!(
             "#!/bin/sh\n\
-             if [ \"${{1:-}}\" = \"-p\" ]; then cat > /dev/null; cat \"{dir}/oneshot.json\"; exit 0; fi\n\
+             if [ \"${{1:-}}\" = \"-p\" ]; then\n\
+               printf '%s %s\\n' \"$(pwd)\" \"$*\" >> \"{dir}/oneshot-runs.txt\"\n\
+               case \"$*\" in *--resume*) [ -e \"{dir}/fail-resume\" ] && exit 1;; esac\n\
+               cat > /dev/null; cat \"{dir}/oneshot.json\"; exit 0\n\
+             fi\n\
              printf '%s\\n' \"$@\" > \"{dir}/args.txt\"\n\
              stty raw -echo 2>/dev/null\n\
              exec cat > \"{dir}/typed.txt\"\n",
@@ -1033,4 +1037,105 @@ async fn a_node_waiting_on_your_checks_is_written_down_and_the_lead_asks_you() {
         .as_str()
         .unwrap()
         .starts_with("Do the screenshots look right?"));
+}
+
+/// The one-shot runs the fake agent saw, as "folder args" lines.
+fn oneshot_runs(ctx: &Ctx) -> Vec<String> {
+    fs::read_to_string(ctx.ts.home.join("fake/oneshot-runs.txt"))
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect()
+}
+
+/// The conversation id a lead run started (`--session-id`) or continued (`--resume`).
+fn run_thread(line: &str, flag: &str) -> Option<String> {
+    let mut words = line.split_whitespace();
+    words.find(|w| *w == flag)?;
+    words.next().map(String::from)
+}
+
+#[tokio::test]
+async fn the_lead_keeps_one_conversation_across_turns() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    fs::write(
+        ctx.ts.home.join("fake/oneshot.json"),
+        json!({ "result": json!({ "reply": "ok", "actions": [] }).to_string() }).to_string(),
+    )
+    .unwrap();
+    let ask = |text: &'static str| {
+        let ctx = &ctx;
+        async move {
+            let before = journal_texts(&ctx.call("GET", "/lead", None).await.1).len();
+            let (status, body) = ctx
+                .call("POST", "/lead/ask", Some(json!({ "text": text })))
+                .await;
+            assert_eq!(status, 202, "{body}");
+            wait_lead_idle(ctx, before + 2).await
+        }
+    };
+
+    // The first turn starts a conversation in the lead's own folder; the next continues it.
+    let lead = ask("first").await;
+    assert_eq!(lead["thread"]["turns"], 1);
+    let lead = ask("second").await;
+    assert_eq!(lead["thread"]["turns"], 2);
+    let runs = oneshot_runs(&ctx);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    let folder = ctx.ts.home.join("lead");
+    let folder = fs::canonicalize(&folder).unwrap_or(folder);
+    for r in &runs {
+        let ran_in = fs::canonicalize(r.split(' ').next().unwrap()).unwrap();
+        assert_eq!(ran_in, folder, "{r}");
+    }
+    let id = run_thread(&runs[0], "--session-id").expect("a new conversation");
+    assert_eq!(
+        run_thread(&runs[1], "--resume").as_deref(),
+        Some(id.as_str())
+    );
+
+    // When continuing fails, the lead starts a new conversation in the same turn.
+    fs::write(ctx.ts.home.join("fake/fail-resume"), "").unwrap();
+    let lead = ask("third").await;
+    assert_eq!(lead["thread"]["turns"], 1);
+    let runs = oneshot_runs(&ctx);
+    assert_eq!(runs.len(), 4, "{runs:?}");
+    assert_eq!(
+        run_thread(&runs[2], "--resume").as_deref(),
+        Some(id.as_str())
+    );
+    let second = run_thread(&runs[3], "--session-id").expect("a new conversation");
+    assert_ne!(second, id);
+    fs::remove_file(ctx.ts.home.join("fake/fail-resume")).unwrap();
+
+    // You can start over; the journal says so.
+    let (status, body) = ctx.call("DELETE", "/lead/thread", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["thread"].is_null());
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    assert!(journal_texts(&lead)
+        .iter()
+        .any(|t| t.contains("new conversation with the lead")));
+    ask("fourth").await;
+    let runs = oneshot_runs(&ctx);
+    assert!(run_thread(&runs[4], "--session-id").is_some(), "{runs:?}");
+
+    // Switching the lead to another agent drops the conversation.
+    let (status, _) = ctx
+        .call("PUT", "/lead/settings", Some(json!({ "agent": "codex" })))
+        .await;
+    assert_eq!(status, 200);
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    assert!(lead["thread"].is_null());
+
+    // Saved with the journal.
+    ctx.call("PUT", "/lead/settings", Some(json!({ "agent": "claude" })))
+        .await;
+    ask("fifth").await;
+    ctx.ts.server.state.flush_stores().await;
+    let saved: Value =
+        serde_json::from_slice(&fs::read(ctx.ts.home.join("lead.json")).unwrap()).unwrap();
+    assert_eq!(saved["thread"]["agent"], "claude");
+    assert_eq!(saved["thread"]["turns"], 1);
 }

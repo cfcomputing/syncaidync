@@ -1,17 +1,18 @@
 //! The lead's journal and settings, saved in `lead.json`.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 
 use serde::{Deserialize, Serialize};
 use syncaidync_core::{
-    action_summary, build_lead_prompt, clean_entry_text, describe_workspace, edit_entry,
-    follow_up_input, node_from_action, parse_lead_reply, pause_event, pause_input, question_input,
-    select_journal, take_auto_turn, trim_journal, validate_lead_action, work_events, AgentId,
-    BlockedKind, Entry, EntryKind, GoalStatus, LeadAction, LeadSettings, LeadState,
-    LeadTurnWorkspace, Node, NodeBrief, Refs, Session, SessionBrief, State, Work, WorkBrief,
-    WorkStatus, WorkWorkspace, JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT,
+    action_summary, build_lead_next_prompt, build_lead_prompt, clean_entry_text,
+    describe_workspace, edit_entry, entries_since, follow_up_input, node_from_action,
+    parse_lead_reply, pause_event, pause_input, question_input, select_journal, take_auto_turn,
+    trim_journal, validate_lead_action, work_events, AgentId, BlockedKind, Entry, EntryKind,
+    GoalStatus, LeadAction, LeadSettings, LeadState, LeadThread, LeadTurnWorkspace, Node,
+    NodeBrief, Refs, Session, SessionBrief, State, Work, WorkBrief, WorkStatus, WorkWorkspace,
+    JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT, MAX_THREAD_TURNS,
 };
 use tokio::sync::Mutex;
 
@@ -29,6 +30,9 @@ pub struct LeadFile {
     pub settings: LeadSettings,
     #[serde(default)]
     pub journal: Vec<Entry>,
+    /// The lead's ongoing conversation with its agent, when its agent can keep one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<LeadThread>,
 }
 
 impl Default for LeadFile {
@@ -37,13 +41,24 @@ impl Default for LeadFile {
             version: 1,
             settings: LeadSettings::default(),
             journal: Vec::new(),
+            thread: None,
         }
+    }
+}
+
+/// What the page is told about the lead's conversation.
+pub fn thread_summary(thread: Option<&LeadThread>) -> serde_json::Value {
+    match thread {
+        Some(t) => serde_json::json!({ "turns": t.turns, "started_at": t.started_at }),
+        None => serde_json::Value::Null,
     }
 }
 
 pub struct Lead {
     inner: Mutex<LeadFile>,
     saver: Saver<LeadFile>,
+    /// The folder the lead's agent runs in, so it finds its conversation again.
+    dir: PathBuf,
     hub: Hub,
     /// One turn at a time; asks made during a turn wait their turn.
     turn: Mutex<()>,
@@ -68,6 +83,7 @@ impl Lead {
         Arc::new_cyclic(|me| Self {
             inner: Mutex::new(file),
             saver: Saver::new(path),
+            dir: home.join("lead"),
             hub,
             turn: Mutex::new(()),
             thinking: std::sync::atomic::AtomicBool::new(false),
@@ -194,6 +210,86 @@ impl Lead {
         });
     }
 
+    /// Take a turn in the lead's ongoing conversation: continue it when there is one for this
+    /// agent, otherwise (or when continuing fails) start a new one with the whole context.
+    async fn converse(
+        &self,
+        settings: &LeadSettings,
+        fresh: impl Fn() -> String,
+        next: impl Fn(u64) -> String,
+    ) -> Result<String, String> {
+        let agent = settings.agent;
+        let model = settings.model.as_deref();
+        let started = now_ms();
+        let current = self
+            .inner
+            .lock()
+            .await
+            .thread
+            .clone()
+            .filter(|t| t.agent == agent && t.turns < MAX_THREAD_TURNS);
+        if let Some(t) = current {
+            let prompt = next(t.last_at);
+            if let Ok(text) =
+                crate::oneshot::run_lead(agent, model, &prompt, &t.id, true, &self.dir).await
+            {
+                self.set_thread(Some(LeadThread {
+                    turns: t.turns + 1,
+                    last_at: started,
+                    ..t
+                }))
+                .await;
+                return Ok(text);
+            }
+            // The agent lost it, or the run failed: start over with everything.
+        }
+        let id = uuid_v4();
+        let text = crate::oneshot::run_lead(agent, model, &fresh(), &id, false, &self.dir)
+            .await
+            .map_err(|e| e.into_api().message);
+        self.set_thread(text.is_ok().then_some(LeadThread {
+            agent,
+            id,
+            turns: 1,
+            started_at: started,
+            last_at: started,
+        }))
+        .await;
+        text
+    }
+
+    async fn set_thread(&self, thread: Option<LeadThread>) {
+        let mut g = self.inner.lock().await;
+        if g.thread == thread {
+            return;
+        }
+        g.thread = thread;
+        self.hub
+            .publish("lead_thread", &thread_summary(g.thread.as_ref()));
+        self.save(&g).await;
+    }
+
+    /// Start a new conversation with the lead on its next turn. The journal stays.
+    pub async fn new_thread(&self) -> Result<(), ApiError> {
+        if self.inner.lock().await.thread.is_none() {
+            return Ok(());
+        }
+        self.set_thread(None).await;
+        self.add(
+            EntryKind::Event,
+            "You started a new conversation with the lead. It still reads the journal.",
+            Refs::default(),
+            false,
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn thread(&self) -> serde_json::Value {
+        thread_summary(self.inner.lock().await.thread.as_ref())
+    }
+
     pub fn thinking(&self) -> bool {
         self.thinking.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -260,16 +356,33 @@ impl Lead {
             default: &settings.workspace,
             chosen,
         };
-        let prompt = build_lead_prompt(
-            &select_journal(&earlier, JOURNAL_BUDGET),
-            &state,
-            input,
-            workspace,
-            &asked.about,
-        );
-        let answer = crate::oneshot::run(settings.agent, settings.model.as_deref(), &prompt).await;
+        let fresh = || {
+            build_lead_prompt(
+                &select_journal(&earlier, JOURNAL_BUDGET),
+                &state,
+                input,
+                workspace,
+                &asked.about,
+            )
+        };
+        let answer = if crate::oneshot::keeps_conversation(settings.agent) {
+            let next = |since| {
+                build_lead_next_prompt(
+                    &entries_since(&earlier, since, turn, JOURNAL_BUDGET),
+                    &state,
+                    input,
+                    workspace,
+                    &asked.about,
+                )
+            };
+            self.converse(&settings, fresh, next).await
+        } else {
+            crate::oneshot::run(settings.agent, settings.model.as_deref(), &fresh())
+                .await
+                .map_err(|e| e.into_api().message)
+        };
         let reply = match answer {
-            Err(e) => Err(e.into_api().message),
+            Err(why) => Err(why),
             Ok(text) => parse_lead_reply(&text),
         };
         let at = Some(turn.to_string());
@@ -666,6 +779,9 @@ impl Lead {
 
     pub async fn set_settings(&self, next: LeadSettings) -> LeadSettings {
         let mut g = self.inner.lock().await;
+        if g.settings.agent != next.agent && g.thread.take().is_some() {
+            self.hub.publish("lead_thread", &serde_json::Value::Null);
+        }
         g.settings = next.clone();
         self.hub.publish("lead_settings", &next);
         self.save(&g).await;

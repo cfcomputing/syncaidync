@@ -49,3 +49,44 @@ export function aboutLabel(about, works, sessions) {
   if (node) return { name: node.title || node.id, within: work.title || "Work" };
   return { name: work.title || "Work", within: "" };
 }
+
+/**
+ * The lead's conversation as the server sends it, `{ turns, started_at }`, or null when it is
+ * missing or not that shape.
+ */
+export function leadThread(data) {
+  if (!data || typeof data !== "object") return null;
+  const turns = Number(data.turns);
+  const started = Number(data.started_at);
+  if (!Number.isInteger(turns) || turns < 0 || !Number.isFinite(started)) return null;
+  return { turns, started_at: started };
+}
+
+/** Commands typed into the driver that SyncAiDync handles itself, not the lead. */
+export const DRIVER_COMMANDS = {
+  "/new": "Start a new conversation with the lead",
+  "/journal": "Open the Journal",
+  "/help": "List these commands",
+};
+
+/**
+ * A driver command in what was typed, or null for a message to the lead. Only a whole line
+ * that is exactly a known command counts, so "/new tests" goes to the lead as written.
+ * @param {string} text
+ */
+export function driverCommand(text) {
+  const t = String(text || "").trim().toLowerCase();
+  return Object.hasOwn(DRIVER_COMMANDS, t) ? t : null;
+}
+
+/**
+ * How long the lead has been thinking, for the header: "4s", "1m 05s".
+ * @param {number} since ms
+ * @param {number} now ms
+ */
+export function thinkingFor(since, now = Date.now()) {
+  if (!since || now < since) return "";
+  const secs = Math.floor((now - since) / 1000);
+  if (secs < 60) return `${secs}s`;
+  return `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s`;
+}
