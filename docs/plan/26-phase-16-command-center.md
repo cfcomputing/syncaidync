@@ -1,6 +1,6 @@
 # Phase 16: The command center
 
-**Status: agreed 2026-12-15. WO-37 built; WO-38 to WO-40 wait on the open questions below.**
+**Status: agreed 2026-12-15. WO-37 built; WO-38's first step (the driver) built 2026-12-16; the rest of WO-38 and WO-39 to WO-40 wait on the open questions below.**
 
 ## Why
 
@@ -51,6 +51,7 @@ belongs to the lead.
 |---|---|---|
 | WO-38 | Driver console: docked on every screen, replaces the Ask dialog, shows its target (`lead ›`, `lead → work/node ›`), streams the lead's turn, verbs `open`, `back`, `wake`, `recall` | Answers to questions 1 and 2 |
 | WO-39 | Wake and Recall: wake a finished work (new node or Keep working), recall a work, prompt or question into the driver as a fenced reference; the prompt and question bank behind Recall | WO-38; the bank's scope (which prompts, which questions, own store or Journal view) |
+| WO-38a | Driver, first step (built): the Ask dialog becomes one running conversation with the lead, typed into like a terminal. Docked at the bottom left of the command center (folds to its prompt line; the map fits beside it), and in a window from every other screen. Enter sends, Shift+Enter starts a line, the up and down arrows walk earlier prompts, `/` on the map jumps to it. The prompt stays `›` to the lead until questions 1 and 2 are answered. | — |
 | WO-40 | Polish: tilt and depth on the map, data rails along live arms, color cycling with the accent theme | WO-37 |
 
 ## Open questions for Chris

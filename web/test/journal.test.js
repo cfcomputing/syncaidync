@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { actionRefused, dayLabel, entryKindLabel, journalView, latestTurn, openQuestions } from "../js/lib/journal.js";
+import {
+  actionRefused,
+  conversation,
+  dayLabel,
+  entryKindLabel,
+  journalView,
+  latestTurn,
+  openQuestions,
+  promptHistory,
+} from "../js/lib/journal.js";
 
 const now = new Date(2026, 11, 14, 15, 0).getTime();
 const at = (d, h) => new Date(2026, 11, d, h, 0).getTime();
@@ -103,4 +112,50 @@ test("the latest turn gathers its message, reply and actions", () => {
   assert.deepEqual(t.actions.map((a) => a.id), ["a2", "n2"]);
   assert.equal(actionRefused(t.actions[0]), true);
   assert.equal(actionRefused(t.actions[1]), false);
+});
+
+test("the conversation runs oldest first with a line where the day changes", () => {
+  const entries = [
+    { id: "c", kind: "reply", text: "On it", at: at(14, 10), turn: "t2" },
+    { id: "a", kind: "message", text: "Fix the build", at: at(13, 9), turn: "t1" },
+    { id: "b", kind: "message", text: "Add tests", at: at(14, 9), turn: "t2" },
+  ];
+  const { rows, earlier } = conversation(entries, { now });
+  assert.equal(earlier, 0);
+  assert.deepEqual(
+    rows.map((r) => (r.type === "day" ? `# ${r.label}` : r.entry.id)),
+    ["# Yesterday", "a", "# Today", "b", "c"],
+  );
+});
+
+test("the conversation keeps the newest entries and counts the rest", () => {
+  const entries = Array.from({ length: 5 }, (_, i) => ({ id: `e${i}`, kind: "event", text: "x", at: at(14, i + 1) }));
+  const { rows, earlier } = conversation(entries, { limit: 2, now });
+  assert.equal(earlier, 3);
+  assert.deepEqual(
+    rows.filter((r) => r.type === "entry").map((r) => r.entry.id),
+    ["e3", "e4"],
+  );
+});
+
+test("the conversation marks questions still waiting for you", () => {
+  const entries = [
+    { id: "q1", kind: "action", text: "Which repo?", question: true, at: at(14, 9) },
+    { id: "m", kind: "message", text: "app", at: at(14, 10) },
+    { id: "q2", kind: "action", text: "Which branch?", question: true, at: at(14, 11) },
+  ];
+  const open = conversation(entries, { now }).rows.filter((r) => r.open).map((r) => r.entry.id);
+  assert.deepEqual(open, ["q2"]);
+});
+
+test("prompt history is newest first, each text once", () => {
+  const entries = [
+    { kind: "message", text: "one", at: 1 },
+    { kind: "reply", text: "ok", at: 2 },
+    { kind: "message", text: "two", at: 3 },
+    { kind: "message", text: " one ", at: 4 },
+    { kind: "message", text: "  ", at: 5 },
+  ];
+  assert.deepEqual(promptHistory(entries), ["one", "two"]);
+  assert.deepEqual(promptHistory(entries, 1), ["one"]);
 });

@@ -7,11 +7,17 @@
   The choice is remembered, and the line under it shows where work will land, including the
   real scratch folder under `~/.syncaidync/scratch/`. The journal says where each new work
   started.
+- **Driver**: Ask the lead is now one running conversation, typed into like a terminal:
+  what you said, what the lead replied and did, what happened in your works, and its open
+  questions, oldest at the top. Enter sends, Shift+Enter starts a new line, and the up arrow
+  brings back earlier prompts. In the command center it is docked at the bottom left (fold it
+  down to the prompt line; the map fits beside it, and `/` jumps to it). From other screens it
+  opens in a window.
 - **Command center** (Center in the top bar): the lead at the core and every work around it as
   an arm with its nodes clustered at the end. Plain sessions orbit close in; finished works
   drift to a dim outer ring. Things that need you glow amber, working ones pulse, failed ones
   glow red. Click a cluster to dive in, double-click or Enter to open a node's session or a
-  work, click the core to ask the lead, Esc to back out. Arrow keys move around; reduced
+  work, click the core to talk to the lead, Esc to back out. Arrow keys move around; reduced
   motion keeps it still.
 - When new works default to a scratch folder and a task is about code in a repository you did
   not name, the lead asks which repository instead of starting in an empty folder.

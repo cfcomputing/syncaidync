@@ -1,0 +1,306 @@
+/* The driver: one running conversation with the lead, typed into like a terminal. */
+
+dync-driver { display: block; min-height: 0; }
+
+.driver {
+  --dr-glow: var(--accent);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  border: var(--border-width) solid color-mix(in srgb, var(--dr-glow) 38%, var(--border));
+  border-radius: var(--radius);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--dr-glow) 7%, transparent), transparent 3.5rem),
+    color-mix(in srgb, var(--term-bg) 94%, transparent);
+  color: var(--term-fg);
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--dr-glow) 10%, transparent),
+    0 10px 40px -12px color-mix(in srgb, var(--dr-glow) 45%, transparent);
+  transition: border-color 0.4s ease, box-shadow 0.4s ease;
+  overflow: hidden;
+}
+.driver[data-thinking="true"] { --dr-glow: var(--accent-2, var(--accent)); }
+
+.driver-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.5rem 0.4rem 0.8rem;
+  border-bottom: var(--border-width) solid color-mix(in srgb, var(--term-fg) 10%, transparent);
+}
+.driver-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+}
+.driver-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--dr-glow);
+  box-shadow: 0 0 8px var(--dr-glow);
+}
+.driver[data-thinking="true"] .driver-dot { animation: dr-pulse 1.1s ease-in-out infinite; }
+.driver-state {
+  font-size: 0.74rem;
+  color: var(--term-dim);
+}
+.driver-state[data-state="thinking"] { color: var(--accent-ink); }
+.driver-state[data-state="asks"] { color: var(--warn); }
+.driver-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+.driver-tools .ghost {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--term-dim);
+}
+.driver-tools .ghost:hover { background: color-mix(in srgb, var(--term-fg) 8%, transparent); }
+.driver-tools .ghost:hover,
+.driver-tools .ghost:focus-visible { color: var(--term-fg); }
+.driver-follow[aria-pressed="true"] { color: var(--ok) !important; }
+.driver-follow[aria-pressed="false"] { color: var(--warn) !important; }
+.driver-link { font-size: 0.8rem; text-decoration: none; }
+.driver-fold { min-width: 2rem; }
+
+.driver-log {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.6rem 0.8rem 0.4rem;
+  outline: none;
+  overscroll-behavior: contain;
+}
+.driver-log:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+
+.dr-row {
+  display: grid;
+  grid-template-columns: 3.6rem 1fr;
+  gap: 0.5rem;
+  margin: 0 0 0.25rem;
+}
+.dr-tag {
+  color: var(--term-dim);
+  text-align: right;
+  white-space: nowrap;
+  user-select: none;
+}
+.dr-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dr-you { margin-top: 0.6rem; }
+.dr-you .dr-tag { color: var(--accent-ink); }
+.dr-you .dr-text { color: var(--term-fg); font-weight: 600; }
+.dr-lead .dr-tag { color: var(--accent-2, var(--accent-ink)); }
+.dr-did .dr-tag { color: var(--ok); }
+.dr-did .dr-text,
+.dr-note .dr-text { color: color-mix(in srgb, var(--term-fg) 82%, var(--term-dim)); }
+.dr-did[data-refused] .dr-tag { color: var(--danger); }
+.dr-did[data-refused] .dr-text { color: var(--term-dim); }
+.dr-event .dr-text { color: var(--term-dim); font-size: 0.95em; }
+.dr-ask .dr-tag,
+.dr-ask .dr-text { color: color-mix(in srgb, var(--warn) 70%, var(--term-fg)); }
+.dr-ask[data-open] {
+  padding: 0.3rem 0;
+  border-left: 2px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+}
+.dr-ask[data-open] .dr-tag { color: var(--warn); font-weight: 700; }
+.dr-ask[data-open] .dr-text { color: var(--term-fg); }
+
+.dr-chip {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0 0.45rem;
+  border: var(--border-width) solid color-mix(in srgb, var(--term-fg) 18%, transparent);
+  border-radius: 999px;
+  color: var(--term-fg);
+  font-size: 0.9em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.dr-chip:hover,
+.dr-chip:focus-visible { border-color: var(--accent); color: var(--accent-ink); }
+
+.dr-day {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.7rem 0 0.4rem;
+  color: var(--term-dim);
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.dr-day::before,
+.dr-day::after {
+  content: "";
+  flex: 1;
+  border-top: var(--border-width) dashed color-mix(in srgb, var(--term-fg) 14%, transparent);
+}
+.dr-earlier,
+.dr-empty {
+  margin: 0.2rem 0 0.6rem;
+  color: var(--term-dim);
+}
+.dr-earlier a { color: var(--accent-ink); }
+.dr-cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.05em;
+  vertical-align: text-bottom;
+  background: var(--dr-glow);
+  animation: dr-blink 1s steps(1) infinite;
+}
+
+.driver-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.45rem 0.6rem 0.5rem;
+  border-top: var(--border-width) solid color-mix(in srgb, var(--term-fg) 10%, transparent);
+}
+.driver-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+.driver-caret {
+  padding-top: 0.32rem;
+  color: var(--dr-glow);
+  font-weight: 700;
+  text-shadow: 0 0 6px var(--dr-glow);
+}
+.driver-line textarea {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0.3rem 0.2rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--term-fg);
+  caret-color: var(--dr-glow);
+  font: inherit;
+  line-height: 1.5;
+  resize: none;
+  box-shadow: none;
+  outline: none;
+}
+.driver-line textarea::placeholder { color: var(--term-dim); opacity: 0.8; }
+.driver-send { flex: none; }
+.driver-send:disabled { opacity: 0.35; }
+
+.driver-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.7rem;
+  padding-left: 1.1rem;
+  color: var(--term-dim);
+  font-size: 0.72rem;
+}
+.driver-where {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+}
+.driver-where select {
+  width: auto;
+  max-width: 16rem;
+  padding: 0.05rem 1.4rem 0.05rem 0.4rem;
+  min-height: 0;
+  border-color: color-mix(in srgb, var(--term-fg) 16%, transparent);
+  background-color: transparent;
+  color: var(--term-fg);
+  font: inherit;
+}
+.driver-hint {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.driver-keys { margin-left: auto; white-space: nowrap; }
+.driver-other {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding-left: 1.1rem;
+}
+.driver-other[hidden] { display: none; }
+.driver-other select { width: auto; flex: none; }
+.driver-other input { flex: 1 1 auto; min-width: 8rem; }
+.driver-error {
+  margin: 0 0 0 1.1rem;
+  color: var(--danger);
+  font-size: 0.8rem;
+}
+.driver-error[hidden] { display: none; }
+
+/* Docked and folded: only the head and the prompt line stay. */
+.driver[data-folded="true"] .driver-log,
+.driver[data-folded="true"] .driver-status { display: none; }
+
+@keyframes dr-blink { 50% { opacity: 0; } }
+@keyframes dr-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .dr-cursor,
+  .driver[data-thinking="true"] .driver-dot { animation: none; }
+}
+
+/* In a window, from any screen. */
+dialog.ask-dialog {
+  width: min(760px, calc(100vw - 2rem));
+  max-width: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.ask-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.ask-body dync-driver { height: min(68vh, 40rem); }
+.ask-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: var(--radius);
+  background: var(--glass-strong);
+  backdrop-filter: blur(12px);
+}
+.ask-close { margin-left: auto; }
+
+/* Docked in the command center. */
+.center-driver {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+  z-index: 2;
+  width: min(38rem, calc(100% - 2rem));
+  height: min(46vh, 30rem);
+  backdrop-filter: blur(10px);
+}
+.center-driver:has(.driver[data-folded="true"]) { height: auto; }

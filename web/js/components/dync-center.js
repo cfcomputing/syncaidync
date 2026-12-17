@@ -2,6 +2,7 @@ import { DyncElement, html, escapeText } from "../lib/element.js";
 import { store } from "../lib/store.js";
 import * as route from "../lib/route.js";
 import { openAsk } from "./dync-ask.js";
+import "./dync-driver.js";
 import {
   RING,
   boundsOf,
@@ -59,19 +60,19 @@ export class DyncCenter extends DyncElement {
     this.render(
       html`<section class="center" aria-label="Command center">
         <canvas class="center-canvas" tabindex="0" role="application"
-          aria-label="Command center map. Arrow keys move between works, nodes and sessions; Enter opens; Escape backs out."
+          aria-label="Command center map. Arrow keys move between works, nodes and sessions; Enter opens; Escape backs out; slash goes to the driver."
           aria-describedby="center-help"></canvas>
         <div class="center-hud">
           <p class="center-title">Command center</p>
           <p class="center-counts" data-counts aria-live="polite"></p>
+          <p class="center-help muted sm" id="center-help">Click a cluster to dive in · double-click or Enter opens · Esc backs out · / talks to the lead</p>
         </div>
         <div class="center-tip" data-tip hidden></div>
         <aside class="center-panel" data-panel hidden aria-live="polite"></aside>
         <div class="center-tools">
           <button type="button" class="ghost sm" data-fit title="Show everything (0)">Show all</button>
-          <button type="button" class="sm" data-ask title="Ask the lead (Alt+N)">Ask the lead</button>
         </div>
-        <p class="center-help muted sm" id="center-help">Click a cluster to dive in · double-click or Enter opens · Esc backs out · scroll to zoom, drag to move</p>
+        <dync-driver class="center-driver" docked></dync-driver>
         <nav class="center-list" aria-label="Everything on the map" data-list></nav>
       </section>`,
     );
@@ -100,9 +101,12 @@ export class DyncCenter extends DyncElement {
       if (it) this.#open(it);
     });
     this.on(canvas, "keydown", (ev) => this.#onKey(ev));
+    this.on(this, "driver-fold", () => {
+      if (this.#focusWork) this.#fitWork(this.#focusWork);
+      else if (!this.#selected) this.#fitAll();
+    });
     this.on(this, "click", (ev) => {
       if (ev.target.closest("[data-fit]")) return void this.#backOut(true);
-      if (ev.target.closest("[data-ask]")) return void openAsk();
       const open = ev.target.closest("[data-open]");
       if (open) {
         const it = this.#byId.get(open.dataset.open);
@@ -151,14 +155,30 @@ export class DyncCenter extends DyncElement {
     if (!this.#size.w) return;
     const items = this.#layout.items;
     const box = boundsOf(items.length > 1 ? items : [{ x: 0, y: 0, r: RING.works }], 80);
-    this.#aim(fitCamera(box, this.#size.w, this.#size.h, 1.4), jump);
+    this.#aim(this.#fitBeside(box, 1.4), jump);
     this.#fitted = true;
+  }
+
+  /**
+   * Fit a box into the part of the map the docked driver leaves free, so nothing hides under
+   * it. On a narrow screen the driver floats over the map and the whole width is used.
+   */
+  #fitBeside(box, maxZoom) {
+    const { w, h } = this.#size;
+    const term = this.querySelector(".center-driver .driver");
+    const map = this.querySelector(".center")?.getBoundingClientRect();
+    let left = 0;
+    if (term && map && term.dataset.folded !== "true" && w > 960) {
+      left = Math.max(0, term.getBoundingClientRect().right - map.left + 16);
+    }
+    const cam = fitCamera(box, w - left, h, maxZoom);
+    return { ...cam, x: cam.x - left / 2 / cam.zoom };
   }
 
   #fitWork(workId) {
     const cluster = workCluster(this.#layout.items, workId);
     if (!cluster.length) return;
-    this.#aim(fitCamera(boundsOf(cluster, 90), this.#size.w, this.#size.h, 2.4));
+    this.#aim(this.#fitBeside(boundsOf(cluster, 90), 2.4));
   }
 
   #aim(cam, jump = false) {
@@ -267,6 +287,11 @@ export class DyncCenter extends DyncElement {
       return;
     }
     if (ev.key === "0") return void this.#backOut(true);
+    if (ev.key === "/") {
+      ev.preventDefault();
+      openAsk();
+      return;
+    }
     if (ev.key === "+" || ev.key === "=" || ev.key === "-") {
       ev.preventDefault();
       const zoom = Math.min(4, Math.max(0.12, this.#cam.zoom * (ev.key === "-" ? 0.8 : 1.25)));

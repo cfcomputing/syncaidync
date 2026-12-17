@@ -130,3 +130,50 @@ export function latestTurn(entries) {
     actions: mine.filter((e) => e.kind === "action" || e.kind === "note"),
   };
 }
+
+/**
+ * The journal as one running conversation for the console, oldest first: a day line where
+ * the day changes, then each entry. Only the newest `limit` entries are kept; `earlier` says how
+ * many older ones the Journal holds.
+ * @param {Iterable<object>} entries
+ * @param {{ limit?: number, now?: number }} [opts]
+ * @returns {{ rows: Array<{ type: "day", label: string } | { type: "entry", entry: object, open: boolean }>, earlier: number }}
+ */
+export function conversation(entries, { limit = 120, now = Date.now() } = {}) {
+  const list = inOrder(entries);
+  const open = new Set(openQuestions(list));
+  const keep = Math.max(0, Math.floor(limit));
+  const shown = keep ? list.slice(-keep) : [];
+  const rows = [];
+  let day = "";
+  for (const entry of shown) {
+    const label = dayLabel(entry.at || 0, now);
+    if (label !== day) {
+      day = label;
+      rows.push({ type: "day", label });
+    }
+    rows.push({ type: "entry", entry, open: open.has(entry) });
+  }
+  return { rows, earlier: list.length - shown.length };
+}
+
+/**
+ * What you said to the lead, newest first, each text once: for walking back through earlier
+ * prompts with the arrow keys.
+ * @param {Iterable<object>} entries
+ * @param {number} [limit]
+ */
+export function promptHistory(entries, limit = 200) {
+  const seen = new Set();
+  const out = [];
+  const list = inOrder(entries);
+  for (let i = list.length - 1; i >= 0 && out.length < limit; i--) {
+    const e = list[i];
+    if (e.kind !== "message") continue;
+    const text = String(e.text || "").trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+  }
+  return out;
+}
