@@ -87,15 +87,20 @@ pub async fn settings_get(state: &AppState) -> ApiResult<Response<Body>> {
 struct SettingsBody {
     auto_accept_cleanup: bool,
     auto_merge_when_done: bool,
+    /// Left out by older pages: keep what is set.
+    #[serde(default)]
+    autonomy: Option<bool>,
 }
 
 pub async fn settings_put(state: &AppState, req: Request<Incoming>) -> ApiResult<Response<Body>> {
     let body: SettingsBody = read_json(req).await?;
+    let works = works(state)?;
     let next = WorkSettings {
         auto_accept_cleanup: body.auto_accept_cleanup,
         auto_merge_when_done: body.auto_merge_when_done,
+        autonomy: body.autonomy.unwrap_or(works.settings().autonomy),
     };
-    json_response(StatusCode::OK, &works(state)?.set_settings(next).await)
+    json_response(StatusCode::OK, &works.set_settings(next).await)
 }
 
 #[derive(Deserialize)]

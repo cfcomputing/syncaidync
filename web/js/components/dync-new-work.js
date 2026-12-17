@@ -14,7 +14,7 @@ const WORK_DEFAULTS = {
   folder: "",
   repo: "",
   base: "",
-  autonomy: false,
+  autonomy: true,
 };
 
 export class DyncNewWork extends DyncElement {

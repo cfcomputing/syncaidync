@@ -332,7 +332,7 @@ impl Works {
             .collect();
         let mut failures = Vec::new();
         for node in ready {
-            match spawn_node(&self.home, work, &node, reg).await {
+            match spawn_node(&self.home, work, &node, self.settings(), reg).await {
                 Ok(session_id) => {
                     let _ = mark_working(work, &node.id, &session_id, now_ms());
                 }
@@ -752,6 +752,7 @@ async fn spawn_node(
     home: &Path,
     work: &Work,
     node: &Node,
+    settings: WorkSettings,
     reg: &Arc<Registry>,
 ) -> Result<String, ApiError> {
     // The work id keeps two works with the same title apart.
@@ -790,7 +791,7 @@ async fn spawn_node(
         .create_prepared(PreparedSession {
             agent: node.fit.agent,
             model: node.fit.model.clone(),
-            autonomy: work.autonomy,
+            autonomy: syncaidync_core::node_autonomy(work, &settings),
             title: Some(format!("{} · {}", work.title, node.title)),
             prompt: Some(brief),
             workspace,

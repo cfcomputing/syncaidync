@@ -404,10 +404,18 @@ async fn auto_accept_clears_cleanup_gates_on_the_server_without_a_tab() {
     let (status, s) = ctx.call("GET", "/works/settings", None).await;
     assert_eq!(status, 200, "{s}");
     assert_eq!(s["auto_accept_cleanup"], false);
+    assert_eq!(
+        s["autonomy"], true,
+        "agents skip approvals unless you turn it off"
+    );
 
+    // The work was started with autonomy off, and its node still skips approvals.
     let work = ctx
         .start_work(json!({ "kind": "scratch" }), vec![node_with("n1", &[])])
         .await;
+    let first = node_session(&work, "n1");
+    let session = session_of(&ctx, &first).await;
+    assert_eq!(session["autonomy"], true, "{session}");
     let id = work["id"].as_str().unwrap().to_string();
     let s1 = node_session(&work, "n1");
     fs::write(ctx.workspace_of(&s1).await.join("done.txt"), "ok").unwrap();
@@ -425,6 +433,23 @@ async fn auto_accept_clears_cleanup_gates_on_the_server_without_a_tab() {
         .await;
     assert_eq!(status, 200, "{s}");
     assert_eq!(ctx.work(&id).await["status"], "done");
+    assert_eq!(s["autonomy"], true, "left out, it keeps what is set");
+
+    // Turned off, the next node keeps its approval prompts.
+    let (_, s) = ctx
+        .call(
+            "PUT",
+            "/works/settings",
+            Some(json!({ "auto_accept_cleanup": true, "auto_merge_when_done": false, "autonomy": false })),
+        )
+        .await;
+    assert_eq!(s["autonomy"], false);
+    let work = ctx
+        .start_work(json!({ "kind": "scratch" }), vec![node_with("n1", &[])])
+        .await;
+    let next = node_session(&work, "n1");
+    let session = session_of(&ctx, &next).await;
+    assert_eq!(session["autonomy"], false, "{session}");
 
     let (status, _) = ctx
         .call(
@@ -1138,4 +1163,17 @@ async fn the_lead_keeps_one_conversation_across_turns() {
         serde_json::from_slice(&fs::read(ctx.ts.home.join("lead.json")).unwrap()).unwrap();
     assert_eq!(saved["thread"]["agent"], "claude");
     assert_eq!(saved["thread"]["turns"], 1);
+}
+
+async fn session_of(ctx: &Ctx, id: &str) -> Value {
+    let (_, list) = ctx.call("GET", "/sessions", None).await;
+    let all = list
+        .get("sessions")
+        .unwrap_or(&list)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    all.into_iter()
+        .find(|s| s["id"] == id)
+        .unwrap_or_else(|| panic!("no session {id} in {list}"))
 }

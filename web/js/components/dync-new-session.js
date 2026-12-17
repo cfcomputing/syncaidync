@@ -16,7 +16,7 @@ const DEFAULTS = {
   branch: "",
   title: "",
   prompt: "",
-  autonomy: false,
+  autonomy: true,
 };
 
 const CUSTOM_MODEL = "__custom__";

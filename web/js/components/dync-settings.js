@@ -35,6 +35,11 @@ export class DyncSettings extends DyncElement {
           <fieldset>
             <legend>Work</legend>
             <label class="row">
+              <input type="checkbox" name="autonomy" />
+              <span>Agents run without approval prompts</span>
+            </label>
+            <p class="muted sm">Every node’s agent starts with its skip-approvals flag, in every work, including the lead’s. They can run any command, reach the network, push and deploy without asking. Gates and checks still stop them. Sessions already running keep how they started.</p>
+            <label class="row">
               <input type="checkbox" name="auto_accept_cleanup" />
               <span>Auto-accept cleanup gates</span>
             </label>
@@ -188,7 +193,7 @@ export class DyncSettings extends DyncElement {
         window.dispatchEvent(new Event("dync-show-work-sessions"));
         return;
       }
-      if (ev.target.name === "auto_accept_cleanup" || ev.target.name === "auto_merge_when_done") {
+      if (["auto_accept_cleanup", "auto_merge_when_done", "autonomy"].includes(ev.target.name)) {
         this.#saveWorkSettings(form);
         return;
       }
@@ -300,12 +305,13 @@ export class DyncSettings extends DyncElement {
   }
 
   async #loadWorkSettings(form) {
-    const boxes = [form.elements.auto_accept_cleanup, form.elements.auto_merge_when_done];
+    const boxes = [form.elements.auto_accept_cleanup, form.elements.auto_merge_when_done, form.elements.autonomy];
     for (const b of boxes) b.disabled = true;
     try {
       const s = await api.get("/works/settings");
       form.elements.auto_accept_cleanup.checked = !!s.auto_accept_cleanup;
       form.elements.auto_merge_when_done.checked = !!s.auto_merge_when_done;
+      form.elements.autonomy.checked = s.autonomy !== false;
       for (const b of boxes) b.disabled = false;
     } catch {
       /* stays disabled: the server could not be reached */
@@ -316,6 +322,7 @@ export class DyncSettings extends DyncElement {
     const body = {
       auto_accept_cleanup: form.elements.auto_accept_cleanup.checked,
       auto_merge_when_done: form.elements.auto_merge_when_done.checked,
+      autonomy: form.elements.autonomy.checked,
     };
     try {
       await api.put("/works/settings", body);

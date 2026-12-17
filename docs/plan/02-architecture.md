@@ -692,7 +692,8 @@ the board:
 | `ask_user { question }` | non-empty | Nothing; recorded |
 | `note { text, pinned? }` | 1–4000 chars | A `note` entry |
 
-The lead cannot accept gates, merge, push, drop, or turn on autonomy. Its reply becomes a
+The lead cannot accept gates, merge, push, drop, or turn on autonomy (only your `autonomy` work
+setting does that). Its reply becomes a
 `reply` entry; each action becomes an `action` entry with its outcome ("— not done: why" when
 refused or failed), all carrying the turn id. If the run fails or the answer cannot be read, a
 `reply` entry says so and nothing runs. `lead_turn` SSE says when a turn starts and ends.
@@ -805,8 +806,8 @@ All goal routes on a session without a goal → 404.
 | `GET /works` | | `{ works: [Work] }` |
 | `POST /works/draft` | `{ agent, model, prompt, workspace }` (`workspace` as in NewSession; `agent`/`model` for the planner one-shot) | `{ title, nodes }` draft (not persisted); nodes include fit clamped to installed agents |
 | `POST /works` | `{ title, prompt, autonomy, workspace, nodes }` | 201 Work (`running`); starts ready nodes as sessions |
-| `GET /works/settings` | | WorkSettings `{ auto_accept_cleanup, auto_merge_when_done }` (both default false) |
-| `PUT /works/settings` | WorkSettings (both fields required) | WorkSettings; applied to every work at once (waiting cleanup gates clear, finished works merge) |
+| `GET /works/settings` | | WorkSettings `{ auto_accept_cleanup, auto_merge_when_done, autonomy }` (the first two default false; `autonomy` defaults true: every node starts with its agent's skip-approvals flag, in every work, unless you turn it off; a work's own `autonomy` still turns it on for that work) |
+| `PUT /works/settings` | WorkSettings (`auto_accept_cleanup` and `auto_merge_when_done` required; `autonomy` kept when left out) | WorkSettings; applied to every work at once (waiting cleanup gates clear, finished works merge) |
 | `GET /works/{id}` | | Work |
 | `POST /works/{id}/accept` | `{ node }` | Work; accepts that node's pending gate; may unlock `done` |
 | `POST /works/{id}/retry` | `{ node }` | Work; failed node → waiting/ready and spawn again |

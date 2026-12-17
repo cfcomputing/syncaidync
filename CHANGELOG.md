@@ -20,6 +20,12 @@
   journal keeps. Later turns send only what is new. The driver shows "N turns"; **New** (or
   `/new`) starts over, and the lead still reads the journal. Codex still gets the whole context
   each turn.
+- **Agents run without approval prompts by default**: a new Work setting, on unless you turn
+  it off, starts every node's agent with its skip-approvals flag (Claude
+  `--dangerously-skip-permissions`, Codex `--dangerously-bypass-approvals-and-sandbox`), in
+  every work including the lead's. Codex nodes could otherwise sit at a sandbox approval prompt
+  the board cannot see, and could not fetch, push or deploy. New session, New work and pull
+  sessions start with it ticked too. Gates and checks still stop agents.
 - **Driver touches**: the glow follows the lead (ready, thinking with a running timer, amber
   when it asks you); `/help` and `/journal`; ↺ on any earlier message puts it back in the
   prompt; times on hover.

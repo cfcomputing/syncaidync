@@ -158,7 +158,7 @@ export class DyncPull extends DyncElement {
               <input name="model" placeholder="Agent default" autocomplete="off" />
             </label>
             <label class="check">
-              <input type="checkbox" name="autonomy" />
+              <input type="checkbox" name="autonomy" checked />
               <span>Run without approval prompts</span>
             </label>
             <p class="error" data-session-error hidden></p>

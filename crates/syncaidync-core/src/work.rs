@@ -896,12 +896,35 @@ pub fn accept_cleanup_gates(work: &mut Work, at: u64) -> bool {
 }
 
 /// Server-side work settings: they act whether or not a browser tab is open.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkSettings {
     #[serde(default)]
     pub auto_accept_cleanup: bool,
     #[serde(default)]
     pub auto_merge_when_done: bool,
+    /// Every node's agent runs without approval prompts (its CLI's skip-approvals flag), in
+    /// every work, including works started with autonomy off. On unless you turn it off.
+    #[serde(default = "autonomy_on")]
+    pub autonomy: bool,
+}
+
+fn autonomy_on() -> bool {
+    true
+}
+
+impl Default for WorkSettings {
+    fn default() -> Self {
+        Self {
+            auto_accept_cleanup: false,
+            auto_merge_when_done: false,
+            autonomy: true,
+        }
+    }
+}
+
+/// Whether a node of `work` runs without approval prompts under these settings.
+pub fn node_autonomy(work: &Work, settings: &WorkSettings) -> bool {
+    work.autonomy || settings.autonomy
 }
 
 /// Whether a work is ready to auto-merge into its base under these settings.
@@ -1765,8 +1788,8 @@ mod tests {
         assert!(!accept_cleanup_gates(&mut work, 6));
 
         let on = WorkSettings {
-            auto_accept_cleanup: false,
             auto_merge_when_done: true,
+            ..WorkSettings::default()
         };
         assert!(!wants_auto_merge(&work, &on));
         accept_gate(&mut work, "n2", 7).unwrap();
@@ -1774,6 +1797,32 @@ mod tests {
         assert!(!wants_auto_merge(&work, &WorkSettings::default()));
         work.merged_at = Some(8);
         assert!(!wants_auto_merge(&work, &on));
+    }
+
+    #[test]
+    fn nodes_skip_approvals_unless_both_the_work_and_the_setting_say_no() {
+        let settings: WorkSettings = serde_json::from_str("{}").unwrap();
+        assert!(settings.autonomy, "on when the saved settings predate it");
+        assert_eq!(settings, WorkSettings::default());
+        let mut work = new_work(
+            "w1".into(),
+            "T".into(),
+            "do the thing".into(),
+            false,
+            WorkWorkspace::Scratch,
+            vec![node("n1", NodeKind::Docs, &[], AgentId::Pi)],
+            1,
+        )
+        .unwrap();
+        assert!(!work.autonomy);
+        assert!(node_autonomy(&work, &settings));
+        let off = WorkSettings {
+            autonomy: false,
+            ..settings
+        };
+        assert!(!node_autonomy(&work, &off));
+        work.autonomy = true;
+        assert!(node_autonomy(&work, &off));
     }
 
     #[test]
