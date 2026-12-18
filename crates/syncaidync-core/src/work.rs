@@ -224,6 +224,9 @@ pub fn build_draft_prompt(prompt: &str, context: &str, lessons: &str) -> String 
          - Put a real data dependency in depends_on only when B needs A's output. If nothing \
          breaks when B starts before A finishes, leave depends_on empty so they can run in \
          parallel.\n\
+         - No two nodes cover the same ground: give each node its own part of the task, and \
+         make its brief say only that part. A node that combines others' results reads them; \
+         it does not redo them.\n\
          - kind is one of: fix, audit, docs, review, other.\n\
          - fit.agent is one of: claude, codex, pi, cursor (never shell).\n\
          - Each node needs a short goal.text and at least one criterion {id, text}.\n\
@@ -723,6 +726,64 @@ fn deps_frozen(work: &Work, node: &Node) -> bool {
             .find(|n| n.id == *d)
             .is_some_and(|n| n.status == NodeStatus::Frozen)
     })
+}
+
+/// What a finished node left for the nodes after it: its id and its finish report's summary.
+pub struct DoneNote<'a> {
+    pub node: &'a str,
+    pub summary: &'a str,
+}
+
+/// The first prompt for one node: its own step, with the work's goal for context only, the
+/// other steps named as not its job, and what finished steps found, to reuse instead of redo.
+pub fn node_prompt(work: &Work, node: &Node, done: &[DoneNote]) -> String {
+    let mine = if node.brief.trim().is_empty() {
+        node.goal.text.trim()
+    } else {
+        node.brief.trim()
+    };
+    let mut s = format!(
+        "You are one step of a larger work in SyncAiDync: step {} “{}”.\n\n\
+         YOUR STEP:\n{mine}\n\n\
+         THE WHOLE WORK, for context only. Other steps do the rest of it:\n{}\n",
+        node.id,
+        node.title.trim(),
+        cut(work.prompt.trim(), 2_000)
+    );
+    let others: Vec<&Node> = work
+        .nodes
+        .iter()
+        .filter(|n| n.id != node.id && n.status != NodeStatus::Dropped)
+        .collect();
+    if !others.is_empty() {
+        s.push_str("\nOTHER STEPS. Not yours: do not do their part, even when it looks quick.\n");
+        for n in &others {
+            let state = match n.status {
+                NodeStatus::Frozen => "done",
+                NodeStatus::Working | NodeStatus::Ready => "running",
+                NodeStatus::Failed => "failed",
+                _ => "comes later",
+            };
+            s.push_str(&format!(
+                "- {} “{}” ({state}): {}\n",
+                n.id,
+                n.title.trim(),
+                cut(n.goal.text.trim(), 240)
+            ));
+        }
+    }
+    let found: Vec<&DoneNote> = done
+        .iter()
+        .filter(|d| !d.summary.trim().is_empty())
+        .collect();
+    if !found.is_empty() {
+        s.push_str("\nWHAT FINISHED STEPS FOUND. Use it; do not check it again:\n");
+        for d in found {
+            s.push_str(&format!("- {}: {}\n", d.node, cut(d.summary.trim(), 1_200)));
+        }
+    }
+    s.push_str("\nStay inside your step. If your step needs something another step owns, say so and stop rather than doing it yourself.");
+    s
 }
 
 /// Mark waiting nodes whose dependencies are frozen as ready. A work in an existing folder
@@ -1901,6 +1962,51 @@ mod tests {
         assert_eq!(work.nodes[1].goal.criteria[0].id, "k1");
         assert!(work.nodes[1].goal.checks.is_empty());
         assert_eq!(work.updated_at, 4);
+    }
+
+    #[test]
+    fn a_node_prompt_keeps_the_agent_to_its_own_step() {
+        let mut work = new_work(
+            "w1".into(),
+            "T".into(),
+            "Is the repo pushed and deployed? Plus AWS access".into(),
+            false,
+            WorkWorkspace::Scratch,
+            vec![
+                node("n1", NodeKind::Audit, &[], AgentId::Codex),
+                node("n2", NodeKind::Audit, &[], AgentId::Codex),
+                node("n3", NodeKind::Audit, &["n1", "n2"], AgentId::Codex),
+            ],
+            1,
+        )
+        .unwrap();
+        work.nodes[0].status = NodeStatus::Frozen;
+        work.nodes[1].brief = "Check AWS access and uv".into();
+        let p = node_prompt(
+            &work,
+            &work.nodes[1],
+            &[
+                DoneNote {
+                    node: "n1",
+                    summary: "Everything is pushed; main is 0 ahead.",
+                },
+                DoneNote {
+                    node: "n0",
+                    summary: " ",
+                },
+            ],
+        );
+        assert!(p.starts_with("You are one step of a larger work in SyncAiDync: step n2"));
+        assert!(p.contains("YOUR STEP:\nCheck AWS access and uv\n"));
+        assert!(p.contains("for context only. Other steps do the rest of it:\nIs the repo pushed"));
+        assert!(p.contains("- n1 “n1” (done): "));
+        assert!(p.contains("- n3 “n3” (comes later): "));
+        assert!(
+            !p.contains("- n2 “"),
+            "its own step is not among the others"
+        );
+        assert!(p.contains("- n1: Everything is pushed; main is 0 ahead."));
+        assert!(!p.contains("- n0:"), "empty summaries are left out");
     }
 
     #[test]

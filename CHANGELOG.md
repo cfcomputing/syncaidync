@@ -26,6 +26,10 @@
   every work including the lead's. Codex nodes could otherwise sit at a sandbox approval prompt
   the board cannot see, and could not fetch, push or deploy. New session, New work and pull
   sessions start with it ticked too. Gates and checks still stop agents.
+- **Steps stay in their lane**: each step's agent now starts with its own part first, the
+  work's goal marked as context only, the other steps listed as not its job, and what finished
+  steps reported, to use instead of checking again. Planning asks for steps that do not overlap.
+  Before, every step got the whole work's prompt and often did other steps' parts too.
 - **Driver: Now and History**: in the command center the driver folds each work into a couple
   of rows (its steps done, whether it needs you, its newest entries; click to unfold), split by
   day, and shows only today: works still going with nothing new today keep one line on top,

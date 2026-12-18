@@ -597,6 +597,10 @@ A multi-node effort. Edges are the `depends_on` lists on nodes (never stored twi
   itself, on whatever is checked out (git or not), one node at a time: a node becomes `ready`
   only when no other node is `ready` or `working`, the first in graph order. A `scratch` work
   gives each node its own scratch folder.
+- A node's session starts with a prompt for its own step: "YOUR STEP" (its brief, or its
+  goal), the work's prompt marked as context only, the other nodes (id, title, done, running,
+  failed or comes later, and goal) as not its job, and the finish-report summary of each frozen
+  node under "WHAT FINISHED STEPS FOUND", then the goal brief.
 - Each node's session runs with `autonomy` when the work's own `autonomy` or the `autonomy`
   work setting is on.
 - Codex sessions have no hooks for approvals: while Codex titles its terminal "Action

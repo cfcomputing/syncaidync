@@ -1330,3 +1330,52 @@ async fn with_the_keeper_off_it_never_runs() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!fake.join("keeper-prompt.txt").exists());
 }
+
+#[tokio::test]
+async fn each_step_is_told_its_own_part_and_what_the_others_do() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let fake = ctx.ts.home.join("fake");
+    let mut second = node_with("n2", &["n1"]);
+    second["title"] = json!("Check AWS");
+    second["brief"] = json!("Check AWS access and uv only");
+    let work = ctx
+        .start_work(
+            json!({ "kind": "scratch" }),
+            vec![node_with("n1", &[]), second],
+        )
+        .await;
+    let id = work["id"].as_str().unwrap().to_string();
+    let s1 = node_session(&work, "n1");
+    let mut first = String::new();
+    for _ in 0..80 {
+        first = fs::read_to_string(fake.join("args.txt")).unwrap_or_default();
+        if first.contains("step n1") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(first.contains("step n1 “Make done.txt”"), "{first}");
+    assert!(
+        first.contains("- n2 “Check AWS” (comes later): "),
+        "{first}"
+    );
+    fs::write(ctx.workspace_of(&s1).await.join("done.txt"), "ok").unwrap();
+    ctx.turn(&s1).await;
+    ctx.wait_work(&id, "n2 started", |w| w["nodes"][1]["status"] == "working")
+        .await;
+    let mut args = String::new();
+    for _ in 0..80 {
+        args = fs::read_to_string(fake.join("args.txt")).unwrap_or_default();
+        if args.contains("step n2") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        args.contains("YOUR STEP:\nCheck AWS access and uv only"),
+        "{args}"
+    );
+    assert!(args.contains("- n1 “Make done.txt” (done): "), "{args}");
+    assert!(args.contains("THE WHOLE WORK, for context only"), "{args}");
+}

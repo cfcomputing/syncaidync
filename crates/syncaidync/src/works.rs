@@ -857,11 +857,26 @@ async fn spawn_node(
         }
     };
 
-    let brief = if node.brief.is_empty() {
-        work.prompt.clone()
-    } else {
-        format!("{}\n\n{}", work.prompt, node.brief)
-    };
+    // What finished steps reported, so this one reuses it instead of doing it again.
+    let mut found: Vec<(String, String)> = Vec::new();
+    for n in work.nodes.iter().filter(|n| n.status == NodeStatus::Frozen) {
+        let Some(sid) = n.session.as_deref() else {
+            continue;
+        };
+        let summary = reg
+            .get(sid)
+            .await
+            .and_then(|s| s.goal)
+            .and_then(|g| g.report)
+            .map(|r| r.summary)
+            .unwrap_or_default();
+        found.push((n.id.clone(), summary));
+    }
+    let done: Vec<syncaidync_core::DoneNote> = found
+        .iter()
+        .map(|(node, summary)| syncaidync_core::DoneNote { node, summary })
+        .collect();
+    let brief = syncaidync_core::node_prompt(work, node, &done);
     let mut goal = node.goal.clone();
     ensure_goal_has_check(&mut goal);
     let session = reg

@@ -744,7 +744,7 @@ pub fn compose_brief(prompt: Option<&str>, goal: &Goal) -> String {
                 (CheckKind::Command, Some(cmd)) => {
                     s.push_str(&format!("  - Check \"{}\": `{}`\n", c.title, cmd))
                 }
-                _ => s.push_str(&format!("  - Checked by the person: {}\n", c.title)),
+                _ => s.push_str(&format!("  - Manual check: {}\n", c.title)),
             }
         }
     }
