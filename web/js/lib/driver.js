@@ -65,6 +65,8 @@ export function leadThread(data) {
 /** Commands typed into the driver that SyncAiDync handles itself, not the lead. */
 export const DRIVER_COMMANDS = {
   "/new": "Start a new conversation with the lead",
+  "/now": "Show what is going on now",
+  "/history": "Show a week of what happened",
   "/journal": "Open the Journal",
   "/help": "List these commands",
 };

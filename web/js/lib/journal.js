@@ -177,3 +177,129 @@ export function promptHistory(entries, limit = 200) {
   }
   return out;
 }
+
+/** Work statuses that keep a work in the driver's Now view. */
+const LIVE_WORK = new Set(["drafting", "running", "gated"]);
+
+/**
+ * The driver's Now view: the conversation, with each work's own entries folded into one task
+ * that sits where its newest entry is, split by day. What you said, what the lead replied and
+ * its open questions stay as rows. A work that finished before today leaves Now for History;
+ * entries of a work that is gone stay as rows.
+ * @param {Iterable<object>} entries
+ * @param {Map<string, object>} works
+ * @returns {{rows: Array<{type:"day",label:string}|{type:"entry",entry:object,open:boolean}|{type:"task",work:object,entries:object[],at:number}>, earlier: number, finished: number}}
+ */
+export function nowView(entries, works, { limit = 120, now = Date.now() } = {}) {
+  const list = inOrder(entries);
+  const open = new Set(openQuestions(list));
+  const today = startOfDay(now);
+  const tasks = new Map();
+  const items = [];
+  const finished = new Set();
+  for (const entry of list) {
+    const work = entry.refs?.work ? works?.get?.(entry.refs.work) : null;
+    const talk = entry.kind === "message" || entry.kind === "reply" || open.has(entry);
+    if (!work || talk) {
+      items.push({ at: entry.at || 0, row: { type: "entry", entry, open: open.has(entry) } });
+      continue;
+    }
+    const live = LIVE_WORK.has(work.status) || startOfDay(work.updated_at || 0) >= today;
+    if (!live) {
+      finished.add(work.id);
+      continue;
+    }
+    let task = tasks.get(work.id);
+    if (!task) {
+      task = { type: "task", work, entries: [], at: 0 };
+      tasks.set(work.id, task);
+      items.push({ row: task });
+    }
+    task.entries.push(entry);
+    task.at = entry.at || 0;
+  }
+  for (const item of items) if (item.row.type === "task") item.at = item.row.at;
+  items.sort((a, b) => a.at - b.at);
+  const keep = Math.max(0, Math.floor(limit));
+  const shown = keep ? items.slice(-keep) : [];
+  const rows = [];
+  let day = "";
+  for (const { at, row } of shown) {
+    const label = dayLabel(at, now);
+    if (label !== day) {
+      day = label;
+      rows.push({ type: "day", label });
+    }
+    rows.push(row);
+  }
+  return { rows, earlier: items.length - shown.length, finished: finished.size };
+}
+
+/** Monday 00:00 of the week `ms` falls in, local time. */
+export function startOfWeek(ms) {
+  const d = new Date(startOfDay(ms));
+  const back = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - back);
+  return d.getTime();
+}
+
+/** The start of the day `n` days after the day `ms` is in (clock changes included). */
+export function addDays(ms, n) {
+  const d = new Date(startOfDay(ms));
+  d.setDate(d.getDate() + n);
+  return d.getTime();
+}
+
+/**
+ * Seven days of history from `weekStart` (a Monday): for each day, the works that had journal
+ * entries that day (newest first) and how many messages you sent.
+ * @returns {Array<{start:number, label:string, today:boolean, future:boolean, said:number, count:number, tasks:Array<{id:string,title:string,status:string}>}>}
+ */
+export function weekView(entries, works, weekStart, now = Date.now()) {
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const start = addDays(weekStart, i);
+    days.push({
+      start,
+      end: addDays(weekStart, i + 1),
+      label: new Date(start).toLocaleDateString(undefined, { weekday: "short", day: "numeric" }),
+      today: start === startOfDay(now),
+      future: start > now,
+      said: 0,
+      count: 0,
+      tasks: [],
+      seen: new Set(),
+    });
+  }
+  const list = inOrder(entries).reverse();
+  for (const e of list) {
+    const at = e.at || 0;
+    const day = days.find((d) => at >= d.start && at < d.end);
+    if (!day) continue;
+    day.count++;
+    if (e.kind === "message") day.said++;
+    const id = e.refs?.work;
+    if (!id || day.seen.has(id)) continue;
+    day.seen.add(id);
+    const w = works?.get?.(id);
+    day.tasks.push({ id, title: w?.title || "Removed work", status: w?.status || "gone" });
+  }
+  return days.map(({ seen, end, ...d }) => d);
+}
+
+/** A week's label, such as "Dec 14 – 20" or "Dec 28 – Jan 3". */
+export function weekLabel(weekStart) {
+  const a = new Date(weekStart);
+  const b = new Date(addDays(weekStart, 6));
+  const month = (d) => d.toLocaleDateString(undefined, { month: "short" });
+  const tail = a.getMonth() === b.getMonth() ? `${b.getDate()}` : `${month(b)} ${b.getDate()}`;
+  const year = b.getFullYear() !== new Date().getFullYear() ? `, ${b.getFullYear()}` : "";
+  return `${month(a)} ${a.getDate()} – ${tail}${year}`;
+}
+
+/** Every entry written on the day starting at `dayStart`, as conversation rows. */
+export function dayRows(entries, dayStart, now = Date.now()) {
+  const end = addDays(dayStart, 1);
+  const list = inOrder(entries).filter((e) => (e.at || 0) >= dayStart && (e.at || 0) < end);
+  return conversation(list, { limit: 500, now }).rows.filter((r) => r.type === "entry");
+}

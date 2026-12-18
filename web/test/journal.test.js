@@ -159,3 +159,69 @@ test("prompt history is newest first, each text once", () => {
   assert.deepEqual(promptHistory(entries), ["one", "two"]);
   assert.deepEqual(promptHistory(entries, 1), ["one"]);
 });
+
+import { nowView, startOfWeek, addDays, weekView, weekLabel, dayRows } from "../js/lib/journal.js";
+
+test("the driver's Now view and week of history", async (t) => {
+  const it = (name, fn) => t.test(name, fn);
+  const now = new Date(2026, 11, 17, 15, 0).getTime(); // Thu Dec 17 2026
+  const h = 3_600_000;
+  const works = new Map([
+    ["w1", { id: "w1", title: "Deploy", status: "running", updated_at: now - h }],
+    ["w2", { id: "w2", title: "Old fix", status: "done", updated_at: now - 3 * 24 * h }],
+    ["w3", { id: "w3", title: "Done today", status: "done", updated_at: now - 2 * h }],
+  ]);
+  const E = (id, kind, at, refs = {}, extra = {}) => ({ id, kind, text: id, at, refs, ...extra });
+  const entries = [
+    E("m1", "message", now - 5 * h),
+    E("a1", "action", now - 5 * h + 1, { work: "w1" }),
+    E("e1", "event", now - 4 * h, { work: "w1", node: "n1" }),
+    E("old", "event", now - 3 * 24 * h, { work: "w2" }),
+    E("q1", "action", now - 3 * h, { work: "w1" }, { question: true }),
+    E("t1", "event", now - 2 * h, { work: "w3" }),
+    E("e2", "event", now - h, { work: "w1" }),
+    E("gone", "event", now - 30 * 60_000, { work: "w9" }),
+  ];
+
+  it("folds each live work into one task at its newest entry, and keeps talk as rows", () => {
+    const { rows, finished } = nowView(entries, works, { now });
+    const shape = rows.map((r) => (r.type === "task" ? `task:${r.work.id}:${r.entries.map((e) => e.id).join(",")}` : r.type === "day" ? `day:${r.label}` : r.entry.id));
+    assert.deepEqual(shape, ["day:Today", "m1", "q1", "task:w3:t1", "task:w1:a1,e1,e2", "gone"]);
+    assert.equal(finished, 1, "the old finished work is in History");
+    assert.equal(rows.find((r) => r.entry?.id === "q1").open, true);
+  });
+
+  it("limits Now to the newest rows", () => {
+    const { rows, earlier } = nowView(entries, works, { now, limit: 2 });
+    assert.equal(earlier, 3);
+    assert.equal(rows.filter((r) => r.type !== "day").length, 2);
+  });
+
+  it("starts weeks on Monday and steps days", () => {
+    const monday = startOfWeek(now);
+    assert.equal(new Date(monday).getDay(), 1);
+    assert.equal(new Date(monday).getDate(), 14);
+    assert.equal(new Date(addDays(monday, 6)).getDate(), 20);
+    assert.equal(startOfWeek(monday), monday);
+    assert.match(weekLabel(monday), /14 – 20/);
+    assert.match(weekLabel(startOfWeek(new Date(2026, 11, 30).getTime())), /28 – Jan 3/);
+  });
+
+  it("lists each day's works, newest first, and what you said", () => {
+    const days = weekView(entries, works, startOfWeek(now), now);
+    assert.equal(days.length, 7);
+    const thu = days[3];
+    assert.equal(thu.today, true);
+    assert.deepEqual(thu.tasks.map((t) => t.id), ["w9", "w1", "w3"]);
+    assert.equal(thu.tasks[0].title, "Removed work");
+    assert.equal(thu.said, 1);
+    assert.equal(days[0].tasks[0].id, "w2", "Monday had the old fix");
+    assert.equal(days[4].future, true);
+  });
+
+  it("gives a day's entries as rows", () => {
+    const monday = startOfWeek(now);
+    assert.deepEqual(dayRows(entries, monday, now).map((r) => r.entry.id), ["old"]);
+    assert.equal(dayRows(entries, addDays(monday, 3), now).length, 7);
+  });
+});

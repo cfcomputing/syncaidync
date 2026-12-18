@@ -26,6 +26,11 @@
   every work including the lead's. Codex nodes could otherwise sit at a sandbox approval prompt
   the board cannot see, and could not fetch, push or deploy. New session, New work and pull
   sessions start with it ticked too. Gates and checks still stop agents.
+- **Driver: Now and History**: in the command center the driver folds each work into a couple
+  of rows (its steps done, whether it needs you, its newest entries; click to unfold), split by
+  day, and shows only what is live. History is a week calendar: each day lists the works that
+  moved and what you said; pick a day to read it. `/now` and `/history` switch. Drag the
+  driver's top-right corner to resize it (arrow keys work on the grip; double-click resets).
 - **The keeper fixes the graph**: when a node stalls, or freezes with steps still to start, the
   keeper reads the work's graph and may add a step, give a step that has not started a clearer
   goal, or rewire what waits on what, so the work keeps moving toward its goal. What it does

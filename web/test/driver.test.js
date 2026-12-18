@@ -60,6 +60,8 @@ test("the lead's conversation is read only in its known shape", () => {
 test("only a whole known command is a driver command", () => {
   assert.equal(driverCommand(" /NEW "), "/new");
   assert.equal(driverCommand("/journal"), "/journal");
+  assert.equal(driverCommand("/history"), "/history");
+  assert.equal(driverCommand("/now"), "/now");
   assert.equal(driverCommand("/new tests for the export"), null);
   assert.equal(driverCommand("/constructor"), null);
   assert.equal(driverCommand("fix it"), null);

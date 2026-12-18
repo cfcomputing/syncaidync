@@ -1,7 +1,19 @@
 import { DyncElement, html, escapeText } from "../lib/element.js";
 import { api, ApiError } from "../lib/api.js";
 import { store } from "../lib/store.js";
-import { actionRefused, conversation, openQuestions, promptHistory } from "../lib/journal.js";
+import {
+  actionRefused,
+  addDays,
+  dayLabel,
+  dayRows,
+  nowView,
+  openQuestions,
+  promptHistory,
+  startOfWeek,
+  weekLabel,
+  weekView,
+} from "../lib/journal.js";
+import { nodeWaitLabel } from "../lib/nodewait.js";
 import * as prefs from "../lib/prefs.js";
 import {
   DRIVER_COMMANDS,
@@ -44,11 +56,11 @@ function chipsHtml(refs) {
 }
 
 /** One line of the log. */
-function rowHtml(row) {
+function rowHtml(row, { chips: withChips = true } = {}) {
   if (row.type === "day") return `<p class="dr-day" role="separator"><span>${escapeText(row.label)}</span></p>`;
   const e = row.entry;
   const text = escapeText(e.text || "");
-  const chips = chipsHtml(e.refs);
+  const chips = withChips ? chipsHtml(e.refs) : "";
   const when = e.at ? ` title="${escapeText(absoluteTime(e.at))}"` : "";
   if (e.kind === "message") {
     return `<div class="dr-row dr-you"${when}><span class="dr-tag">you ›</span><span class="dr-text">${text}${chips}</span><button type="button" class="dr-reuse" data-reuse="${escapeText(e.id)}" title="Put this back in the prompt" aria-label="Put this message back in the prompt">↺</button></div>`;
@@ -69,13 +81,53 @@ function rowHtml(row) {
   return `<div class="dr-row dr-event"><span class="dr-tag">·</span><span class="dr-text">${text}${chips}</span></div>`;
 }
 
+const WORK_WORDS = { drafting: "drafting", running: "running", gated: "at a gate", done: "done", dropped: "dropped" };
+
+/** A line inside a folded task. */
+function taskLineHtml(e) {
+  const refused = actionRefused(e);
+  const tag = e.kind === "action" ? (refused ? "✕" : "✓") : e.kind === "note" ? "note" : "·";
+  const when = e.at ? ` title="${escapeText(absoluteTime(e.at))}"` : "";
+  return `<div class="dr-task-line" data-kind="${escapeText(e.kind)}"${refused ? " data-refused" : ""}${when}><span class="dr-tag">${tag}</span><span class="dr-text">${escapeText(e.text || "")}</span></div>`;
+}
+
+/** A work folded into a couple of rows: its state, then its newest entries. Open, all of them. */
+function taskHtml(task, open) {
+  const w = task.work;
+  const nodes = (w.nodes || []).filter((n) => n.status !== "dropped");
+  const frozen = nodes.filter((n) => n.status === "frozen").length;
+  const waiting = nodes.filter((n) => n.session && nodeWaitLabel(store.sessions.get(n.session))).length;
+  const shown = open ? task.entries.slice(-40) : task.entries.slice(-2);
+  const more = task.entries.length - shown.length;
+  const meta = [
+    `${frozen}/${nodes.length} steps`,
+    WORK_WORDS[w.status] || w.status,
+    waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : "",
+  ].filter(Boolean);
+  return `<div class="dr-task" data-status="${escapeText(w.status || "")}"${open ? " data-open" : ""}${waiting ? " data-waiting" : ""}>
+    <div class="dr-task-head">
+      <button type="button" class="dr-task-toggle" data-task-toggle="${escapeText(w.id)}" aria-expanded="${open ? "true" : "false"}"
+        title="${open ? "Fold" : "Unfold"} this task">
+        <span class="dr-task-caret" aria-hidden="true">▸</span>
+        <span class="dr-task-dot" aria-hidden="true"></span>
+        <span class="dr-task-title">${escapeText(w.title || "Work")}</span>
+        <span class="dr-task-meta">${escapeText(meta.join(" · "))}${!open && more > 0 ? ` · +${more}` : ""}</span>
+      </button>
+      <a class="dr-chip" href="#/w/${encodeURIComponent(w.id)}" data-go title="Open the work">open</a>
+    </div>
+    <div class="dr-task-lines">${shown.map(taskLineHtml).join("")}</div>
+  </div>`;
+}
+
 /**
  * The driver: one running conversation with the lead, typed into like a terminal.
  * The log is the journal, oldest at the top; the prompt sits under it. Enter sends,
  * Shift+Enter starts a new line, and the up and down arrows walk through what you said before.
  * It can point at a session, a node or a work: messages still go to the lead, with its ids.
  * With the `docked` attribute it can fold down to its prompt line.
- * Fires `driver-go` when a link in it is followed, and `driver-fold` when it folds or opens.
+ * Docked, it can also be resized from its top-right corner.
+ * Fires `driver-go` when a link in it is followed, and `driver-fold` when it folds, opens or is
+ * resized.
  */
 export class DyncDriver extends DyncElement {
   #paintedKey = "";
@@ -91,15 +143,28 @@ export class DyncDriver extends DyncElement {
   /** A line from SyncAiDync itself under the log, such as /help; cleared by the next send. */
   #notice = "";
   #timer = 0;
+  /** "now": the live conversation and tasks; "history": a week of what happened. */
+  #view = "now";
+  #week = startOfWeek(Date.now());
+  /** The day picked in History, or null. */
+  #day = null;
+  /** Works unfolded in Now. */
+  #openTasks = new Set();
 
   mount() {
     const docked = this.hasAttribute("docked");
     this.render(
       html`<section class="driver" aria-label="Driver" data-folded="${docked && prefs.get("driver-folded", false) ? "true" : "false"}">
+        ${docked ? html`<span class="driver-grip" data-grip role="separator" tabindex="0" aria-orientation="vertical"
+          aria-label="Resize the driver" title="Drag to resize. Arrow keys work too; double-click resets."></span>` : ""}
         <header class="driver-head">
           <span class="driver-who"><span class="driver-dot" aria-hidden="true"></span>lead</span>
           <span class="driver-state" data-state role="status"></span>
           <span class="driver-memory" data-memory hidden></span>
+          <span class="driver-views" role="group" aria-label="What the driver shows">
+            <button type="button" class="driver-view" data-view="now" aria-pressed="true" title="What is going on now">Now</button>
+            <button type="button" class="driver-view" data-view="history" aria-pressed="false" title="A week of what happened">History</button>
+          </span>
           <span class="driver-tools">
             <button type="button" class="ghost sm driver-new" data-new-thread hidden
               title="Start a new conversation with the lead. It still reads the journal. (/new)"
@@ -111,6 +176,7 @@ export class DyncDriver extends DyncElement {
           </span>
         </header>
         <div class="driver-log" data-log role="log" aria-label="Conversation with the lead" tabindex="0"></div>
+        <div class="driver-history" data-history hidden aria-label="History"></div>
         <form class="driver-prompt" data-form>
           <div class="driver-other" data-where-other hidden>
             <select name="where_kind" aria-label="Kind of workspace">
@@ -181,6 +247,28 @@ export class DyncDriver extends DyncElement {
         return;
       }
       if (ev.target.closest("[data-follow]")) return void this.#toggleFollow();
+      const view = ev.target.closest("[data-view]");
+      if (view) return void this.#setView(view.dataset.view);
+      const toggle = ev.target.closest("[data-task-toggle]");
+      if (toggle) {
+        const id = toggle.dataset.taskToggle;
+        if (this.#openTasks.has(id)) this.#openTasks.delete(id);
+        else this.#openTasks.add(id);
+        return void this.#paint(true, false);
+      }
+      const week = ev.target.closest("[data-week]");
+      if (week) {
+        const step = Number(week.dataset.week);
+        this.#week = step ? addDays(this.#week, 7 * step) : startOfWeek(Date.now());
+        this.#day = null;
+        return void this.#paintHistory();
+      }
+      const day = ev.target.closest("[data-day]");
+      if (day) {
+        const start = Number(day.dataset.day);
+        this.#day = this.#day === start ? null : start;
+        return void this.#paintHistory();
+      }
       if (ev.target.closest("[data-fold]")) return void this.#setFolded(!this.#folded());
       if (ev.target.closest("[data-new-thread]")) return void this.#newThread();
       const reuse = ev.target.closest("[data-reuse]");
@@ -204,6 +292,7 @@ export class DyncDriver extends DyncElement {
     });
     this.cleanup(store.subscribe(() => this.#paint()));
     this.cleanup(() => clearInterval(this.#timer));
+    if (docked) this.#mountGrip();
     this.#fillWhere();
     this.#paint(true);
   }
@@ -272,6 +361,76 @@ export class DyncDriver extends DyncElement {
     prefs.set("driver-folded", on);
     if (!on) this.#toBottom();
     this.dispatchEvent(new CustomEvent("driver-fold", { bubbles: true, detail: { folded: on } }));
+  }
+
+  // ---- resizing (docked only) ----
+
+  #mountGrip() {
+    const grip = this.querySelector("[data-grip]");
+    if (!grip) return;
+    this.#applySize(prefs.get("driver-size", null));
+    let start = null;
+    this.on(grip, "pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      grip.setPointerCapture(ev.pointerId);
+      const r = this.getBoundingClientRect();
+      start = { x: ev.clientX, y: ev.clientY, w: r.width, h: r.height };
+      this.dataset.resizing = "true";
+    });
+    this.on(grip, "pointermove", (ev) => {
+      if (!start) return;
+      // The driver is anchored bottom-left, so the grip on its top-right corner grows it
+      // right and up.
+      this.#applySize({ w: start.w + ev.clientX - start.x, h: start.h - (ev.clientY - start.y) });
+    });
+    const end = () => {
+      if (!start) return;
+      start = null;
+      delete this.dataset.resizing;
+      this.#saveSize();
+    };
+    this.on(grip, "pointerup", end);
+    this.on(grip, "pointercancel", end);
+    this.on(grip, "dblclick", () => {
+      this.#applySize(null);
+      prefs.set("driver-size", null);
+      this.#resized();
+    });
+    this.on(grip, "keydown", (ev) => {
+      const step = ev.shiftKey ? 64 : 16;
+      const d = { ArrowRight: [step, 0], ArrowLeft: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[ev.key];
+      if (!d) return;
+      ev.preventDefault();
+      const r = this.getBoundingClientRect();
+      this.#applySize({ w: r.width + d[0], h: r.height + d[1] });
+      this.#saveSize();
+    });
+    this.on(window, "resize", () => this.#applySize(prefs.get("driver-size", null)));
+  }
+
+  /** Set the docked size, kept inside the window; null goes back to the stylesheet's size. */
+  #applySize(size) {
+    if (!size) {
+      this.style.width = "";
+      this.style.height = "";
+      return;
+    }
+    const maxW = Math.max(320, window.innerWidth - 32);
+    const maxH = Math.max(200, window.innerHeight - 120);
+    this.style.width = `${Math.round(Math.min(maxW, Math.max(320, size.w)))}px`;
+    this.style.height = `${Math.round(Math.min(maxH, Math.max(200, size.h)))}px`;
+    if (!this.#folded()) this.#toBottom();
+  }
+
+  #saveSize() {
+    const r = this.getBoundingClientRect();
+    prefs.set("driver-size", { w: Math.round(r.width), h: Math.round(r.height) });
+    this.#resized();
+  }
+
+  #resized() {
+    this.dispatchEvent(new CustomEvent("driver-fold", { bubbles: true, detail: { folded: this.#folded() } }));
   }
 
   // ---- the prompt ----
@@ -375,6 +534,7 @@ export class DyncDriver extends DyncElement {
   /** Do a driver command. */
   #run(command) {
     if (command === "/new") return void this.#newThread();
+    if (command === "/now" || command === "/history") return void this.#setView(command.slice(1));
     if (command === "/journal") {
       this.dispatchEvent(new CustomEvent("driver-go", { bubbles: true }));
       location.hash = "#/journal";
@@ -519,7 +679,67 @@ export class DyncDriver extends DyncElement {
     if (log) log.scrollTop = log.scrollHeight;
   }
 
-  #paint(force = false) {
+  #setView(view) {
+    this.#view = view === "history" ? "history" : "now";
+    for (const b of this.querySelectorAll("[data-view].driver-view")) {
+      b.setAttribute("aria-pressed", b.dataset.view === this.#view ? "true" : "false");
+    }
+    this.querySelector("[data-log]").hidden = this.#view !== "now";
+    this.querySelector("[data-history]").hidden = this.#view !== "history";
+    if (this.#folded()) this.#setFolded(false);
+    if (this.#view === "history") this.#paintHistory();
+    else this.#paint(true);
+  }
+
+  #paintHistory() {
+    const box = this.querySelector("[data-history]");
+    if (!box || box.hidden) return;
+    const entries = [...store.journal.values()];
+    const now = Date.now();
+    const days = weekView(entries, store.works, this.#week, now);
+    const thisWeek = this.#week === startOfWeek(now);
+    const cells = days
+      .map((d) => {
+        const chips = d.tasks
+          .slice(0, 4)
+          .map((t) => `<span class="dh-task" data-status="${escapeText(t.status)}">${escapeText(t.title)}</span>`)
+          .join("");
+        const extra = d.tasks.length > 4 ? `<span class="dh-more">+${d.tasks.length - 4}</span>` : "";
+        const picked = this.#day === d.start;
+        const label = `${new Date(d.start).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}: ${d.tasks.length} ${d.tasks.length === 1 ? "work" : "works"}, ${d.said} ${d.said === 1 ? "message" : "messages"} from you`;
+        return `<button type="button" class="dh-day" data-day="${d.start}" aria-pressed="${picked ? "true" : "false"}"
+          aria-label="${escapeText(label)}"${d.today ? " data-today" : ""}${d.future ? " data-future disabled" : ""}${d.count ? "" : " data-empty"}>
+          <span class="dh-name">${escapeText(d.label)}</span>
+          <span class="dh-tasks">${chips}${extra}</span>
+          ${d.said ? `<span class="dh-said">${d.said} said</span>` : ""}
+        </button>`;
+      })
+      .join("");
+    let detail = `<p class="dh-hint">Pick a day to see what happened.</p>`;
+    if (this.#day != null) {
+      const day = days.find((d) => d.start === this.#day);
+      const rows = dayRows(entries, this.#day, now);
+      const works = (day?.tasks || [])
+        .map((t) =>
+          store.works.has(t.id)
+            ? `<a class="dr-chip" href="#/w/${encodeURIComponent(t.id)}" data-go>${escapeText(t.title)}</a>`
+            : `<span class="dr-chip" data-gone>${escapeText(t.title)}</span>`,
+        )
+        .join("");
+      detail = `<div class="dh-detail-head"><strong>${escapeText(dayLabel(this.#day, now))}</strong>${works ? `<span class="dh-detail-works">${works}</span>` : ""}</div>
+        ${rows.length ? rows.map((r) => rowHtml(r, { chips: false })).join("") : `<p class="dh-hint">Nothing happened that day.</p>`}`;
+    }
+    box.innerHTML = `<div class="dh-nav">
+        <button type="button" class="ghost sm" data-week="-1" aria-label="The week before" title="The week before">‹</button>
+        <span class="dh-label" aria-live="polite">${escapeText(weekLabel(this.#week))}</span>
+        <button type="button" class="ghost sm" data-week="1" aria-label="The week after" title="The week after"${thisWeek ? " disabled" : ""}>›</button>
+        ${thisWeek ? "" : `<button type="button" class="ghost sm" data-week="0">This week</button>`}
+      </div>
+      <div class="dh-grid">${cells}</div>
+      <div class="dh-detail">${detail}</div>`;
+  }
+
+  #paint(force = false, stickToEnd = true) {
     const log = this.querySelector("[data-log]");
     if (!log) return;
     const follow = store.leadSettings ? store.leadSettings.follow_up !== false : null;
@@ -566,22 +786,29 @@ export class DyncDriver extends DyncElement {
       ? "Answer the lead…"
       : "Tell the lead what you want done";
 
-    const stick = force || this.#nearBottom();
-    const { rows, earlier } = conversation(entries);
+    const stick = (force && stickToEnd) || this.#nearBottom();
+    const keepTop = log.scrollTop;
+    const { rows, earlier, finished } = nowView(entries, store.works);
+    const past = [
+      earlier ? `${earlier} earlier ${earlier === 1 ? "entry" : "entries"}` : "",
+      finished ? `${finished} finished ${finished === 1 ? "work" : "works"}` : "",
+    ].filter(Boolean);
+    this.#paintHistory();
     log.innerHTML = [
-      earlier
-        ? `<p class="dr-earlier"><a href="#/journal" data-go>${earlier} earlier ${earlier === 1 ? "entry" : "entries"} in the Journal</a></p>`
+      past.length
+        ? `<p class="dr-earlier"><button type="button" class="dr-earlier-btn" data-view="history">${escapeText(past.join(" and "))} in History</button></p>`
         : "",
       rows.length
         ? ""
         : `<p class="dr-empty">Say what you want done. The lead plans it as a work, starts the agents and comes back to you here.</p>`,
-      ...rows.map(rowHtml),
+      ...rows.map((r) => (r.type === "task" ? taskHtml(r, this.#openTasks.has(r.work.id)) : rowHtml(r))),
       this.#notice
         ? `<div class="dr-row dr-sys" role="note"><span class="dr-tag">sync</span><span class="dr-text">${escapeText(this.#notice)}</span></div>`
         : "",
       store.leadThinking ? `<div class="dr-row dr-lead dr-pending"><span class="dr-tag">lead</span><span class="dr-text"><span class="dr-cursor" aria-hidden="true"></span><span class="visually-hidden">thinking</span></span></div>` : "",
     ].join("");
     if (stick) this.#toBottom();
+    else log.scrollTop = keepTop;
   }
 }
 

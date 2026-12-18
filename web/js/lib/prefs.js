@@ -38,6 +38,11 @@ const validators = {
   "ask-where": (v) => (v && typeof v === "object" && typeof v.mode === "string" ? v : null),
   // Whether the driver docked in the command center is folded down to its prompt line.
   "driver-folded": (v) => (typeof v === "boolean" ? v : null),
+  // Size of the docked driver after you resized it, in pixels.
+  "driver-size": (v) =>
+    v && typeof v === "object" && Number.isFinite(v.w) && Number.isFinite(v.h) && v.w > 0 && v.h > 0
+      ? { w: v.w, h: v.h }
+      : null,
   // Last arranged workspace layout; new sessions copy this until they get their own.
   "workspace-seed": (v) => (v && typeof v === "object" && Array.isArray(v.groups) ? v : null),
   "goal-defaults": (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : null),
