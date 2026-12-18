@@ -26,6 +26,15 @@ async fn main() {
         Ok(CliAction::Usage { agent }) => {
             syncaidync::hookcli::run(syncaidync::hookcli::Kind::Usage, &agent);
         }
+        Ok(CliAction::Confirm { check, evidence }) => {
+            match syncaidync::hookcli::confirm(&check, &evidence) {
+                Ok(message) => println!("{message}"),
+                Err(message) => {
+                    eprintln!("{message}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Err(ParseError::ExitCode(code)) => {
             print_help();
             std::process::exit(code);

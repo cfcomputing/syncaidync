@@ -292,6 +292,7 @@ async fn dispatch_agent(
     match (method, &segments[2..]) {
         (Method::POST, ["signal"]) => api::agent::signal(&state, req).await,
         (Method::POST, ["usage"]) => api::agent::usage(&state, req).await,
+        (Method::POST, ["confirm"]) => api::agent::confirm(&state, req).await,
         _ => Err(ApiError::not_found("No such route.")),
     }
 }

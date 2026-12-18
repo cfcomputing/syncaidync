@@ -85,7 +85,32 @@ pub struct Check {
     pub done: bool,
     #[serde(default)]
     pub last: Option<CheckResult>,
+    /// A manual check the node's agent says holds, with what it ran and saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<Claim>,
+    /// Who ticked a manual check: you, or the keeper after reading the agent's claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticked_by: Option<TickedBy>,
 }
+
+/// The node's agent saying a manual check holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claim {
+    pub evidence: String,
+    pub at: u64,
+    /// Set when the keeper did not accept the claim: why. The agent is asked again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TickedBy {
+    Person,
+    Keeper,
+}
+
+pub const MAX_EVIDENCE: usize = 2_000;
 
 fn default_timeout() -> u32 {
     DEFAULT_TIMEOUT_S
@@ -305,6 +330,8 @@ impl CheckOutcome {
 pub enum Decision {
     Met,
     Review,
+    /// The keeper reads the agent's claims on its manual checks.
+    Keeper,
     Round(String),
     Pause(PauseReason, String),
 }
@@ -667,6 +694,8 @@ pub fn parse_draft(text: &str, criteria: &[Criterion]) -> Result<Draft, String> 
                 why: one_line(&str_field(item, "why"), 300),
                 done: false,
                 last: None,
+                claim: None,
+                ticked_by: None,
             });
         }
     }
@@ -997,6 +1026,241 @@ pub fn after_pass(goal: &Goal) -> Decision {
             ),
         )
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Confirming manual checks: the node's agent confirms them with evidence, the keeper reads it
+// ---------------------------------------------------------------------------------------------
+
+/// Manual checks still to tick.
+fn pending_manual(goal: &Goal) -> impl Iterator<Item = &Check> {
+    goal.checks.iter().filter(|c| !c.is_command() && !c.done)
+}
+
+/// Whether every command check passed when it last ran.
+pub fn commands_pass(goal: &Goal) -> bool {
+    goal.checks.iter().filter(|c| c.is_command()).all(|c| {
+        c.last
+            .as_ref()
+            .is_some_and(|l| l.passed && !l.tampered && !l.skipped)
+    })
+}
+
+/// Every manual check still to tick has a claim the keeper has not turned down.
+pub fn claims_ready(goal: &Goal) -> bool {
+    let mut any = false;
+    for c in pending_manual(goal) {
+        any = true;
+        if !c.claim.as_ref().is_some_and(|k| k.rejected.is_none()) {
+            return false;
+        }
+    }
+    any
+}
+
+/// What follows a pause for manual checks when agents confirm them: the keeper reads the claims
+/// once the agent has made one for every check; otherwise the agent is asked (again), while
+/// rounds are left. With no rounds left, it stays paused for you. `confirm` is the command line
+/// the agent runs for each check, with `{id}` and `{evidence}` in it.
+pub fn confirm_next(goal: &Goal, confirm: &str) -> Decision {
+    if claims_ready(goal) {
+        return Decision::Keeper;
+    }
+    if goal.round >= goal.limits.rounds {
+        return Decision::Pause(
+            PauseReason::Manual,
+            "Every command check passes, but the agent ran out of rounds before the keeper \
+             accepted its manual checks. Tick them yourself, or keep going with more rounds."
+                .into(),
+        );
+    }
+    Decision::Round(compose_confirm(goal, confirm))
+}
+
+/// The message asking the agent to confirm its manual checks itself.
+pub fn compose_confirm(goal: &Goal, confirm: &str) -> String {
+    let mut s = String::from(
+        "Every command check passes. Before this is done, confirm these yourself. Run whatever \
+         you need (call the endpoint, read the logs, open the page, look at the deploy) and look \
+         at the real result:\n",
+    );
+    let mut turned_down = Vec::new();
+    for c in pending_manual(goal) {
+        let state = match &c.claim {
+            Some(k) if k.rejected.is_none() => " (already confirmed)",
+            _ => "",
+        };
+        s.push_str(&format!("- {}: {}{state}\n", c.id, c.title));
+        if let Some(why) = c.claim.as_ref().and_then(|k| k.rejected.as_deref()) {
+            turned_down.push(format!("- {}: {why}", c.id));
+        }
+    }
+    if !turned_down.is_empty() {
+        s.push_str("\nThe keeper did not accept these last time:\n");
+        s.push_str(&turned_down.join("\n"));
+        s.push('\n');
+    }
+    s.push_str(&format!(
+        "\nFor each one that holds, run this shell command once, with what you ran and what you \
+         saw:\n  {}\nOnly confirm what you saw hold. If one does not hold, fix it first. A keeper \
+         reads your evidence before the node is done, so quote real output, not intentions.",
+        confirm
+            .replace("{id}", "<check id>")
+            .replace("{evidence}", "<what you ran and saw>")
+    ));
+    s
+}
+
+/// Record the agent's claim that a manual check holds.
+pub fn record_claim(goal: &mut Goal, check: &str, evidence: &str, at: u64) -> Result<(), String> {
+    if matches!(goal.status, GoalStatus::Met | GoalStatus::Dropped) {
+        return Err("This goal is finished.".into());
+    }
+    let evidence = evidence.trim();
+    if evidence.is_empty() {
+        return Err("Say what you ran and what you saw.".into());
+    }
+    if evidence.chars().count() > MAX_EVIDENCE {
+        return Err(format!(
+            "Keep the evidence under {MAX_EVIDENCE} characters."
+        ));
+    }
+    let c = goal
+        .checks
+        .iter_mut()
+        .find(|c| c.id == check)
+        .ok_or_else(|| format!("There is no check {check}."))?;
+    if c.is_command() {
+        return Err(format!(
+            "{check} is a command check: SyncAiDync runs it after your turn."
+        ));
+    }
+    if c.done {
+        return Err(format!("{check} is already ticked."));
+    }
+    c.claim = Some(Claim {
+        evidence: evidence.to_string(),
+        at,
+        rejected: None,
+    });
+    Ok(())
+}
+
+pub const KEEPER_TAIL: usize = 6_000;
+
+/// The keeper's prompt: the goal, each claimed manual check with the agent's evidence, and the
+/// end of the agent's terminal to hold the evidence against.
+pub fn build_keeper_prompt(goal: &Goal, terminal_tail: &str) -> String {
+    let mut s = String::from(
+        "You are the keeper for a coding agent's work: you decide whether its manual checks \
+         really hold. Every automated check passes. For each manual check below the agent says \
+         it holds and gives evidence. Accept a check only when the evidence shows it holds: \
+         concrete output or an observation that matches the check, consistent with the end of \
+         the agent's terminal. Turn it down when the evidence is vague (\"should work\", \"I \
+         believe\", \"deployed\"), proves something else, or the terminal contradicts it. Do not \
+         ask for more than the check asks.\n\n\
+         Reply with a JSON object and nothing else, of this shape:\n\
+         {\"checks\":[{\"id\":\"c3\",\"accepted\":true,\"why\":\"one sentence\"}]}\n\n",
+    );
+    s.push_str(&format!("GOAL: {}\n", one_line(&goal.text, 400)));
+    for k in &goal.criteria {
+        s.push_str(&format!(
+            "- criterion {}: {}\n",
+            k.id,
+            one_line(&k.text, 300)
+        ));
+    }
+    s.push_str("\nMANUAL CHECKS AND THE AGENT'S EVIDENCE:\n");
+    for c in pending_manual(goal) {
+        let evidence = c.claim.as_ref().map(|k| k.evidence.as_str()).unwrap_or("");
+        s.push_str(&format!(
+            "- {} (criterion {}): {}\n  evidence: {}\n",
+            c.id,
+            c.criterion,
+            one_line(&c.title, 300),
+            evidence.replace('\n', "\n  ")
+        ));
+    }
+    let tail: String = {
+        let chars: Vec<char> = terminal_tail.chars().collect();
+        chars[chars.len().saturating_sub(KEEPER_TAIL)..]
+            .iter()
+            .collect()
+    };
+    s.push_str("\nEND OF THE AGENT'S TERMINAL:\n");
+    s.push_str(if tail.trim().is_empty() {
+        "(nothing)"
+    } else {
+        tail.trim()
+    });
+    s.push('\n');
+    s
+}
+
+/// One check's ruling from the keeper.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ruling {
+    pub id: String,
+    pub accepted: bool,
+    pub why: String,
+}
+
+/// Read the keeper's reply. Every claimed manual check needs a ruling; a turned-down one needs
+/// a reason.
+pub fn parse_keeper(text: &str, goal: &Goal) -> Result<Vec<Ruling>, String> {
+    let value =
+        extract_json(text).ok_or_else(|| "The keeper's reply could not be read.".to_string())?;
+    let arr = value
+        .get("checks")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "The keeper's reply had no checks.".to_string())?;
+    let mut out = Vec::new();
+    for c in pending_manual(goal) {
+        let Some(item) = arr
+            .iter()
+            .find(|v| v.get("id").and_then(|i| i.as_str()) == Some(c.id.as_str()))
+        else {
+            return Err(format!("The keeper did not rule on {}.", c.id));
+        };
+        let accepted = item
+            .get("accepted")
+            .and_then(|v| v.as_bool())
+            .ok_or_else(|| format!("The keeper did not say whether it accepts {}.", c.id))?;
+        let why = one_line(item.get("why").and_then(|v| v.as_str()).unwrap_or(""), 300);
+        if !accepted && why.is_empty() {
+            return Err(format!(
+                "The keeper turned down {} but gave no reason.",
+                c.id
+            ));
+        }
+        out.push(Ruling {
+            id: c.id.clone(),
+            accepted,
+            why,
+        });
+    }
+    Ok(out)
+}
+
+/// Apply the keeper's rulings: accepted checks are ticked by the keeper, turned-down claims
+/// keep the reason. Then the goal is met, or the agent is asked again, or (no rounds left) it
+/// pauses for you.
+pub fn apply_keeper(goal: &mut Goal, rulings: &[Ruling], confirm: &str) -> Decision {
+    for r in rulings {
+        let Some(c) = goal.checks.iter_mut().find(|c| c.id == r.id) else {
+            continue;
+        };
+        if r.accepted {
+            c.done = true;
+            c.ticked_by = Some(TickedBy::Keeper);
+        } else if let Some(k) = c.claim.as_mut() {
+            k.rejected = Some(r.why.clone());
+        }
+    }
+    if pending_manual(goal).next().is_none() {
+        return Decision::Met;
+    }
+    confirm_next(goal, confirm)
 }
 
 /// What happens after the reviewer answered.
@@ -1628,6 +1892,8 @@ mod tests {
             why: String::new(),
             done: false,
             last: None,
+            claim: None,
+            ticked_by: None,
         }
     }
 
@@ -1860,6 +2126,103 @@ mod tests {
             at: 1,
         });
         assert_eq!(decide(&g, &[pass("c1"), pass("c2")]), Decision::Met);
+    }
+
+    #[test]
+    fn the_agent_confirms_manual_checks_and_the_keeper_rules() {
+        let cmd = "'/bin/syncaidync' confirm {id} '{evidence}'";
+        let mut n = new_goal();
+        n.checks
+            .push(check("c3", "k2", CheckKind::Manual, CheckStage::Quick));
+        n.checks
+            .push(check("c4", "k2", CheckKind::Manual, CheckStage::Quick));
+        let mut g = validate_new(n, 1, 0.0).unwrap();
+        g.round = 1;
+        g.status = GoalStatus::Working;
+
+        // No claims yet: the agent is asked, with the command filled in.
+        let Decision::Round(ask) = confirm_next(&g, cmd) else {
+            panic!("asks the agent")
+        };
+        assert!(
+            ask.contains("- c3: Check c3") && ask.contains("- c4: Check c4"),
+            "{ask}"
+        );
+        assert!(ask.contains("'/bin/syncaidync' confirm <check id> '<what you ran and saw>'"));
+
+        // Claims are checked before they are kept.
+        assert!(record_claim(&mut g, "c1", "ran it", 5)
+            .unwrap_err()
+            .contains("command check"));
+        assert!(record_claim(&mut g, "c9", "ran it", 5).is_err());
+        assert!(record_claim(&mut g, "c3", "   ", 5).is_err());
+        assert!(record_claim(&mut g, "c3", &"x".repeat(MAX_EVIDENCE + 1), 5).is_err());
+        record_claim(&mut g, "c3", "curl staging/health: 200 {\"ok\":true}", 5).unwrap();
+        assert!(!claims_ready(&g));
+        assert!(
+            matches!(confirm_next(&g, cmd), Decision::Round(t) if t.contains("c3: Check c3 (already confirmed)"))
+        );
+        record_claim(&mut g, "c4", "should be fine", 6).unwrap();
+        assert!(claims_ready(&g));
+        assert_eq!(confirm_next(&g, cmd), Decision::Keeper);
+
+        let prompt = build_keeper_prompt(&g, "$ curl staging/health\n200 {\"ok\":true}");
+        assert!(prompt.contains("evidence: curl staging/health: 200"));
+        assert!(prompt.contains("END OF THE AGENT'S TERMINAL:\n$ curl staging/health"));
+
+        // The keeper must rule on every claim, and give a reason to turn one down.
+        assert!(parse_keeper(r#"{"checks":[{"id":"c3","accepted":true}]}"#, &g).is_err());
+        assert!(parse_keeper(
+            r#"{"checks":[{"id":"c3","accepted":true},{"id":"c4","accepted":false}]}"#,
+            &g
+        )
+        .is_err());
+        let rulings = parse_keeper(
+            r#"{"checks":[{"id":"c3","accepted":true,"why":"200 shown"},{"id":"c4","accepted":false,"why":"No output shown."}]}"#,
+            &g,
+        )
+        .unwrap();
+        let Decision::Round(again) = apply_keeper(&mut g, &rulings, cmd) else {
+            panic!("asks again")
+        };
+        assert!(g.checks[2].done);
+        assert_eq!(g.checks[2].ticked_by, Some(TickedBy::Keeper));
+        assert!(!g.checks[3].done);
+        assert!(again.contains("- c4: No output shown."), "{again}");
+        assert!(
+            !again.contains("- c3:"),
+            "ticked checks are not asked again: {again}"
+        );
+
+        // A new claim clears the turn-down; accepted, the goal is met.
+        record_claim(&mut g, "c4", "opened /: the new banner shows", 7).unwrap();
+        assert_eq!(confirm_next(&g, cmd), Decision::Keeper);
+        let ok = parse_keeper(
+            r#"{"checks":[{"id":"c4","accepted":true,"why":"seen"}]}"#,
+            &g,
+        )
+        .unwrap();
+        assert_eq!(apply_keeper(&mut g, &ok, cmd), Decision::Met);
+        assert!(
+            record_claim(&mut g, "c4", "again", 8).is_err(),
+            "ticked already"
+        );
+    }
+
+    #[test]
+    fn with_no_rounds_left_manual_checks_wait_for_you() {
+        let mut n = new_goal();
+        n.checks
+            .push(check("c3", "k2", CheckKind::Manual, CheckStage::Quick));
+        let mut g = validate_new(n, 1, 0.0).unwrap();
+        g.round = g.limits.rounds;
+        assert!(matches!(
+            confirm_next(&g, "x {id} {evidence}"),
+            Decision::Pause(PauseReason::Manual, _)
+        ));
+        // A claim already made still goes to the keeper.
+        record_claim(&mut g, "c3", "saw it", 1).unwrap();
+        assert_eq!(confirm_next(&g, "x"), Decision::Keeper);
     }
 
     #[test]

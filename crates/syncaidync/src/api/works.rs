@@ -90,6 +90,8 @@ struct SettingsBody {
     /// Left out by older pages: keep what is set.
     #[serde(default)]
     autonomy: Option<bool>,
+    #[serde(default)]
+    keeper: Option<bool>,
 }
 
 pub async fn settings_put(state: &AppState, req: Request<Incoming>) -> ApiResult<Response<Body>> {
@@ -99,6 +101,7 @@ pub async fn settings_put(state: &AppState, req: Request<Incoming>) -> ApiResult
         auto_accept_cleanup: body.auto_accept_cleanup,
         auto_merge_when_done: body.auto_merge_when_done,
         autonomy: body.autonomy.unwrap_or(works.settings().autonomy),
+        keeper: body.keeper.unwrap_or(works.settings().keeper),
     };
     json_response(StatusCode::OK, &works.set_settings(next).await)
 }

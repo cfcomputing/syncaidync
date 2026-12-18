@@ -26,6 +26,12 @@
   every work including the lead's. Codex nodes could otherwise sit at a sandbox approval prompt
   the board cannot see, and could not fetch, push or deploy. New session, New work and pull
   sessions start with it ticked too. Gates and checks still stop agents.
+- **The keeper ticks manual checks**: when a node's command checks pass and manual checks are
+  left, it no longer waits for you. Its agent confirms each one itself with
+  `syncaidync confirm <check> '<what it ran and saw>'`, and the keeper reads that evidence
+  against the agent's terminal before ticking it, or sends it back with the reason. The goal
+  panel shows each claim and who ticked it. A Work setting turns the keeper off; with no round
+  left, checks still wait for you.
 - **Codex approvals show on the board**: when a Codex session stops at an approval prompt in its
   terminal, it now shows as needing you (Your move, the lead and the map all see it) instead of
   looking busy, and goes back to working once you answer.

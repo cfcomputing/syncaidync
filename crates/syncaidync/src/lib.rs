@@ -43,6 +43,11 @@ pub enum CliAction {
     Usage {
         agent: String,
     },
+    /// `syncaidync confirm <check> <evidence…>`, run by a node's agent.
+    Confirm {
+        check: String,
+        evidence: String,
+    },
     Version,
     Help,
 }
@@ -69,6 +74,16 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliAction, P
         Some("usage") => {
             let agent = parse_agent_flag(&mut args)?;
             Ok(CliAction::Usage { agent })
+        }
+        Some("confirm") => {
+            let check = args.next().unwrap_or_default();
+            let evidence = args.collect::<Vec<_>>().join(" ");
+            if check.trim().is_empty() || evidence.trim().is_empty() {
+                return Err(ParseError::Message(
+                    "usage: syncaidync confirm <check id> <what you ran and saw>".into(),
+                ));
+            }
+            Ok(CliAction::Confirm { check, evidence })
         }
         Some(flag) if flag.starts_with('-') => {
             // Allow `syncaidync --port N` as serve.

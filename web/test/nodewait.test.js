@@ -25,3 +25,24 @@ test("other waits read plainly, and busy sessions say nothing", () => {
   assert.equal(nodeWaitLabel({ state: "ready", agent: "claude", goal: { status: "checking", checks: [] } }), "");
   assert.equal(nodeWaitLabel(null), "");
 });
+
+import { manualCheckNote } from "../js/lib/nodewait.js";
+
+test("manualCheckNote says who ticked a manual check, or what the agent and keeper said", () => {
+  assert.equal(manualCheckNote(null), null);
+  assert.equal(manualCheckNote({ kind: "command", done: true }), null);
+  assert.equal(manualCheckNote({ kind: "manual", done: false }), null);
+  assert.deepEqual(manualCheckNote({ kind: "manual", done: true, ticked_by: "person" }), {
+    tone: "ok",
+    text: "Ticked by you",
+  });
+  assert.deepEqual(
+    manualCheckNote({ kind: "manual", done: true, ticked_by: "keeper", claim: { evidence: "200 OK" } }),
+    { tone: "ok", text: "Ticked by the keeper", evidence: "200 OK" },
+  );
+  assert.equal(manualCheckNote({ kind: "manual", done: false, claim: { evidence: "x" } }).tone, "info");
+  const no = manualCheckNote({ kind: "manual", done: false, claim: { evidence: "x", rejected: "No output." } });
+  assert.equal(no.tone, "warn");
+  assert.match(no.text, /No output\.$/);
+  assert.equal(manualCheckNote({ kind: "manual", done: true, claim: { evidence: 5 } }), null);
+});

@@ -497,3 +497,20 @@ dync-goal-panel:not([compact]) {
   font-size: 0.8rem;
 }
 .goal-commit-list code { font-family: var(--font-mono); }
+
+/* A manual check's claim from the node's agent, and the keeper's word on it. */
+.goal-claim { margin-top: 0.35rem; }
+.goal-claim-note { margin: 0.25rem 0 0; color: var(--muted); }
+.goal-claim-note[data-tone="ok"], .goal-claim[data-tone="ok"] .goal-claim-note { color: var(--ok, var(--accent)); }
+.goal-claim-note[data-tone="warn"], .goal-claim[data-tone="warn"] .goal-claim-note { color: var(--warn); }
+.goal-claim-evidence {
+  margin: 0.3rem 0 0;
+  padding: 0.4rem 0.55rem;
+  max-height: 9rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.78rem;
+  border-radius: var(--radius-sm, 6px);
+  background: color-mix(in srgb, var(--fg, currentColor) 5%, transparent);
+}

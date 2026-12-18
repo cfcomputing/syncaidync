@@ -653,6 +653,7 @@ pub async fn run_round(
     )
     .await;
 
+    let confirm = keeper_confirm(&reg, &session);
     let (session, decision) = reg
         .update_goal(&id, |s| {
             let Some(g) = s.goal.as_mut() else {
@@ -663,30 +664,155 @@ pub async fn run_round(
                 return Ok(None);
             }
             let d = decide(g, &outcomes);
-            match &d {
-                Decision::Met => g.status = GoalStatus::Met,
-                Decision::Review => g.status = GoalStatus::Reviewing,
-                Decision::Round(_) => g.status = GoalStatus::Working,
-                Decision::Pause(reason, message) => goal::pause(g, *reason, message.clone()),
-            }
-            Ok(Some(d))
+            Ok(Some(settle(g, d, confirm.as_deref())))
         })
         .await?;
-    match decision {
-        Some(Decision::Round(text)) => {
-            send_round(&reg, &id, &text).await;
-        }
-        Some(Decision::Met) => spawn_finish(&reg, &id),
-        Some(Decision::Review) => {
-            let reg2 = reg.clone();
-            let id2 = id.clone();
-            tokio::spawn(async move {
-                run_review(reg2, id2, outcomes).await;
-            });
-        }
-        _ => {}
+    if let Some(d) = decision {
+        act(&reg, &id, d, outcomes).await;
     }
     Ok(reg.get(&id).await.unwrap_or(session))
+}
+
+/// The command line a node's agent runs to confirm a manual check, when the keeper reads its
+/// claims: on in Settings, and the session is an agent (a plain shell's person ticks them).
+fn keeper_confirm(reg: &Registry, session: &Session) -> Option<String> {
+    let on = reg.works().is_some_and(|w| w.settings().keeper);
+    if !on || session.agent == AgentId::Shell {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let exe = exe.to_string_lossy().replace('\'', r"'\''");
+    Some(format!("'{exe}' confirm {{id}} '{{evidence}}'"))
+}
+
+/// Set the goal's status for a decision. A pause for manual checks goes to the agent and the
+/// keeper instead, when `confirm` is set.
+fn settle(g: &mut Goal, d: Decision, confirm: Option<&str>) -> Decision {
+    let d = match (d, confirm) {
+        (Decision::Pause(goal::PauseReason::Manual, _), Some(cmd)) => goal::confirm_next(g, cmd),
+        (d, _) => d,
+    };
+    match &d {
+        Decision::Met => g.status = GoalStatus::Met,
+        Decision::Review | Decision::Keeper => g.status = GoalStatus::Reviewing,
+        Decision::Round(_) => g.status = GoalStatus::Working,
+        Decision::Pause(reason, message) => goal::pause(g, *reason, message.clone()),
+    }
+    d
+}
+
+/// Carry out a decision the goal's status already reflects.
+/// Boxed: the reviewer and the keeper act on their own decisions in turn.
+fn act<'a>(
+    reg: &'a Arc<Registry>,
+    id: &'a str,
+    d: Decision,
+    outcomes: Vec<CheckOutcome>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+    Box::pin(async move { act_now(reg, id, d, outcomes).await })
+}
+
+async fn act_now(reg: &Arc<Registry>, id: &str, d: Decision, outcomes: Vec<CheckOutcome>) {
+    match d {
+        Decision::Round(text) => send_round(reg, id, &text).await,
+        Decision::Met => spawn_finish(reg, id),
+        Decision::Review => {
+            let (reg2, id2) = (reg.clone(), id.to_string());
+            tokio::spawn(async move { run_review(reg2, id2, outcomes).await });
+        }
+        Decision::Keeper => {
+            let (reg2, id2) = (reg.clone(), id.to_string());
+            tokio::spawn(async move { run_keeper(reg2, id2).await });
+        }
+        Decision::Pause(..) => {}
+    }
+}
+
+/// The keeper reads the agent's claims on its manual checks against the end of its terminal,
+/// and ticks the ones that hold.
+async fn run_keeper(reg: Arc<Registry>, id: String) {
+    let Some(session) = reg.get(&id).await else {
+        return;
+    };
+    let Some(goal_now) = session.goal.clone() else {
+        return;
+    };
+    let agent = goal_now.reviewer.agent.unwrap_or(match session.agent {
+        AgentId::Shell => AgentId::Claude,
+        a => a,
+    });
+    let tail = reg.terminal_text(&id, 16 * 1024).await.unwrap_or_default();
+    let prompt = goal::build_keeper_prompt(&goal_now, &strip_ansi(&tail));
+    let model = goal_now.reviewer.model.clone();
+    let reply = crate::oneshot::run(agent, model.as_deref(), &prompt).await;
+    let confirm = keeper_confirm(&reg, &session).unwrap_or_default();
+    let decision = reg
+        .update_goal(&id, |s| {
+            let Some(g) = s.goal.as_mut() else {
+                return Ok(None);
+            };
+            if g.status != GoalStatus::Reviewing {
+                return Ok(None);
+            }
+            let rulings = match &reply {
+                Ok(text) => goal::parse_keeper(text, g),
+                Err(crate::oneshot::OneshotError::Unavailable(m))
+                | Err(crate::oneshot::OneshotError::BadRequest(m)) => Err(m.clone()),
+            };
+            let d = match rulings {
+                Ok(r) => goal::apply_keeper(g, &r, &confirm),
+                Err(m) => Decision::Pause(
+                    goal::PauseReason::Manual,
+                    format!("The keeper could not read the agent's evidence ({m}). Tick the manual checks yourself."),
+                ),
+            };
+            Ok(Some(settle(g, d, None)))
+        })
+        .await;
+    if let Ok((_, Some(d))) = decision {
+        act(&reg, &id, d, Vec::new()).await;
+    }
+}
+
+/// The node's agent says a manual check holds. When that was the last claim the keeper was
+/// waiting for on a goal paused for its manual checks, the keeper reads them now.
+pub async fn confirm(
+    reg: Arc<Registry>,
+    id: String,
+    check: String,
+    evidence: String,
+) -> Result<String, CreateError> {
+    let session = reg
+        .get(&id)
+        .await
+        .ok_or_else(|| CreateError::not_found("No session with that id."))?;
+    let on = keeper_confirm(&reg, &session).is_some();
+    let (_, keeper) = reg
+        .update_goal(&id, |s| {
+            let g = s
+                .goal
+                .as_mut()
+                .ok_or_else(|| CreateError::not_found("This session has no goal."))?;
+            goal::record_claim(g, &check, &evidence, now_ms())
+                .map_err(CreateError::unprocessable)?;
+            let paused_for_it = g.status == GoalStatus::Paused
+                && g.paused
+                    .as_ref()
+                    .is_some_and(|p| p.reason == goal::PauseReason::Manual);
+            if on && paused_for_it && goal::commands_pass(g) && goal::claims_ready(g) {
+                g.status = GoalStatus::Reviewing;
+                g.paused = None;
+                return Ok(true);
+            }
+            Ok(false)
+        })
+        .await?;
+    if keeper {
+        act(&reg, &id, Decision::Keeper, Vec::new()).await;
+    }
+    Ok(format!(
+        "Recorded {check}. The keeper reads your evidence once every manual check is confirmed."
+    ))
 }
 
 async fn send_round(reg: &Arc<Registry>, id: &str, text: &str) {
@@ -732,6 +858,7 @@ async fn run_review(reg: Arc<Registry>, id: String, outcomes: Vec<CheckOutcome>)
         None => None,
     };
     let prompt = build_review_prompt(&goal_now, &outcomes, changes.as_ref(), REVIEW_BUDGET);
+    let confirm = keeper_confirm(&reg, &session);
     let model = goal_now.reviewer.model.clone();
     let reply = crate::oneshot::run(agent, model.as_deref(), &prompt).await;
     let verdict = match reply {
@@ -759,23 +886,16 @@ async fn run_review(reg: Arc<Registry>, id: String, outcomes: Vec<CheckOutcome>)
                 Ok(v) => {
                     g.verdict = Some(v.clone());
                     let d = decide_review(g, v);
-                    match &d {
-                        Decision::Met => g.status = GoalStatus::Met,
-                        Decision::Round(_) => g.status = GoalStatus::Working,
-                        Decision::Pause(reason, message) => {
-                            goal::pause(g, *reason, message.clone())
-                        }
-                        Decision::Review => {}
+                    if d == Decision::Review {
+                        return Ok(None);
                     }
-                    Ok(Some(d))
+                    Ok(Some(settle(g, d, confirm.as_deref())))
                 }
             }
         })
         .await;
-    match decision {
-        Ok((_, Some(Decision::Round(text)))) => send_round(&reg, &id, &text).await,
-        Ok((_, Some(Decision::Met))) => spawn_finish(&reg, &id),
-        _ => {}
+    if let Ok((_, Some(d))) = decision {
+        act(&reg, &id, d, Vec::new()).await;
     }
 }
 
@@ -785,6 +905,10 @@ pub async fn continue_goal(
     id: String,
     limits: Option<Limits>,
 ) -> Result<Session, CreateError> {
+    let confirms = match reg.get(&id).await {
+        Some(s) => keeper_confirm(&reg, &s).is_some(),
+        None => false,
+    };
     reg.update_goal(&id, |s| {
         let live = s.live;
         let cost = s.usage.as_ref().and_then(|u| u.cost_usd);
@@ -801,13 +925,23 @@ pub async fn continue_goal(
             trial.limits = l.clone();
         }
         let working = working_ms_now(&trial, state, since, now_ms());
-        goal::can_continue(&trial, live, cost, working).map_err(|m| {
-            if m == "This goal is not paused." {
-                CreateError::conflict(m)
-            } else {
-                CreateError::unprocessable(m)
-            }
-        })?;
+        // Paused for manual checks the agent confirms: keep going asks it to.
+        let for_manual = trial
+            .paused
+            .as_ref()
+            .is_some_and(|p| p.reason == goal::PauseReason::Manual);
+        if confirms && for_manual && !live {
+            return Err(CreateError::unprocessable("Resume the session first."));
+        }
+        if !(confirms && for_manual) {
+            goal::can_continue(&trial, live, cost, working).map_err(|m| {
+                if m == "This goal is not paused." {
+                    CreateError::conflict(m)
+                } else {
+                    CreateError::unprocessable(m)
+                }
+            })?;
+        }
         *g = trial;
         g.status = GoalStatus::Working;
         g.paused = None;
@@ -926,6 +1060,7 @@ pub async fn set_manual(
                 ));
             }
             c.done = done;
+            c.ticked_by = done.then_some(goal::TickedBy::Person);
             let waiting = g.status == GoalStatus::Paused
                 && g.paused
                     .as_ref()

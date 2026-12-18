@@ -1,4 +1,5 @@
-//! `syncaidync signal` / `usage`: tiny HTTP/1.1 client over TcpStream. Always exits 0.
+//! `syncaidync signal` / `usage` / `confirm`: tiny HTTP/1.1 client over TcpStream. Signal and
+//! usage always exit 0; confirm reports what happened, since an agent runs it by hand.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -70,6 +71,52 @@ fn run_inner(kind: Kind, agent: &str) -> Result<(), ()> {
         }
     }
     Ok(())
+}
+
+/// Tell SyncAiDync that a manual check holds, with the evidence. Ok carries the server's answer.
+pub fn confirm(check: &str, evidence: &str) -> Result<String, String> {
+    let missing = || "Run this from a session SyncAiDync started.".to_string();
+    let url = std::env::var("SYNCAIDYNC_URL").map_err(|_| missing())?;
+    let session = std::env::var("SYNCAIDYNC_SESSION").map_err(|_| missing())?;
+    let token = std::env::var("SYNCAIDYNC_SIGNAL_TOKEN").map_err(|_| missing())?;
+    let (host, port, _) = parse_loopback_url(&url).ok_or_else(missing)?;
+    let body = serde_json::to_vec(&serde_json::json!({ "check": check, "evidence": evidence }))
+        .map_err(|e| e.to_string())?;
+    let unreachable = |_| "SyncAiDync could not be reached.".to_string();
+    let addr = format!("{host}:{port}").parse().map_err(|_| missing())?;
+    let mut stream =
+        TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(unreachable)?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(unreachable)?;
+    let req = format!(
+        "POST /agent/v1/confirm?session={session} HTTP/1.1\r\nHost: {host}:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).map_err(unreachable)?;
+    stream.write_all(&body).map_err(unreachable)?;
+    let mut resp = Vec::new();
+    stream.read_to_end(&mut resp).map_err(unreachable)?;
+    let text = String::from_utf8_lossy(&resp);
+    let ok = text.starts_with("HTTP/1.1 200");
+    let json = text
+        .split_once("\r\n\r\n")
+        .and_then(|(_, b)| serde_json::from_str::<serde_json::Value>(b.trim()).ok());
+    let message = json
+        .as_ref()
+        .and_then(|v| v.get("message").or_else(|| v.pointer("/error/message")))
+        .and_then(|m| m.as_str())
+        .unwrap_or(if ok {
+            "Recorded."
+        } else {
+            "SyncAiDync did not record it."
+        })
+        .to_string();
+    if ok {
+        Ok(message)
+    } else {
+        Err(message)
+    }
 }
 
 fn read_payload() -> Result<serde_json::Value, ()> {

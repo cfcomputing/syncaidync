@@ -503,6 +503,20 @@ sentence a person can act on.
   `reviewer.agent` (default: the session's agent) with `reviewer.model` reads the goal, the diff
   and the evidence. `verdict` is its last answer: `{ approved, concerns: [text], round, at }`.
   Concerns go back to the agent as a round.
+- Manual checks and the keeper: with the `keeper` work setting on and the session an agent (not
+  a shell), a goal whose command checks pass with manual checks left does not pause for you.
+  The agent gets a round listing them and the command to confirm each one,
+  `'<syncaidync>' confirm <check id> '<what you ran and saw>'`, which posts to
+  `/agent/v1/confirm` with its own token. That sets the check's `claim`:
+  `{ evidence, at, rejected }`. Once every manual check left has a claim that was not turned
+  down, a one-shot run (the reviewer's agent and model, default the session's agent) reads the
+  goal, the claims and the end of the agent's terminal, and rules on each: `{"checks":[{"id",
+  "accepted", "why"}]}`. Accepted checks become `done` with `ticked_by: "keeper"`; turned-down
+  claims keep the reason in `rejected` and go back to the agent as a round. With no round left,
+  or when the keeper cannot run, the goal pauses for you with `manual` as before. A claim made
+  while the goal is paused for its manual checks goes straight to the keeper. Keep going on such
+  a pause asks the agent. `ticked_by` is `person` when you ticked the check. Both fields are left
+  out when unset.
 - `paused` is non-null exactly when `status` is `paused`:
   `{ "reason": "rounds", "message": "2 of 5 checks still fail after 3 rounds." }`. `reason`:
   `rounds`, `cost`, `time`, `guard`, `manual`, `ended`, `review` (the reviewer could not run).
@@ -816,8 +830,8 @@ All goal routes on a session without a goal → 404.
 | `GET /works` | | `{ works: [Work] }` |
 | `POST /works/draft` | `{ agent, model, prompt, workspace }` (`workspace` as in NewSession; `agent`/`model` for the planner one-shot) | `{ title, nodes }` draft (not persisted); nodes include fit clamped to installed agents |
 | `POST /works` | `{ title, prompt, autonomy, workspace, nodes }` | 201 Work (`running`); starts ready nodes as sessions |
-| `GET /works/settings` | | WorkSettings `{ auto_accept_cleanup, auto_merge_when_done, autonomy }` (the first two default false; `autonomy` defaults true: every node starts with its agent's skip-approvals flag, in every work, unless you turn it off; a work's own `autonomy` still turns it on for that work) |
-| `PUT /works/settings` | WorkSettings (`auto_accept_cleanup` and `auto_merge_when_done` required; `autonomy` kept when left out) | WorkSettings; applied to every work at once (waiting cleanup gates clear, finished works merge) |
+| `GET /works/settings` | | WorkSettings `{ auto_accept_cleanup, auto_merge_when_done, autonomy, keeper }` (the first two default false; `keeper` defaults true, see 7.9 and the keeper below; `autonomy` defaults true: every node starts with its agent's skip-approvals flag, in every work, unless you turn it off; a work's own `autonomy` still turns it on for that work) |
+| `PUT /works/settings` | WorkSettings (`auto_accept_cleanup` and `auto_merge_when_done` required; `autonomy` and `keeper` kept when left out) | WorkSettings; applied to every work at once (waiting cleanup gates clear, finished works merge) |
 | `GET /works/{id}` | | Work |
 | `POST /works/{id}/accept` | `{ node }` | Work; accepts that node's pending gate; may unlock `done` |
 | `POST /works/{id}/retry` | `{ node }` | Work; failed node → waiting/ready and spawn again |
@@ -965,6 +979,7 @@ Base path `/agent/v1`. Bearer signal token.
 |---|---|---|
 | `POST /signal?session={id}` | `{ agent, payload }` (payload is the hook's raw JSON) | 204 |
 | `POST /usage?session={id}` | `{ agent, payload }` | `{ line }`, the text to print in the status bar |
+| `POST /confirm?session={id}` | `{ check, evidence }` (unknown fields refused; evidence at most 2000 characters) | `{ message }`; 422 with a sentence when the check is not a manual check left to tick or the goal is finished |
 
 ## 9. Live channels
 

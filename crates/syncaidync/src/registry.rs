@@ -266,6 +266,13 @@ impl Registry {
         self.inner.lock().await.sessions.get(id).cloned()
     }
 
+    /// The last `max` bytes a session's terminal printed, as text (escape codes left in).
+    pub async fn terminal_text(&self, id: &str, max: usize) -> Option<String> {
+        let term = self.inner.lock().await.terminals.get(id).cloned()?;
+        let bytes = term.snapshot().await;
+        Some(String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(max)..]).into_owned())
+    }
+
     pub async fn signal_token(&self, id: &str) -> Option<String> {
         self.inner.lock().await.signal_tokens.get(id).cloned()
     }

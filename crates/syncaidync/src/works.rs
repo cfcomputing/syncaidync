@@ -951,6 +951,8 @@ fn ensure_goal_has_check(goal: &mut syncaidync_core::NewGoal) {
             why: "No automated check was drafted for this criterion; tick when done.".into(),
             done: false,
             last: None,
+            claim: None,
+            ticked_by: None,
         });
         next_id += 1;
     }

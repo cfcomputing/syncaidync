@@ -1023,6 +1023,15 @@ async fn a_plain_session_becomes_a_work_and_you_can_freeze_its_node() {
 async fn a_node_waiting_on_your_checks_is_written_down_and_the_lead_asks_you() {
     let _lock = ENV_LOCK.lock().await;
     let ctx = Ctx::new().await;
+    // With the keeper off, manual checks wait for you.
+    let (status, _) = ctx
+        .call(
+            "PUT",
+            "/works/settings",
+            Some(json!({ "auto_accept_cleanup": false, "auto_merge_when_done": false, "keeper": false })),
+        )
+        .await;
+    assert_eq!(status, 200);
     let mut node = node_with("n1", &[]);
     node["goal"]["checks"] = json!([{
         "id": "c1", "criterion": "k1", "title": "Screenshots look right", "kind": "manual",

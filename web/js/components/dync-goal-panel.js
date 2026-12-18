@@ -2,6 +2,7 @@ import { DyncElement, html } from "../lib/element.js";
 import { api, ApiError } from "../lib/api.js";
 import { store } from "../lib/store.js";
 import { relativeTime } from "../lib/time.js";
+import { manualCheckNote } from "../lib/nodewait.js";
 import { showToast } from "../lib/toast.js";
 import * as route from "../lib/route.js";
 import { openCloseOut } from "./dync-close-out.js";
@@ -207,6 +208,7 @@ export class DyncGoalPanel extends DyncElement {
                     </span>
                   </div>
                   ${manual ? "" : html`<code class="goal-ev-cmd">${c.command}</code>`}
+                  ${manual ? this.#claimMarkup(c) : ""}
                   ${before === true ? html`<p class="goal-baseline sm">Passed before any work, so it proves nothing yet.</p>` : ""}
                   ${c.last?.tampered ? this.#tamperMarkup(c, rec) : ""}
                   ${!manual && rec?.output
@@ -259,6 +261,16 @@ export class DyncGoalPanel extends DyncElement {
           </div>`
         : ""}
     `);
+  }
+
+  /** What the node's agent said about a manual check, and what the keeper made of it. */
+  #claimMarkup(c) {
+    const note = manualCheckNote(c);
+    if (!note) return "";
+    return html`<div class="goal-claim" data-tone="${note.tone}">
+      <p class="goal-claim-note sm">${note.text}</p>
+      ${note.evidence ? html`<pre class="goal-claim-evidence">${note.evidence}</pre>` : ""}
+    </div>`;
   }
 
   #tamperMarkup(c, rec) {

@@ -410,6 +410,15 @@ async fn reviewer_concerns_become_a_round_then_approval_meets() {
 async fn manual_check_waits_for_the_person() {
     let _g = ENV_LOCK.lock().await;
     let cx = Ctx::new().await;
+    // With the keeper off, manual checks are yours to tick.
+    let (status, v) = cx
+        .call(
+            "PUT",
+            "/works/settings",
+            Some(json!({ "auto_accept_cleanup": false, "auto_merge_when_done": false, "keeper": false })),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
     let checks = json!([
         { "id": "c1", "criterion": "k1", "title": "File exists", "kind": "command",
           "command": "test -f done.txt", "guards": [], "timeout_s": 30 },
@@ -433,6 +442,158 @@ async fn manual_check_waits_for_the_person() {
         .await;
     assert_eq!(status, 200, "{v}");
     assert_eq!(v["goal"]["status"], "met");
+    assert_eq!(v["goal"]["checks"][1]["ticked_by"], "person");
+    cx.ts.shutdown().await;
+}
+
+impl Ctx {
+    /// What the node's agent's `syncaidync confirm` sends, with the session's own token.
+    async fn confirm(&self, id: &str, token: &str, body: Value) -> (u16, Value) {
+        let bytes = serde_json::to_vec(&body).unwrap();
+        let auth = format!("Bearer {token}");
+        let (status, _, resp) = request(
+            "POST",
+            &format!("{}/agent/v1/confirm?session={id}", self.ts.base()),
+            &self.ts.host(),
+            &[
+                ("Authorization", auth.as_str()),
+                ("Content-Type", "application/json"),
+            ],
+            Some(&bytes),
+        )
+        .await;
+        (status, serde_json::from_slice(&resp).unwrap_or(Value::Null))
+    }
+}
+
+#[tokio::test]
+async fn the_agent_confirms_manual_checks_and_the_keeper_ticks_them() {
+    let _g = ENV_LOCK.lock().await;
+    let cx = Ctx::new().await;
+    let checks = json!([
+        { "id": "c1", "criterion": "k1", "title": "File exists", "kind": "command",
+          "command": "test -f done.txt", "guards": [], "timeout_s": 30 },
+        { "id": "c2", "criterion": "k1", "title": "Open it and look", "kind": "manual",
+          "guards": [], "timeout_s": 30 }
+    ]);
+    fs::write(cx.work.join("done.txt"), "ok").unwrap();
+    let id = cx.start(goal_json(checks, 4)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    // Command checks pass: instead of waiting for you, the agent is asked to confirm c2.
+    cx.turn(&id).await;
+    let typed = cx.wait_typed("confirm these yourself").await;
+    assert!(typed.contains("- c2: Open it and look"), "{typed}");
+    assert!(
+        typed.contains("' confirm <check id> '<what you ran and saw>'"),
+        "{typed}"
+    );
+    let g = cx
+        .wait_goal(&id, "working", |g| g["status"] == "working")
+        .await;
+    assert!(g["paused"].is_null(), "{g}");
+
+    // Only the session's own token works, and only for a manual check that exists.
+    let token = cx.reg().signal_token(&id).await.unwrap();
+    let body = json!({ "check": "c2", "evidence": "cat done.txt printed ok" });
+    let (status, _) = cx.confirm(&id, "wrong", body.clone()).await;
+    assert_eq!(status, 401);
+    let (status, _) = cx.confirm(&id, cx.ts.key(), body.clone()).await;
+    assert_eq!(status, 401, "the launch key never works here");
+    let (status, v) = cx
+        .confirm(&id, &token, json!({ "check": "c1", "evidence": "ran it" }))
+        .await;
+    assert_eq!(status, 422, "{v}");
+    let (status, _) = cx
+        .confirm(
+            &id,
+            &token,
+            json!({ "check": "c2", "evidence": "x", "extra": 1 }),
+        )
+        .await;
+    assert!((400..500).contains(&status));
+
+    let (status, v) = cx.confirm(&id, &token, body).await;
+    assert_eq!(status, 200, "{v}");
+    assert!(v["message"].as_str().unwrap().starts_with("Recorded c2."));
+    assert_eq!(
+        cx.goal(&id).await["checks"][1]["claim"]["evidence"],
+        "cat done.txt printed ok"
+    );
+
+    // The keeper turns it down: the agent hears why and is asked again.
+    set_oneshot_reply(
+        &cx.dir,
+        &json!({ "checks": [{ "id": "c2", "accepted": false, "why": "The terminal never shows cat." }] }),
+    );
+    cx.turn(&id).await;
+    cx.wait_typed("The terminal never shows cat.").await;
+    let g = cx
+        .wait_goal(&id, "asked again", |g| {
+            g["status"] == "working" && !g["checks"][1]["claim"]["rejected"].is_null()
+        })
+        .await;
+    assert_eq!(g["checks"][1]["done"], false);
+
+    // Confirmed again and accepted: met, ticked by the keeper.
+    let (status, _) = cx
+        .confirm(
+            &id,
+            &token,
+            json!({ "check": "c2", "evidence": "$ cat done.txt\nok" }),
+        )
+        .await;
+    assert_eq!(status, 200);
+    set_oneshot_reply(
+        &cx.dir,
+        &json!({ "checks": [{ "id": "c2", "accepted": true, "why": "The output shows ok." }] }),
+    );
+    cx.turn(&id).await;
+    let g = cx.wait_goal(&id, "met", |g| g["status"] == "met").await;
+    assert_eq!(g["checks"][1]["done"], true);
+    assert_eq!(g["checks"][1]["ticked_by"], "keeper");
+    let (status, _) = cx
+        .confirm(&id, &token, json!({ "check": "c2", "evidence": "again" }))
+        .await;
+    assert_eq!(status, 422, "a finished goal takes no more claims");
+    cx.ts.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_claim_on_a_goal_paused_for_manual_checks_goes_straight_to_the_keeper() {
+    let _g = ENV_LOCK.lock().await;
+    let cx = Ctx::new().await;
+    let checks = json!([
+        { "id": "c1", "criterion": "k1", "title": "File exists", "kind": "command",
+          "command": "test -f done.txt", "guards": [], "timeout_s": 30 },
+        { "id": "c2", "criterion": "k1", "title": "Open it and look", "kind": "manual",
+          "guards": [], "timeout_s": 30 }
+    ]);
+    fs::write(cx.work.join("done.txt"), "ok").unwrap();
+    // One round: by the time the checks pass there is no round left to ask in.
+    let id = cx.start(goal_json(checks, 1)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    cx.turn(&id).await;
+    let g = cx
+        .wait_goal(&id, "paused", |g| g["status"] == "paused")
+        .await;
+    assert_eq!(g["paused"]["reason"], "manual");
+
+    set_oneshot_reply(
+        &cx.dir,
+        &json!({ "checks": [{ "id": "c2", "accepted": true, "why": "Shown." }] }),
+    );
+    let token = cx.reg().signal_token(&id).await.unwrap();
+    let (status, v) = cx
+        .confirm(
+            &id,
+            &token,
+            json!({ "check": "c2", "evidence": "ok shown" }),
+        )
+        .await;
+    assert_eq!(status, 200, "{v}");
+    let g = cx.wait_goal(&id, "met", |g| g["status"] == "met").await;
+    assert_eq!(g["checks"][1]["ticked_by"], "keeper");
     cx.ts.shutdown().await;
 }
 

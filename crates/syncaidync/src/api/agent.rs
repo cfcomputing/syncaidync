@@ -85,6 +85,35 @@ pub async fn signal(state: &AppState, req: Request<Incoming>) -> ApiResult<Respo
     Ok(empty(StatusCode::NO_CONTENT))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfirmBody {
+    check: String,
+    evidence: String,
+}
+
+/// The node's agent says one of its manual checks holds (`syncaidync confirm`).
+pub async fn confirm(state: &AppState, req: Request<Incoming>) -> ApiResult<Response<Body>> {
+    let q = req.uri().query().unwrap_or("");
+    let pairs = parse_query(q);
+    let session_id = query_get(&pairs, "session")
+        .ok_or_else(|| ApiError::bad_request("Missing session query parameter."))?
+        .to_string();
+    authorize_session(state, &req, &session_id).await?;
+    let body: ConfirmBody = read_json(req).await?;
+    let check = body.check.trim().to_string();
+    if check.is_empty() || check.chars().count() > 64 {
+        return Err(ApiError::bad_request(
+            "Name the check by its id, such as c3.",
+        ));
+    }
+    let reg = registry(state)?;
+    let message = crate::goals::confirm(reg, session_id, check, body.evidence)
+        .await
+        .map_err(|e| e.into_api())?;
+    json_response(StatusCode::OK, &json!({ "message": message }))
+}
+
 pub async fn usage(state: &AppState, req: Request<Incoming>) -> ApiResult<Response<Body>> {
     let q = req.uri().query().unwrap_or("");
     let pairs = parse_query(q);

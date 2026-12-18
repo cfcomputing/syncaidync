@@ -23,7 +23,7 @@ import * as route from "../lib/route.js";
 import { acceptGate, dropWork, freezeNode, removeWork, retryNode, workAlertsHtml } from "./dync-work-group.js";
 import { absoluteTime } from "../lib/time.js";
 import * as prefs from "../lib/prefs.js";
-import { manualChecksLeft, nodeWaitLabel } from "../lib/nodewait.js";
+import { manualCheckNote, manualChecksLeft, nodeWaitLabel } from "../lib/nodewait.js";
 import "./dync-terminal.js";
 
 const KINDS = ["fix", "audit", "docs", "review", "other"];
@@ -505,7 +505,13 @@ export class DyncWorkView extends DyncElement {
           <ul>${(s.goal.checks || [])
             .filter((c) => c.kind === "manual")
             .map(
-              (c) => `<li><label><input type="checkbox" data-manual-check="${escapeText(c.id)}"${c.done ? " checked" : ""} /> <span>${escapeText(c.title || c.id)}</span></label></li>`,
+              (c) => {
+                const note = manualCheckNote(c);
+                const said = note
+                  ? `<p class="goal-claim-note sm" data-tone="${note.tone}">${escapeText(note.text)}</p>${note.evidence ? `<pre class="goal-claim-evidence">${escapeText(note.evidence)}</pre>` : ""}`
+                  : "";
+                return `<li><label><input type="checkbox" data-manual-check="${escapeText(c.id)}"${c.done ? " checked" : ""} /> <span>${escapeText(c.title || c.id)}</span></label>${said}</li>`;
+              },
             )
             .join("")}</ul>
         </div>`

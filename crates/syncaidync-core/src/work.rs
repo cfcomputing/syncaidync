@@ -490,6 +490,8 @@ fn parse_node_goal(v: Option<&serde_json::Value>, fallback_title: &str) -> Resul
                 ),
                 done: false,
                 last: None,
+                claim: None,
+                ticked_by: None,
             });
         }
     }
@@ -916,6 +918,11 @@ pub struct WorkSettings {
     /// every work, including works started with autonomy off. On unless you turn it off.
     #[serde(default = "autonomy_on")]
     pub autonomy: bool,
+    /// The keeper keeps works moving: node agents confirm their own manual checks with evidence
+    /// and the keeper reads it before ticking them, and it fixes a work's graph when a node
+    /// stalls. On unless you turn it off.
+    #[serde(default = "autonomy_on")]
+    pub keeper: bool,
 }
 
 fn autonomy_on() -> bool {
@@ -928,6 +935,7 @@ impl Default for WorkSettings {
             auto_accept_cleanup: false,
             auto_merge_when_done: false,
             autonomy: true,
+            keeper: true,
         }
     }
 }
