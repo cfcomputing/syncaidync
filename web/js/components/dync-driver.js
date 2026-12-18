@@ -103,6 +103,7 @@ function taskHtml(task, open) {
     `${frozen}/${nodes.length} steps`,
     WORK_WORDS[w.status] || w.status,
     waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : "",
+    task.entries.length || !w.updated_at ? "" : `moved ${relativeTime(w.updated_at)}`,
   ].filter(Boolean);
   return `<div class="dr-task" data-status="${escapeText(w.status || "")}"${open ? " data-open" : ""}${waiting ? " data-waiting" : ""}>
     <div class="dr-task-head">
@@ -115,7 +116,7 @@ function taskHtml(task, open) {
       </button>
       <a class="dr-chip" href="#/w/${encodeURIComponent(w.id)}" data-go title="Open the work">open</a>
     </div>
-    <div class="dr-task-lines">${shown.map(taskLineHtml).join("")}</div>
+    ${shown.length ? `<div class="dr-task-lines">${shown.map(taskLineHtml).join("")}</div>` : ""}
   </div>`;
 }
 

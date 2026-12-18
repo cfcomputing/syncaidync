@@ -28,7 +28,8 @@
   sessions start with it ticked too. Gates and checks still stop agents.
 - **Driver: Now and History**: in the command center the driver folds each work into a couple
   of rows (its steps done, whether it needs you, its newest entries; click to unfold), split by
-  day, and shows only what is live. History is a week calendar: each day lists the works that
+  day, and shows only today: works still going with nothing new today keep one line on top,
+  an unanswered question stays, and everything older is in History. History is a week calendar: each day lists the works that
   moved and what you said; pick a day to read it. `/now` and `/history` switch. Drag the
   driver's top-right corner to resize it (arrow keys work on the grip; double-click resets).
 - **The keeper fixes the graph**: when a node stalls, or freezes with steps still to start, the

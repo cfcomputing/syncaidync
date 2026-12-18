@@ -182,10 +182,10 @@ export function promptHistory(entries, limit = 200) {
 const LIVE_WORK = new Set(["drafting", "running", "gated"]);
 
 /**
- * The driver's Now view: the conversation, with each work's own entries folded into one task
- * that sits where its newest entry is, split by day. What you said, what the lead replied and
- * its open questions stay as rows. A work that finished before today leaves Now for History;
- * entries of a work that is gone stay as rows.
+ * The driver's Now view: today only. What you said, what the lead replied and today's entries
+ * of each work, folded into one task where its newest entry is. Live works with nothing new
+ * today come first, under "Still going", as a task with no lines; open questions stay whatever
+ * their day. Everything else is in History.
  * @param {Iterable<object>} entries
  * @param {Map<string, object>} works
  * @returns {{rows: Array<{type:"day",label:string}|{type:"entry",entry:object,open:boolean}|{type:"task",work:object,entries:object[],at:number}>, earlier: number, finished: number}}
@@ -197,16 +197,18 @@ export function nowView(entries, works, { limit = 120, now = Date.now() } = {}) 
   const tasks = new Map();
   const items = [];
   const finished = new Set();
+  let earlier = 0;
   for (const entry of list) {
-    const work = entry.refs?.work ? works?.get?.(entry.refs.work) : null;
-    const talk = entry.kind === "message" || entry.kind === "reply" || open.has(entry);
-    if (!work || talk) {
-      items.push({ at: entry.at || 0, row: { type: "entry", entry, open: open.has(entry) } });
+    const at = entry.at || 0;
+    const isOpen = open.has(entry);
+    if (at < today && !isOpen) {
+      earlier++;
       continue;
     }
-    const live = LIVE_WORK.has(work.status) || startOfDay(work.updated_at || 0) >= today;
-    if (!live) {
-      finished.add(work.id);
+    const work = entry.refs?.work ? works?.get?.(entry.refs.work) : null;
+    const talk = entry.kind === "message" || entry.kind === "reply" || isOpen;
+    if (!work || talk) {
+      items.push({ at, row: { type: "entry", entry, open: isOpen } });
       continue;
     }
     let task = tasks.get(work.id);
@@ -216,23 +218,30 @@ export function nowView(entries, works, { limit = 120, now = Date.now() } = {}) 
       items.push({ row: task });
     }
     task.entries.push(entry);
-    task.at = entry.at || 0;
+    task.at = at;
   }
   for (const item of items) if (item.row.type === "task") item.at = item.row.at;
   items.sort((a, b) => a.at - b.at);
   const keep = Math.max(0, Math.floor(limit));
   const shown = keep ? items.slice(-keep) : [];
-  const rows = [];
-  let day = "";
-  for (const { at, row } of shown) {
-    const label = dayLabel(at, now);
-    if (label !== day) {
-      day = label;
-      rows.push({ type: "day", label });
-    }
-    rows.push(row);
+  earlier += items.length - shown.length;
+
+  const going = [...(works?.values?.() || [])]
+    .filter((w) => LIVE_WORK.has(w.status) && !tasks.has(w.id))
+    .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))
+    .map((work) => ({ type: "task", work, entries: [], at: work.updated_at || 0 }));
+  for (const w of works?.values?.() || []) {
+    if (!LIVE_WORK.has(w.status) && !tasks.has(w.id)) finished.add(w.id);
   }
-  return { rows, earlier: items.length - shown.length, finished: finished.size };
+
+  const rows = [];
+  if (going.length) rows.push({ type: "day", label: "Still going" }, ...going);
+  const before = shown.filter((i) => i.at < today);
+  const todays = shown.filter((i) => i.at >= today);
+  if (before.length) rows.push({ type: "day", label: "Waiting on you" }, ...before.map((i) => i.row));
+  if (todays.length && rows.length) rows.push({ type: "day", label: "Today" });
+  rows.push(...todays.map((i) => i.row));
+  return { rows, earlier, finished: finished.size };
 }
 
 /** Monday 00:00 of the week `ms` falls in, local time. */

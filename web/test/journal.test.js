@@ -183,18 +183,29 @@ test("the driver's Now view and week of history", async (t) => {
     E("gone", "event", now - 30 * 60_000, { work: "w9" }),
   ];
 
-  it("folds each live work into one task at its newest entry, and keeps talk as rows", () => {
-    const { rows, finished } = nowView(entries, works, { now });
+  it("shows today only: live works first, then today's talk and tasks", () => {
+    const quiet = new Map([...works, ["w6", { id: "w6", title: "Quiet", status: "running", updated_at: now - 2 * 24 * h }]]);
+    const older = [E("y1", "message", now - 30 * h), E("yq", "action", now - 29 * h, {}, { question: true }), ...entries];
+    const { rows, finished, earlier } = nowView(older, quiet, { now });
     const shape = rows.map((r) => (r.type === "task" ? `task:${r.work.id}:${r.entries.map((e) => e.id).join(",")}` : r.type === "day" ? `day:${r.label}` : r.entry.id));
-    assert.deepEqual(shape, ["day:Today", "m1", "q1", "task:w3:t1", "task:w1:a1,e1,e2", "gone"]);
-    assert.equal(finished, 1, "the old finished work is in History");
-    assert.equal(rows.find((r) => r.entry?.id === "q1").open, true);
+    assert.deepEqual(shape, [
+      "day:Still going", "task:w6:",
+      "day:Today", "m1", "q1", "task:w3:t1", "task:w1:a1,e1,e2", "gone",
+    ]);
+    assert.equal(earlier, 3, "yesterday's message, its old question and the old event");
+    assert.equal(finished, 1, "the old fix; w3 finished today and still shows");
+  });
+
+  it("keeps an unanswered question from an earlier day", () => {
+    const list = [E("old-q", "action", now - 30 * h, {}, { question: true })];
+    const { rows } = nowView(list, new Map(), { now });
+    assert.deepEqual(rows.map((r) => r.type === "day" ? r.label : r.entry.id), ["Waiting on you", "old-q"]);
   });
 
   it("limits Now to the newest rows", () => {
     const { rows, earlier } = nowView(entries, works, { now, limit: 2 });
-    assert.equal(earlier, 3);
-    assert.equal(rows.filter((r) => r.type !== "day").length, 2);
+    assert.equal(earlier, 4);
+    assert.equal(rows.filter((r) => r.type === "entry" || (r.type === "task" && r.entries.length)).length, 2);
   });
 
   it("starts weeks on Monday and steps days", () => {
