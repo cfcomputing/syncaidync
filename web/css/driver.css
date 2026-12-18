@@ -354,7 +354,7 @@ dync-driver { display: block; min-height: 0; }
 }
 
 /* In a window, from any screen. */
-dialog.ask-dialog {
+dialog.driver-dialog {
   width: min(760px, calc(100vw - 2rem));
   max-width: none;
   padding: 0;

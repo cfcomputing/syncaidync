@@ -22,7 +22,7 @@ function onScreen() {
 export class DyncAsk extends DyncElement {
   mount() {
     this.render(
-      html`<dialog class="ask-dialog" aria-label="Driver">
+      html`<dialog class="driver-dialog" aria-label="Driver">
         <div class="ask-body">
           <dync-driver></dync-driver>
           <footer class="ask-foot">
