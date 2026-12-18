@@ -113,8 +113,15 @@ impl Lead {
     /// Start a turn without a message from you, if follow-ups are on and the hourly cap
     /// allows. `trigger` is the entry that caused it; it joins the turn.
     async fn start_auto(&self, trigger: Entry, input: String) {
+        self.start_auto_about(trigger, input, Refs::default(), false)
+            .await;
+    }
+
+    /// An automatic turn about `about` (its reply links there). `always` runs it with
+    /// follow-ups paused, for what you asked to hear: a finished work's result.
+    async fn start_auto_about(&self, trigger: Entry, input: String, about: Refs, always: bool) {
         let settings = self.inner.lock().await.settings.clone();
-        if !settings.follow_up {
+        if !settings.follow_up && !always {
             return;
         }
         let (Some(me), Some((reg, works))) = (self.me.upgrade(), self.links()) else {
@@ -155,7 +162,11 @@ impl Lead {
             }
             self.save(&g).await;
         }
-        tokio::spawn(me.turn_task(turn, input, TurnAsk::default(), reg, works));
+        let asked = TurnAsk {
+            chosen: None,
+            about,
+        };
+        tokio::spawn(me.turn_task(turn, input, asked, reg, works));
     }
 
     /// A turn as a boxed, `Send` future. Turns start sessions and sessions can start turns, so
@@ -409,7 +420,7 @@ impl Lead {
                         .add(
                             EntryKind::Reply,
                             &reply.reply,
-                            Refs::default(),
+                            asked.about.clone(),
                             false,
                             at.clone(),
                         )
@@ -738,12 +749,27 @@ impl Lead {
         for ev in work_events(before, after) {
             let text: String = ev.text.chars().take(MAX_ENTRY_TEXT).collect();
             let event_node = ev.refs.node.clone();
+            let says_done = ev.refs.node.is_none() && ev.text.ends_with("” is done.");
             let Ok(entry) = self
                 .add(EntryKind::Event, &text, ev.refs, false, None)
                 .await
             else {
                 continue;
             };
+            let became_done = before.is_some_and(|b| b.status != WorkStatus::Done)
+                && after.status == WorkStatus::Done
+                && says_done;
+            if became_done && self.links.get().is_some() {
+                let me = self.me.clone();
+                let work = after.clone();
+                // Not inline: the caller holds the works' locks, and a turn reads works.
+                tokio::spawn(async move {
+                    if let Some(me) = me.upgrade() {
+                        me.bring_back_result(entry, work).await;
+                    }
+                });
+                continue;
+            }
             if ev.follow_up && self.links.get().is_some() {
                 let me = self.me.clone();
                 let input = follow_up_input(&format!("{text} (work “{}”)", after.title));
@@ -760,6 +786,38 @@ impl Lead {
                 });
             }
         }
+    }
+
+    /// A work is done: the lead reads each step's finish report and tells you the result.
+    async fn bring_back_result(&self, trigger: Entry, work: Work) {
+        let Some((reg, _)) = self.links() else {
+            return;
+        };
+        let mut found: Vec<(String, String)> = Vec::new();
+        for n in &work.nodes {
+            let Some(sid) = n.session.as_deref() else {
+                continue;
+            };
+            let summary = reg
+                .get(sid)
+                .await
+                .and_then(|s| s.goal)
+                .and_then(|g| g.report)
+                .map(|r| r.summary)
+                .unwrap_or_default();
+            found.push((n.id.clone(), summary));
+        }
+        let reports: Vec<syncaidync_core::DoneNote> = found
+            .iter()
+            .map(|(node, summary)| syncaidync_core::DoneNote { node, summary })
+            .collect();
+        let input = syncaidync_core::result_input(&work, &reports);
+        let about = Refs {
+            work: Some(work.id.clone()),
+            node: None,
+            session: None,
+        };
+        self.start_auto_about(trigger, input, about, true).await;
     }
 
     /// A node that froze wakes the keeper (a failed one wakes it with the lead's follow-up).

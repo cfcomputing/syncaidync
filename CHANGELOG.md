@@ -26,6 +26,9 @@
   every work including the lead's. Codex nodes could otherwise sit at a sandbox approval prompt
   the board cannot see, and could not fetch, push or deploy. New session, New work and pull
   sessions start with it ticked too. Gates and checks still stop agents.
+- **Results come back to the driver**: when a work is done, the lead reads each step's finish
+  report and replies with the result: the outcome first, then the facts that matter, then
+  anything left for you. The reply links to the work. It runs even with follow-ups paused.
 - **Steps stay in their lane**: each step's agent now starts with its own part first, the
   work's goal marked as context only, the other steps listed as not its job, and what finished
   steps reported, to use instead of checking again. Planning asks for steps that do not overlap.

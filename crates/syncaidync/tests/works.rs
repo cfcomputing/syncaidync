@@ -37,6 +37,9 @@ fn fake_claude(dir: &Path) -> PathBuf {
                  printf '%s\\n' \"$input\" > \"{dir}/keeper-prompt.txt\"\n\
                  [ -e \"{dir}/keeper.json\" ] && {{ cat \"{dir}/keeper.json\"; exit 0; }};;\n\
                esac\n\
+               case \"$input $*\" in *'is done. It was asked to'*)\n\
+                 printf '%s\\n' \"$input $*\" > \"{dir}/result-prompt.txt\";;\n\
+               esac\n\
                cat \"{dir}/oneshot.json\"; exit 0\n\
              fi\n\
              printf '%s\\n' \"$@\" > \"{dir}/args.txt\"\n\
@@ -1378,4 +1381,50 @@ async fn each_step_is_told_its_own_part_and_what_the_others_do() {
     );
     assert!(args.contains("- n1 “Make done.txt” (done): "), "{args}");
     assert!(args.contains("THE WHOLE WORK, for context only"), "{args}");
+}
+
+#[tokio::test]
+async fn when_a_work_is_done_the_lead_brings_back_the_result() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    // Follow-ups paused: you still hear the result.
+    let (status, _) = ctx
+        .call("PUT", "/lead/settings", Some(json!({ "follow_up": false })))
+        .await;
+    assert_eq!(status, 200);
+    let work = ctx
+        .start_work(json!({ "kind": "scratch" }), vec![node_with("n1", &[])])
+        .await;
+    let id = work["id"].as_str().unwrap().to_string();
+    let s1 = node_session(&work, "n1");
+    lead_answers(
+        &ctx,
+        json!({ "reply": "Done: done.txt is in place and the check passes.", "actions": [] }),
+    );
+    fs::write(ctx.workspace_of(&s1).await.join("done.txt"), "ok").unwrap();
+    ctx.turn(&s1).await;
+    let w = ctx
+        .wait_work(&id, "n1 frozen", |w| node_status(w, "n1") == "frozen")
+        .await;
+    if w["status"] != "done" {
+        let (status, w) = ctx
+            .call(
+                "POST",
+                &format!("/works/{id}/accept"),
+                Some(json!({ "node": "n1" })),
+            )
+            .await;
+        assert_eq!(status, 200, "{w}");
+    }
+    let reply = wait_journal(&ctx, "the result", |e| {
+        e["kind"] == "reply" && e["refs"]["work"] == id.as_str()
+    })
+    .await;
+    assert_eq!(
+        reply["text"],
+        "Done: done.txt is in place and the check passes."
+    );
+    let prompt = fs::read_to_string(ctx.ts.home.join("fake/result-prompt.txt")).unwrap();
+    assert!(prompt.contains("- n1 “Make done.txt”: "), "{prompt}");
+    assert!(prompt.contains("lead with the outcome"), "{prompt}");
 }

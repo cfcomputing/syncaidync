@@ -742,6 +742,12 @@ entry, when:
   paused and waits for you: …"), once per session, goal and round. The lead cannot tick checks
   or freeze, so its input asks it to tell you what to look at with `ask_user`.
 
+Results. When a work turns `done`, the lead starts a turn by itself whether or not
+`follow_up` is on (it still counts toward `max_auto_turns_per_hour`). Its input is the work's
+prompt and each node's finish-report summary; it answers in a `reply` entry whose
+`refs.work` is the work, leading with the outcome, then the facts that matter, then what is
+left for the person.
+
 The triggering entry gets the new turn's id. The turn's input says no one wrote it, fences the
 agent's own words, and asks the lead to answer from the journal or ask you. At most
 `max_auto_turns_per_hour` such turns run per rolling hour; past that, one `event` entry per

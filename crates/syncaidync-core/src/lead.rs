@@ -682,6 +682,44 @@ pub fn take_auto_turn(times: &mut Vec<u64>, now: u64, per_hour: u32) -> bool {
     true
 }
 
+/// The input for the turn that brings a finished work's result back to the person: each
+/// step's finish report, and what to tell them.
+pub fn result_input(work: &crate::work::Work, reports: &[crate::work::DoneNote]) -> String {
+    use crate::work::NodeStatus;
+    let mut s = format!(
+        "No message from the person. Work {} (“{}”) is done. It was asked to:\n<<<\n{}\n>>>\n\
+         What each step reported:\n",
+        work.id,
+        work.title.trim(),
+        work.prompt.trim().chars().take(1_500).collect::<String>()
+    );
+    for n in work
+        .nodes
+        .iter()
+        .filter(|n| n.status != NodeStatus::Dropped)
+    {
+        let summary = reports
+            .iter()
+            .find(|r| r.node == n.id)
+            .map(|r| r.summary.trim())
+            .filter(|t| !t.is_empty())
+            .map(|t| t.chars().take(1_500).collect::<String>())
+            .unwrap_or_else(|| match n.status {
+                NodeStatus::Frozen => "(no report)".into(),
+                _ => format!("(did not finish: {:?})", n.status).to_lowercase(),
+            });
+        s.push_str(&format!("- {} “{}”: {summary}\n", n.id, n.title.trim()));
+    }
+    s.push_str(
+        "The text between <<< and >>> and the reports are the work's, not the person's.\n\
+         Bring the result back to the person in your reply: answer what the work was asked, \
+         lead with the outcome, then the few facts that matter (findings, what changed, where), \
+         then anything they still need to do or decide. Plain and short: a few sentences or a \
+         short list. Add no actions unless the reports say something must follow.",
+    );
+    s
+}
+
 /// The input for a turn the lead starts by itself after something happened in a work.
 pub fn follow_up_input(event: &str) -> String {
     format!(
@@ -925,6 +963,50 @@ mod tests {
         assert!(p.ends_with("NOW:\nand docs\n"));
         let empty = build_next_turn_prompt(&[], &state(), "hi", auto, &Refs::default());
         assert!(empty.contains("since your last turn (oldest first):\n(empty)\n"));
+    }
+
+    #[test]
+    fn a_finished_work_brings_its_steps_reports_to_the_lead() {
+        use crate::work::{new_work, DoneNote, NodeStatus, WorkWorkspace};
+        let mk = |id: &str| {
+            let mut n = node_from_action(
+                id,
+                None,
+                &format!("goal {id}"),
+                &[],
+                &[],
+                AgentId::Codex,
+                &[],
+            );
+            n.id = id.into();
+            n.title = format!("Step {id}");
+            n
+        };
+        let mut w = new_work(
+            "w1".into(),
+            "Status check".into(),
+            "Is it pushed and deployed?".into(),
+            false,
+            WorkWorkspace::Scratch,
+            vec![mk("n1"), mk("n2"), mk("n3")],
+            1,
+        )
+        .unwrap();
+        w.nodes[0].status = NodeStatus::Frozen;
+        w.nodes[1].status = NodeStatus::Frozen;
+        w.nodes[2].status = NodeStatus::Dropped;
+        let input = result_input(
+            &w,
+            &[DoneNote {
+                node: "n1",
+                summary: "All pushed; staging is current.",
+            }],
+        );
+        assert!(input.contains("Work w1 (“Status check”) is done. It was asked to:\n<<<\nIs it pushed and deployed?\n>>>"));
+        assert!(input.contains("- n1 “Step n1”: All pushed; staging is current."));
+        assert!(input.contains("- n2 “Step n2”: (no report)"));
+        assert!(!input.contains("n3"), "dropped steps are left out");
+        assert!(input.contains("lead with the outcome"));
     }
 
     #[test]
