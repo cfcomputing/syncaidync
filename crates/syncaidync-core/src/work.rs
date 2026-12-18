@@ -1147,6 +1147,52 @@ pub fn set_node_deps(
     Ok(())
 }
 
+/// A new goal for a waiting, ready or failed node. New done criteria replace the old ones and
+/// clear its checks (each criterion gets a manual check when the node starts); with none given,
+/// the criteria and checks stay.
+pub fn edit_node_goal(
+    work: &mut Work,
+    node_id: &str,
+    goal: &str,
+    done_when: &[String],
+    at: u64,
+) -> Result<(), String> {
+    work_allows_topology_edit(work)?;
+    let node = work
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == node_id)
+        .ok_or_else(|| format!("No node {node_id}."))?;
+    if !topology_editable(node.status) {
+        return Err(format!(
+            "Node {node_id} has started; only waiting, ready, or failed nodes can change their goal."
+        ));
+    }
+    let goal = goal.trim();
+    if goal.is_empty() {
+        return Err("The goal is empty.".into());
+    }
+    node.goal.text = cut(goal, 500);
+    node.brief = cut(goal, 500);
+    let criteria: Vec<Criterion> = done_when
+        .iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .take(8)
+        .enumerate()
+        .map(|(i, t)| Criterion {
+            id: format!("k{}", i + 1),
+            text: cut(t, 300),
+        })
+        .collect();
+    if !criteria.is_empty() {
+        node.goal.criteria = criteria;
+        node.goal.checks.clear();
+    }
+    work.updated_at = at;
+    Ok(())
+}
+
 fn sanitize_deps(work: &Work, node: &mut Node) {
     let self_id = node.id.clone();
     node.depends_on.retain(|d| {
@@ -1815,6 +1861,46 @@ mod tests {
         assert!(!wants_auto_merge(&work, &WorkSettings::default()));
         work.merged_at = Some(8);
         assert!(!wants_auto_merge(&work, &on));
+    }
+
+    #[test]
+    fn only_a_node_that_has_not_started_can_change_its_goal() {
+        let mut work = new_work(
+            "w1".into(),
+            "T".into(),
+            "do the thing".into(),
+            false,
+            WorkWorkspace::Scratch,
+            vec![
+                node("n1", NodeKind::Docs, &[], AgentId::Pi),
+                node("n2", NodeKind::Docs, &["n1"], AgentId::Pi),
+            ],
+            1,
+        )
+        .unwrap();
+        mark_working(&mut work, "n1", "s1", 2).unwrap();
+        assert!(edit_node_goal(&mut work, "n1", "new", &[], 3).is_err());
+        assert!(edit_node_goal(&mut work, "n2", "  ", &[], 3).is_err());
+        let checks_before = work.nodes[1].goal.checks.len();
+        edit_node_goal(&mut work, "n2", "Write the guide", &[], 3).unwrap();
+        assert_eq!(work.nodes[1].goal.text, "Write the guide");
+        assert_eq!(
+            work.nodes[1].goal.checks.len(),
+            checks_before,
+            "no criteria given: kept"
+        );
+        edit_node_goal(
+            &mut work,
+            "n2",
+            "Write it",
+            &["Guide has a setup section".into(), " ".into()],
+            4,
+        )
+        .unwrap();
+        assert_eq!(work.nodes[1].goal.criteria.len(), 1);
+        assert_eq!(work.nodes[1].goal.criteria[0].id, "k1");
+        assert!(work.nodes[1].goal.checks.is_empty());
+        assert_eq!(work.updated_at, 4);
     }
 
     #[test]

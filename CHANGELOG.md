@@ -26,6 +26,11 @@
   every work including the lead's. Codex nodes could otherwise sit at a sandbox approval prompt
   the board cannot see, and could not fetch, push or deploy. New session, New work and pull
   sessions start with it ticked too. Gates and checks still stop agents.
+- **The keeper fixes the graph**: when a node stalls, or freezes with steps still to start, the
+  keeper reads the work's graph and may add a step, give a step that has not started a clearer
+  goal, or rewire what waits on what, so the work keeps moving toward its goal. What it does
+  shows in the journal and the driver as "Keeper …". The lead still talks to the agents and
+  retries; the keeper never ticks gates, drops or merges.
 - **The keeper ticks manual checks**: when a node's command checks pass and manual checks are
   left, it no longer waits for you. Its agent confirms each one itself with
   `syncaidync confirm <check> '<what it ran and saw>'`, and the keeper reads that evidence

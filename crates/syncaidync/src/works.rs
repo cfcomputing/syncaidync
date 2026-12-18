@@ -490,6 +490,83 @@ impl Works {
         self.spawn_and_publish(work, &reg).await
     }
 
+    /// Make the keeper's fixes to one work in one change, then start whatever became ready.
+    /// Each fix's outcome comes back in order: a short detail, or why it was not made.
+    pub async fn apply_fixes(
+        self: &Arc<Self>,
+        id: &str,
+        fixes: &[syncaidync_core::keeper::Fix],
+        default_agent: AgentId,
+        reg: Arc<Registry>,
+    ) -> Result<(Work, Vec<Result<String, String>>), ApiError> {
+        use syncaidync_core::keeper::Fix;
+        let installed = installed_agents();
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        let mut outcomes = Vec::new();
+        for fix in fixes {
+            let mut trial = work.clone();
+            let at = now_ms();
+            let outcome = match fix {
+                Fix::AddNode {
+                    title,
+                    node_kind,
+                    goal,
+                    done_when,
+                    depends_on,
+                    before,
+                    agent,
+                } => {
+                    let ids: Vec<String> = trial.nodes.iter().map(|n| n.id.clone()).collect();
+                    let fit = agent
+                        .filter(|a| installed.contains(a))
+                        .or_else(|| installed.contains(&default_agent).then_some(default_agent))
+                        .or_else(|| installed.first().copied())
+                        .unwrap_or(AgentId::Claude);
+                    let mut node = syncaidync_core::node_from_action(
+                        title, *node_kind, goal, done_when, depends_on, fit, &ids,
+                    );
+                    ensure_goal_has_check(&mut node.goal);
+                    let new_id = node.id.clone();
+                    add_node(&mut trial, node, &installed, at).and_then(|_| {
+                        for b in before {
+                            let mut deps = trial
+                                .nodes
+                                .iter()
+                                .find(|n| n.id == *b)
+                                .map(|n| n.depends_on.clone())
+                                .ok_or_else(|| format!("No node {b} to put after it."))?;
+                            deps.push(new_id.clone());
+                            set_node_deps(&mut trial, b, deps, at)?;
+                        }
+                        Ok(format!("{new_id}, {}", fit.as_str()))
+                    })
+                }
+                Fix::EditNode {
+                    node,
+                    goal,
+                    done_when,
+                } => syncaidync_core::edit_node_goal(&mut trial, node, goal, done_when, at)
+                    .map(|_| String::new()),
+                Fix::Rewire { node, depends_on } => {
+                    set_node_deps(&mut trial, node, depends_on.clone(), at).map(|_| String::new())
+                }
+            };
+            if outcome.is_ok() {
+                work = trial;
+            }
+            outcomes.push(outcome);
+        }
+        if outcomes.iter().all(|o| o.is_err()) {
+            return Ok((work, outcomes));
+        }
+        let work = self.spawn_and_publish(work, &reg).await?;
+        Ok((work, outcomes))
+    }
+
     pub async fn drop_node(
         self: &Arc<Self>,
         id: &str,

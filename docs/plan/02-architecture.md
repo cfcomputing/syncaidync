@@ -743,6 +743,23 @@ agent's own words, and asks the lead to answer from the journal or ask you. At m
 `max_auto_turns_per_hour` such turns run per rolling hour; past that, one `event` entry per
 hour says a follow-up was skipped. Failures found by the startup check never start one.
 
+The keeper. With the `keeper` work setting on (the default), a one-shot run of the lead's agent
+and model looks at a work's graph, before the lead's follow-up when there is one, when:
+
+- a node fails, or its goal pauses for any reason but `ended` or `manual`; it reads the reason
+  and the last 8 KB of the node's terminal, or
+- a node freezes while the work still has `waiting` or `ready` nodes.
+
+It may reply with up to 4 fixes: `add_node { title, node_kind, goal, done_when, depends_on,
+before, agent }` (`before` lists nodes that must now also wait for the new one), `edit_node
+{ node, goal, done_when }` and `rewire { node, depends_on }`, the last two only for `waiting`,
+`ready` or `failed` nodes. It cannot talk to agents, tick checks, accept gates, retry, drop or
+merge. The fixes to one work are made in one change. The journal gets a `note` "Keeper: …"
+with its reply, an `action` entry per fix ("Keeper added node “T” to “W”: n4, claude", or "Keeper
+did not apply a fix (…): why"), and an `event` for each fix it could not read. A reply with no
+fixes writes nothing. At most one run per work at a time and 8 per work per rolling hour. The
+lead's prompt says the keeper exists so it does not redo its fixes.
+
 ### 7.13 Adopting a session
 
 `POST /sessions/{id}/adopt` makes a plain agent session (not a shell, not in a work) into a

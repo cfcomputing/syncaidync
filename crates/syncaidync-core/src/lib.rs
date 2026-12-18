@@ -12,6 +12,7 @@ pub mod goal;
 pub mod imports;
 pub mod journal;
 pub mod json_extract;
+pub mod keeper;
 pub mod lead;
 pub mod model;
 pub mod pulls;
@@ -75,9 +76,9 @@ pub use transcript::{condense_claude, condense_terminal, DEFAULT_BUDGET as TRANS
 pub use work::{
     accept_cleanup_gates, accept_gate, add_node, adopt_session, apply_fit,
     build_draft_prompt as build_work_draft_prompt, build_postmortem_prompt, classify_gate,
-    drop_node, drop_work, freeze_node, mark_node_failed, mark_ready, mark_working, new_work,
-    node_autonomy, parse_draft as parse_work_draft, ready_nodes, refresh_status, resume_node,
-    retry_node, set_node_deps, summarize_work, validate_start, wants_auto_merge,
+    drop_node, drop_work, edit_node_goal, freeze_node, mark_node_failed, mark_ready, mark_working,
+    new_work, node_autonomy, parse_draft as parse_work_draft, ready_nodes, refresh_status,
+    resume_node, retry_node, set_node_deps, summarize_work, validate_start, wants_auto_merge,
     Draft as WorkDraft, Fit, Frozen, Gate, GateClass, Node, NodeKind, NodeStatus, PendingGate,
     Work, WorkSettings, WorkStatus, WorkWorkspace, MAX_LESSONS,
 };

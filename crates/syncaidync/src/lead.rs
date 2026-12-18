@@ -23,6 +23,8 @@ use crate::registry::Registry;
 use crate::store::{self, Saver};
 use crate::works::{self, Works};
 
+mod keeper;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LeadFile {
     pub version: u32,
@@ -71,6 +73,8 @@ pub struct Lead {
     cap_noted_at: std::sync::atomic::AtomicU64,
     /// Session questions already handed to the lead, by session id and the time it blocked.
     asked: std::sync::Mutex<HashSet<(String, u64)>>,
+    /// The keeper's runs, per work.
+    keeper_runs: std::sync::Mutex<keeper::Runs>,
 }
 
 impl Lead {
@@ -92,6 +96,7 @@ impl Lead {
             auto_times: std::sync::Mutex::new(Vec::new()),
             cap_noted_at: std::sync::atomic::AtomicU64::new(0),
             asked: std::sync::Mutex::new(HashSet::new()),
+            keeper_runs: std::sync::Mutex::new(keeper::Runs::default()),
         })
     }
 
@@ -706,7 +711,12 @@ impl Lead {
             .collect();
         let (id, title, message) = (s.id.clone(), s.title.clone(), paused.message.clone());
         let (work, node) = (work.to_string(), node.to_string());
+        let for_manual = paused.reason == PauseReason::Manual;
         tokio::spawn(async move {
+            // The keeper fixes the graph first, so the lead's turn sees what it did.
+            if !for_manual {
+                me.keep_stalled(&work, &node, &message).await;
+            }
             let text = pause_event(&title, &message, &manual);
             let refs = Refs {
                 work: Some(work.clone()),
@@ -722,8 +732,12 @@ impl Lead {
     }
 
     pub async fn record_work(&self, before: Option<&Work>, after: &Work) {
+        if let Some(before) = before {
+            self.wake_keeper(before, after);
+        }
         for ev in work_events(before, after) {
             let text: String = ev.text.chars().take(MAX_ENTRY_TEXT).collect();
+            let event_node = ev.refs.node.clone();
             let Ok(entry) = self
                 .add(EntryKind::Event, &text, ev.refs, false, None)
                 .await
@@ -733,13 +747,39 @@ impl Lead {
             if ev.follow_up && self.links.get().is_some() {
                 let me = self.me.clone();
                 let input = follow_up_input(&format!("{text} (work “{}”)", after.title));
+                let (work, node) = (after.id.clone(), event_node);
                 // Not inline: the caller holds the works' locks, and a turn reads works.
                 tokio::spawn(async move {
                     if let Some(me) = me.upgrade() {
+                        // The keeper fixes the graph first, so the lead's turn sees what it did.
+                        if let Some(node) = node {
+                            me.keep_stalled(&work, &node, &text).await;
+                        }
                         me.start_auto(entry, input).await;
                     }
                 });
             }
+        }
+    }
+
+    /// A node that froze wakes the keeper (a failed one wakes it with the lead's follow-up).
+    /// Not inline: the caller holds the works' locks, and the keeper changes works.
+    fn wake_keeper(&self, before: &Work, after: &Work) {
+        use syncaidync_core::NodeStatus;
+        for node in &after.nodes {
+            let Some(prev) = before.nodes.iter().find(|p| p.id == node.id) else {
+                continue;
+            };
+            if prev.status == node.status || node.status != NodeStatus::Frozen {
+                continue;
+            }
+            let me = self.me.clone();
+            let (after, id) = (after.clone(), node.id.clone());
+            tokio::spawn(async move {
+                if let Some(me) = me.upgrade() {
+                    me.keep_froze(&after, &id).await;
+                }
+            });
         }
     }
 
@@ -858,7 +898,7 @@ pub async fn board_state(reg: &Registry, works: &Works) -> LeadState {
     }
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)

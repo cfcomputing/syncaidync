@@ -32,7 +32,12 @@ fn fake_claude(dir: &Path) -> PathBuf {
              if [ \"${{1:-}}\" = \"-p\" ]; then\n\
                printf '%s %s\\n' \"$(pwd)\" \"$*\" >> \"{dir}/oneshot-runs.txt\"\n\
                case \"$*\" in *--resume*) [ -e \"{dir}/fail-resume\" ] && exit 1;; esac\n\
-               cat > /dev/null; cat \"{dir}/oneshot.json\"; exit 0\n\
+               input=$(cat)\n\
+               case \"$input $*\" in *'You are the keeper of a work'*)\n\
+                 printf '%s\\n' \"$input\" > \"{dir}/keeper-prompt.txt\"\n\
+                 [ -e \"{dir}/keeper.json\" ] && {{ cat \"{dir}/keeper.json\"; exit 0; }};;\n\
+               esac\n\
+               cat \"{dir}/oneshot.json\"; exit 0\n\
              fi\n\
              printf '%s\\n' \"$@\" > \"{dir}/args.txt\"\n\
              stty raw -echo 2>/dev/null\n\
@@ -1185,4 +1190,143 @@ async fn session_of(ctx: &Ctx, id: &str) -> Value {
     all.into_iter()
         .find(|s| s["id"] == id)
         .unwrap_or_else(|| panic!("no session {id} in {list}"))
+}
+
+#[tokio::test]
+async fn the_keeper_fixes_the_graph_when_a_node_freezes() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let fake = ctx.ts.home.join("fake");
+    let plan = json!({
+        "reply": "Tests were missing before the docs.",
+        "fixes": [
+            { "kind": "add_node", "title": "Add tests", "node_kind": "fix",
+              "goal": "Add tests for done.txt", "done_when": ["tests pass"],
+              "depends_on": ["n1"], "before": ["n3"] },
+            { "kind": "edit_node", "node": "n1", "goal": "too late" },
+            { "kind": "retry", "node": "n1" }
+        ]
+    });
+    fs::write(
+        fake.join("keeper.json"),
+        json!({ "result": plan.to_string() }).to_string(),
+    )
+    .unwrap();
+
+    let work = ctx
+        .start_work(
+            json!({ "kind": "scratch" }),
+            vec![
+                node_with("n1", &[]),
+                node_with("n2", &["n1"]),
+                node_with("n3", &["n2"]),
+            ],
+        )
+        .await;
+    let id = work["id"].as_str().unwrap().to_string();
+    let s1 = node_session(&work, "n1");
+    fs::write(ctx.workspace_of(&s1).await.join("done.txt"), "ok").unwrap();
+    ctx.turn(&s1).await;
+
+    let w = ctx
+        .wait_work(&id, "the keeper's node", |w| {
+            w["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["title"] == "Add tests")
+        })
+        .await;
+    let nodes = w["nodes"].as_array().unwrap();
+    let added = nodes.iter().find(|n| n["title"] == "Add tests").unwrap();
+    assert_eq!(added["id"], "n4");
+    assert_eq!(added["depends_on"], json!(["n1"]));
+    let n3 = nodes.iter().find(|n| n["id"] == "n3").unwrap();
+    assert_eq!(
+        n3["depends_on"],
+        json!(["n2", "n4"]),
+        "n3 now waits for the new node"
+    );
+    assert_eq!(n3["status"], "waiting");
+
+    let prompt = fs::read_to_string(fake.join("keeper-prompt.txt")).unwrap();
+    assert!(
+        prompt.contains("node n1 met its goal and froze"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("- n3 “Make done.txt” [waiting]"),
+        "{prompt}"
+    );
+
+    // The journal says what it did, and what it would not do.
+    let mut texts = Vec::new();
+    for _ in 0..100 {
+        let (_, lead) = ctx.call("GET", "/lead", None).await;
+        texts = lead["journal"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                format!(
+                    "{} {}",
+                    e["kind"].as_str().unwrap(),
+                    e["text"].as_str().unwrap()
+                )
+            })
+            .collect::<Vec<_>>();
+        if texts
+            .iter()
+            .any(|t| t.contains("Keeper did not apply a fix to"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let has = |needle: &str| texts.iter().any(|t| t.contains(needle));
+    assert!(
+        has("note Keeper: Tests were missing before the docs."),
+        "{texts:#?}"
+    );
+    assert!(
+        has("action Keeper added node “Add tests” to “"),
+        "{texts:#?}"
+    );
+    assert!(
+        has("Keeper did not apply a fix (gave node n1 of"),
+        "a started node keeps its goal: {texts:#?}"
+    );
+    assert!(
+        has("Keeper did not apply a fix to"),
+        "an unknown fix is refused: {texts:#?}"
+    );
+}
+
+#[tokio::test]
+async fn with_the_keeper_off_it_never_runs() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let fake = ctx.ts.home.join("fake");
+    let (status, _) = ctx
+        .call(
+            "PUT",
+            "/works/settings",
+            Some(json!({ "auto_accept_cleanup": false, "auto_merge_when_done": false, "keeper": false })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    let work = ctx
+        .start_work(
+            json!({ "kind": "scratch" }),
+            vec![node_with("n1", &[]), node_with("n2", &["n1"])],
+        )
+        .await;
+    let id = work["id"].as_str().unwrap().to_string();
+    let s1 = node_session(&work, "n1");
+    fs::write(ctx.workspace_of(&s1).await.join("done.txt"), "ok").unwrap();
+    ctx.turn(&s1).await;
+    ctx.wait_work(&id, "n1 frozen", |w| w["nodes"][0]["status"] == "frozen")
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!fake.join("keeper-prompt.txt").exists());
 }

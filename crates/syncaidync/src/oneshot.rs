@@ -29,6 +29,12 @@ pub enum OneshotError {
 }
 
 impl OneshotError {
+    pub fn message(self) -> String {
+        match self {
+            OneshotError::Unavailable(m) | OneshotError::BadRequest(m) => m,
+        }
+    }
+
     pub fn into_api(self) -> crate::http::error::ApiError {
         use crate::http::error::ApiError;
         use hyper::StatusCode;
