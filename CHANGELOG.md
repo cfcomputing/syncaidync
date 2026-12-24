@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The lead manages more by itself**: it stays free to answer while a new graph is drawn. It reads
+  approvals before you do, and either tells you what it would do or refuses one your notes rule
+  out; it can never approve. It accepts a cleanup gate when every command check passed and the
+  change fits the goal. Changes with no undo, and merges, stay yours. It retries a failed node at
+  most twice, then asks, and the keeper sees what was already tried.
 - **The command center is home**: the conversation with the lead sits beside one large graph, with
   your works as tabs and what needs you above it. A new graph shows itself when the lead drafts it.
   Pick a node to change it or to talk about it. **Everything** is the map. The board moved to its

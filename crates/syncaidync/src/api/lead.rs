@@ -29,6 +29,7 @@ pub async fn get(state: &AppState) -> ApiResult<Response<Body>> {
             "journal": file.journal,
             "thinking": lead.thinking(),
             "holding": lead.holding(),
+            "planning": file.planning,
             "thread": crate::lead::thread_summary(file.thread.as_ref()),
         }),
     )

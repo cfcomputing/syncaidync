@@ -1,6 +1,6 @@
 # Phase 17: Lead first
 
-**Status: agreed 2026-12-24. WO-41 to WO-43 built; WO-44 and WO-45 not started.**
+**Status: agreed 2026-12-24. WO-41 to WO-44 built; WO-45 not started.**
 
 ## Why
 
@@ -101,6 +101,17 @@ without looking for them. The board moves to `#/board`. Every path back to the b
 finish reports of running works, and gets an `accept` action limited by decision 2, checked on the
 server. The keeper and the lead share one view of what was already tried, so a step is not retried
 forever.
+
+- Approvals: the lead reads one first and advises you, or refuses it when the journal or the goal
+  rules it out. It can never approve. You get these prompts because you chose to be asked.
+- `accept` needs a cleanup gate with known paths, a met goal, and at least one command check with
+  every command check passed. The server reads all of that again when it accepts.
+- The lead retries a node at most twice by itself; your own retry starts the count again. The
+  keeper is shown the journal's last lines about the work, so it does not repeat a fix.
+- Approvals and gates use at most half of the hourly turns. Without room they are yours at once.
+
+**Not in this order.** Continuing a goal that stopped at its round, cost or time limit: those are
+your limits. Codex, Pi and Cursor approvals can be advised on, but not refused from here.
 
 ## WO-45: Retire the board
 

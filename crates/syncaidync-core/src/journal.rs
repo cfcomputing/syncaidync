@@ -366,6 +366,7 @@ mod tests {
             status,
             frozen: None,
             gate: None,
+            lead_retries: 0,
         }
     }
 

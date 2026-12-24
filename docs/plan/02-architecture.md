@@ -675,10 +675,11 @@ Work decide rules (pure):
 
 ### 7.12 Lead turn
 
-**Who hears of a block first.** When a session in a work asks a question and follow-ups are on, the
-lead holds it: the page counts and alerts it only once the lead lets go, 1.5 s after its turn or
+**Who hears of a block first.** When a session in a work asks a question or for an approval, or a node
+waits at a cleanup gate the lead may accept, and follow-ups are on, the lead holds it: the page counts and alerts it only once the lead lets go, 1.5 s after its turn or
 after 120 s at most. With follow-ups off, at the hourly cap, or after a restart it is yours at
-once. Approvals are yours at once. What the lead asks in that turn carries the session's refs, so
+once. Approvals and gates use at most half of the hourly cap. An answer or refusal from the lead
+reaches only the prompt it was shown. What the lead asks in that turn carries the session's refs, so
 its card shows it as the lead's advice.
 
 A question from the lead is open until its entry is `closed`: you answered it (`answers` names
@@ -698,7 +699,8 @@ run of the lead's agent with this prompt:
 2. Journal: every pinned entry, then the newest others up to 24 000 characters, oldest first.
    The turn's own message is not repeated here.
 3. State (JSON): works that are not dropped (newest 20) with each node's id, title, status,
-   session and whether it waits at a gate; sessions that are not archived (most recently changed
+   session, the class of its gate and how often the lead retried it, and while the work runs its
+   goal, agent, why its goal paused and its finish report; titles of graphs being drawn; sessions that are not archived (most recently changed
    40) with state, live, blocked kind, whether a goal is met, and work/node; installed agents.
 4. ABOUT, when the driver points at something: its titles and ids.
 5. The message.
@@ -721,7 +723,7 @@ the board:
 
 | Action | Allowed when | Runs |
 |---|---|---|
-| `start_work { prompt, title?, workspace? }` | prompt 1–20 000 chars | Draft graph in the given or default workspace (autonomy off). One node starts right away; more are saved as a `drafting` work that waits for Start |
+| `start_work { prompt, title?, workspace? }` | prompt 1–20 000 chars | Draft graph in the given or default workspace (autonomy off), apart from the turn, at most 3 at a time. The action entry is written when it is done. One node starts right away; more are saved as a `drafting` work that waits for Start |
 | `add_node { work, title, kind?, goal, done_when?, depends_on?, agent? }` | work drafting, running or gated, not merged; deps exist and are not dropped; agent installed | Add node (next free `nN`, 3 rounds) |
 | `edit_node { work, node, title?, kind?, goal?, done_when?, depends_on?, agent? }` | work drafting | Change the node |
 | `drop_node { work, node }` | work drafting | Remove the node |
@@ -729,7 +731,9 @@ the board:
 | `answer { session, answers }` | session live and Blocked on a question | One string per question: an option's label, or words |
 | `send { session, text }` | session live and Ready, or Blocked on a question | Type the text and submit |
 | `more { session, text }` | session live with a met goal | Keep working… |
-| `retry { work, node }` | node failed | Retry |
+| `refuse { session, text }` | session live and Blocked on an approval that can be answered from outside | Refuse it and type what to do instead |
+| `accept { work, node }` | cleanup gate with known paths; the goal is met and every command check passed (at least one), read again on the server | Accept the gate |
+| `retry { work, node }` | node failed; at most 2 times by itself since your last retry | Retry |
 | `adopt { session }` | session has no work | Make it a work (§7.13) |
 | `ask_user { question }` | non-empty | Nothing; recorded |
 | `note { text, pinned? }` | 1–4000 chars | A `note` entry |
@@ -894,7 +898,7 @@ All goal routes on a session without a goal → 404.
 | `GET /works/{id}/merge` | | `{ repo, base, branches, blocked }` for frozen worktree nodes; 422 if not `done` |
 | `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
 | `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |
-| `GET /lead` | | `{ version, settings, journal: [Entry], thinking, thread: { turns, started_at } \| null }` (journal oldest first) |
+| `GET /lead` | | `{ version, settings, journal: [Entry], thinking, holding, planning, thread: { turns, started_at } \| null }` (journal oldest first) |
 | `POST /lead/ask` | `{ text, workspace?, about?, answers? }` | 202 `{ turn }` (§7.12); 400 when a picked workspace has no path or `about` names something not on the board |
 | `POST /lead/journal` | `{ text, pinned?, refs? }` | 201 Entry (`note`) |
 | `PATCH /lead/journal/{id}` | `{ text?, pinned? }` (at least one) | Entry |
@@ -1051,7 +1055,8 @@ Base path `/agent/v1`. Bearer signal token.
 | `lead_settings` | LeadSettings |
 | `lead_thread` | `{ turns, started_at }` or null |
 | `lead_turn` | `{ turn, state }` (`thinking` or `idle`) |
-| `lead_holding` | `[{ session, since }]`: blocks the lead is dealing with (also `holding` in `GET /lead`) |
+| `lead_holding` | `[{ key, since }]`: what the lead is dealing with; `key` is a session id or `gate:<work>:<node>` (also `holding` in `GET /lead`) |
+| `lead_planning` | `[{ id, title, at }]`: graphs being drawn (also `planning` in `GET /lead`) |
 | `work_notice` | `{ id, kind, message }` — auto-merge outcome for a toast (`kind`: `ok`, `error`, or empty) |
 
 A comment line `: ping` goes out every 20 seconds. Events are fanned out through one

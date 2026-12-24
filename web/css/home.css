@@ -64,6 +64,30 @@
 .home-dot[data-glow="working"] { background: var(--ok); }
 .home-dot[data-glow="failed"] { background: var(--danger); }
 
+.home-planning {
+  flex: none;
+  overflow: hidden;
+  padding: 0.5rem 0.9rem;
+  border-bottom: var(--border-width) solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.86rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-planning::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: home-pulse 1.4s ease-in-out infinite;
+}
+.home-planning[hidden] { display: none; }
+@keyframes home-pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .home-planning::before { animation: none; } }
+
 .home-asks {
   flex: none;
   padding: 0.3rem 0.75rem;

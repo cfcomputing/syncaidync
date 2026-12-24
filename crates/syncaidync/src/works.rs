@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 use syncaidync_core::{
     accept_cleanup_gates, accept_gate, add_node, adopt_session, apply_fit, build_postmortem_prompt,
     build_work_draft_prompt, draft_work, drop_node, drop_work, edit_node, freeze_node,
-    mark_node_failed, mark_working, new_work, parse_takeaways_reply, parse_work_draft, resume_node,
-    retry_node, set_node_deps, start_draft, summarize_work, syncaidync_section,
-    takeaway_destination, wants_auto_merge, AgentId, DestCtx, Node, NodeEdit, NodeStatus, Takeaway,
-    Work, WorkSettings, WorkStatus, WorkWorkspace, WorkspaceKind, MAX_LESSONS,
+    lead_may_accept, mark_node_failed, mark_working, new_work, parse_takeaways_reply,
+    parse_work_draft, resume_node, retry_node, retry_node_by_lead, set_node_deps, start_draft,
+    summarize_work, syncaidync_section, takeaway_destination, wants_auto_merge, AgentId, DestCtx,
+    Node, NodeEdit, NodeStatus, Takeaway, Work, WorkSettings, WorkStatus, WorkWorkspace,
+    WorkspaceKind, MAX_LESSONS,
 };
 use tokio::sync::Mutex;
 
@@ -149,9 +150,14 @@ impl Works {
         };
         let changed = before.as_ref() != Some(&work);
         if changed {
+            let lead = self.lead.get().and_then(Weak::upgrade);
+            // Before the page hears of the gate, so a gate the lead takes does not alert you.
+            if let Some(lead) = &lead {
+                lead.hold_gates(before.as_ref(), &work);
+            }
             self.hub.publish("work", &work);
             self.persist().await;
-            if let Some(lead) = self.lead.get().and_then(Weak::upgrade) {
+            if let Some(lead) = lead {
                 lead.record_work(before.as_ref(), &work).await;
             }
         }
@@ -521,6 +527,42 @@ impl Works {
         Ok(work)
     }
 
+    /// Accept a cleanup gate for the lead. Checked here, against the work and the goal as they
+    /// are now, whatever the lead was shown.
+    pub async fn accept_by_lead(
+        &self,
+        id: &str,
+        node: &str,
+        reg: &Registry,
+    ) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        let goal = node_goal(&work, node, reg).await;
+        lead_may_accept(&work, node, goal.as_ref()).map_err(ApiError::unprocessable)?;
+        accept_gate(&mut work, node, now_ms()).map_err(ApiError::unprocessable)?;
+        self.store_publish(work.clone()).await;
+        Ok(work)
+    }
+
+    /// Retry for the lead by itself, which may do so only a few times per node.
+    pub async fn retry_by_lead(
+        self: &Arc<Self>,
+        id: &str,
+        node_id: &str,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        retry_node_by_lead(&mut work, node_id, now_ms()).map_err(ApiError::unprocessable)?;
+        self.spawn_and_publish(work, &reg).await
+    }
+
     pub async fn retry(
         self: &Arc<Self>,
         id: &str,
@@ -886,6 +928,16 @@ impl Works {
             self.store_publish(work).await;
         }
     }
+}
+
+/// The goal of the session that runs a node now.
+pub async fn node_goal(work: &Work, node: &str, reg: &Registry) -> Option<syncaidync_core::Goal> {
+    let session = work
+        .nodes
+        .iter()
+        .find(|n| n.id == node)
+        .and_then(|n| n.session.as_deref())?;
+    reg.get(session).await.and_then(|s| s.goal)
 }
 
 async fn spawn_node(

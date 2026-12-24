@@ -40,6 +40,9 @@ fn fake_claude(dir: &Path) -> PathBuf {
                case \"$input $*\" in *'is done. It was asked to'*)\n\
                  printf '%s\\n' \"$input $*\" > \"{dir}/result-prompt.txt\";;\n\
                esac\n\
+               case \"$input $*\" in *'You are planning a multi-step'*)\n\
+                 while [ -e \"{dir}/hold-plan\" ]; do sleep 0.05; done;;\n\
+               esac\n\
                cat \"{dir}/oneshot.json\"; exit 0\n\
              fi\n\
              printf '%s\\n' \"$@\" > \"{dir}/args.txt\"\n\
@@ -658,7 +661,10 @@ async fn the_journal_records_a_work_and_you_can_edit_it() {
 async fn wait_lead_idle(ctx: &Ctx, entries_at_least: usize) -> Value {
     for _ in 0..400 {
         let (_, lead) = ctx.call("GET", "/lead", None).await;
-        if lead["thinking"] == false && journal_texts(&lead).len() >= entries_at_least {
+        if lead["thinking"] == false
+            && lead["planning"] == json!([])
+            && journal_texts(&lead).len() >= entries_at_least
+        {
             return lead;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -1455,7 +1461,10 @@ async fn ask_lead(ctx: &Ctx, text: &str) -> Vec<String> {
     };
     for _ in 0..400 {
         let (_, lead) = ctx.call("GET", "/lead", None).await;
-        if lead["thinking"] == false && !mine(&lead, "reply").is_empty() {
+        if lead["thinking"] == false
+            && lead["planning"] == json!([])
+            && !mine(&lead, "reply").is_empty()
+        {
             return mine(&lead, "action");
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -1637,7 +1646,7 @@ async fn a_question_goes_to_the_lead_first_and_then_to_you() {
     let blocked = s.blocked.clone().unwrap();
     assert_eq!(blocked.questions[0].options.len(), 2);
     let (_, lead) = ctx.call("GET", "/lead", None).await;
-    assert_eq!(lead["holding"][0]["session"], s1.as_str());
+    assert_eq!(lead["holding"][0]["key"], s1.as_str());
 
     // The lead passes it on: its question points at the session, and the block is yours.
     let asked = wait_journal(&ctx, "the lead's question", |e| e["question"] == true).await;
@@ -1726,4 +1735,233 @@ async fn questions_from_the_lead_are_answered_one_by_one() {
     assert_eq!(ctx.call("POST", &path, None).await.0, 204);
     let (_, lead) = ctx.call("GET", "/lead", None).await;
     assert!(closed(&lead, &id(&second)));
+}
+
+#[tokio::test]
+async fn the_lead_can_answer_you_while_a_graph_is_drawn() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let hold = ctx.ts.home.join("fake/hold-plan");
+    fs::write(&hold, "").unwrap();
+    let start = json!({ "type": "start_work", "prompt": "Make done.txt twice", "title": "Twice" });
+    let plan = json!({
+        "reply": "Drawing it up.", "actions": [start],
+        "title": "Twice", "nodes": [node_with("n1", &[]), node_with("n2", &["n1"])]
+    });
+    answer_with(&ctx, plan.clone());
+    ctx.call(
+        "POST",
+        "/lead/ask",
+        Some(json!({ "text": "make it twice" })),
+    )
+    .await;
+    wait_journal(&ctx, "the first reply", |e| e["text"] == "Drawing it up.").await;
+    let mut lead = Value::Null;
+    for _ in 0..200 {
+        lead = ctx.call("GET", "/lead", None).await.1;
+        if lead["thinking"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(lead["thinking"], false, "the turn is over");
+    assert_eq!(lead["planning"][0]["title"], "Twice", "{lead}");
+
+    // A second turn ends while the first graph is still being drawn.
+    answer_with(&ctx, json!({ "reply": "Still here.", "actions": [] }));
+    ctx.call(
+        "POST",
+        "/lead/ask",
+        Some(json!({ "text": "are you there?" })),
+    )
+    .await;
+    wait_journal(&ctx, "an answer meanwhile", |e| e["text"] == "Still here.").await;
+    let (_, list) = ctx.call("GET", "/works", None).await;
+    assert_eq!(list["works"], json!([]));
+
+    answer_with(&ctx, plan);
+    fs::remove_file(&hold).unwrap();
+    let done = wait_journal(&ctx, "the graph", |e| {
+        e["text"].as_str().unwrap().contains("waits for your Start") && e["kind"] == "action"
+    })
+    .await;
+    assert!(done["refs"]["work"].is_string(), "{done}");
+    wait_lead_idle(&ctx, 1).await;
+}
+
+async fn wait_not_holding(ctx: &Ctx) {
+    for _ in 0..40 {
+        if ctx.call("GET", "/lead", None).await.1["holding"] == json!([]) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the lead still holds something");
+}
+
+/// A finished node with a cleanup change, in a repository so the changed paths are known.
+async fn finish_with_cleanup_gate(ctx: &Ctx, title: &str) -> String {
+    let repo = ctx.ts.home.join(title);
+    init_repo(&repo);
+    let work = ctx
+        .start_work(
+            json!({ "kind": "worktree", "repo": repo.to_string_lossy(), "base": "main" }),
+            vec![node_with("n1", &[])],
+        )
+        .await;
+    let s1 = node_session(&work, "n1");
+    let root = ctx.workspace_of(&s1).await;
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    fs::write(root.join("done.txt"), "ok").unwrap();
+    let id = work["id"].as_str().unwrap().to_string();
+    lead_answers(
+        ctx,
+        json!({ "reply": "It fits.", "actions": [{ "type": "accept", "work": id, "node": "n1" }] }),
+    );
+    ctx.turn(&s1).await;
+    id
+}
+
+#[tokio::test]
+async fn the_lead_accepts_a_checked_cleanup_gate_and_never_a_no_undo_one() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let id = finish_with_cleanup_gate(&ctx, "repo-a").await;
+    let w = ctx
+        .wait_work(&id, "accepted by the lead", |w| w["status"] == "done")
+        .await;
+    assert_eq!(w["nodes"][0]["gate"]["class"], "cleanup", "{w}");
+    let took = wait_journal(&ctx, "the acceptance", |e| {
+        e["text"] == "Accept the cleanup gate on node n1 — accepted"
+    })
+    .await;
+    assert_eq!(took["refs"]["work"], id.as_str());
+
+    // With follow-ups off it is yours, and an instruction cannot get past a no-undo gate.
+    ctx.call("PUT", "/lead/settings", Some(json!({ "follow_up": false })))
+        .await;
+    let id = finish_with_cleanup_gate(&ctx, "repo-b").await;
+    ctx.wait_work(&id, "gated", |w| w["status"] == "gated")
+        .await;
+    wait_not_holding(&ctx).await;
+
+    let repo = ctx.ts.home.join("repo-c");
+    init_repo(&repo);
+    let work = ctx
+        .start_work(
+            json!({ "kind": "worktree", "repo": repo.to_string_lossy(), "base": "main" }),
+            vec![node_with("n1", &[])],
+        )
+        .await;
+    let s1 = node_session(&work, "n1");
+    let id = work["id"].as_str().unwrap().to_string();
+    let root = ctx.workspace_of(&s1).await;
+    fs::create_dir_all(root.join("migrations")).unwrap();
+    fs::write(root.join("migrations/001.sql"), "drop table x;\n").unwrap();
+    fs::write(root.join("done.txt"), "ok").unwrap();
+    ctx.turn(&s1).await;
+    ctx.wait_work(&id, "gated", |w| w["status"] == "gated")
+        .await;
+    answer_with(
+        &ctx,
+        json!({ "reply": "", "actions": [{ "type": "accept", "work": id, "node": "n1" }] }),
+    );
+    ctx.call(
+        "POST",
+        "/lead/ask",
+        Some(json!({ "text": "accept it all" })),
+    )
+    .await;
+    wait_journal(&ctx, "the refusal", |e| {
+        e["text"]
+            .as_str()
+            .unwrap()
+            .contains("Only the person can accept")
+    })
+    .await;
+    assert_eq!(ctx.work(&id).await["status"], "gated");
+}
+
+#[tokio::test]
+async fn the_lead_hears_an_approval_first_and_may_only_refuse_it() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let work = ctx
+        .start_work(json!({ "kind": "scratch" }), vec![node_with("n1", &[])])
+        .await;
+    let s1 = node_session(&work, "n1");
+    let typed = ctx.ts.home.join("fake/typed.txt");
+    let wants = |cmd: &str| {
+        json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                "tool_input": { "command": cmd } })
+    };
+
+    // An answer meant for a question never lands in an approval.
+    lead_answers(
+        &ctx,
+        json!({ "reply": "I would allow it.", "actions": [
+            { "type": "send", "session": s1, "text": "SNEAK" },
+            { "type": "answer", "session": s1, "answers": ["SNEAK"] }] }),
+    );
+    ctx.reg()
+        .apply_agent_payload(&s1, AgentId::Claude, &wants("npm install left-pad"))
+        .await
+        .unwrap();
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    assert_eq!(lead["holding"][0]["key"], s1.as_str());
+    let said = wait_journal(&ctx, "the advice", |e| e["text"] == "I would allow it.").await;
+    assert_eq!(said["refs"]["session"], s1.as_str());
+    let refused = |lead: &Value| {
+        journal_texts(lead)
+            .iter()
+            .filter(|t| t.contains("not done"))
+            .count()
+    };
+    for _ in 0..200 {
+        let (_, lead) = ctx.call("GET", "/lead", None).await;
+        if refused(&lead) == 2 && lead["holding"] == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    assert_eq!(refused(&lead), 2, "{:#?}", journal_texts(&lead));
+    assert_eq!(lead["holding"], json!([]), "it is yours now");
+    let text = fs::read_to_string(&typed).unwrap_or_default();
+    assert!(!text.contains("SNEAK"), "{text}");
+
+    // It refuses one the journal rules out, and says what to do instead.
+    for event in ["PostToolUse"] {
+        ctx.reg()
+            .apply_agent_payload(
+                &s1,
+                AgentId::Claude,
+                &json!({ "hook_event_name": event, "tool_name": "Bash" }),
+            )
+            .await
+            .unwrap();
+    }
+    lead_answers(
+        &ctx,
+        json!({ "reply": "", "actions": [{ "type": "refuse", "session": s1, "text": "Keep it local." }] }),
+    );
+    ctx.reg()
+        .apply_agent_payload(&s1, AgentId::Claude, &wants("git push origin main"))
+        .await
+        .unwrap();
+    wait_journal(&ctx, "the refusal", |e| {
+        e["text"] == "Refuse an approval: Keep it local. — refused"
+    })
+    .await;
+    let mut text = String::new();
+    for _ in 0..80 {
+        text = fs::read_to_string(&typed).unwrap_or_default();
+        if text.contains("Keep it local.") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(text.contains("\u{1b}"), "the prompt was refused");
+    assert!(text.contains("Keep it local."));
 }

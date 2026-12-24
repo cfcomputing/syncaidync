@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use syncaidync_core::{
-    action_summary, build_lead_next_prompt, build_lead_prompt, check_draft_rights,
-    clean_entry_text, describe_workspace, edit_entry, entries_since, follow_up_input,
-    node_from_action, parse_lead_reply, pause_event, pause_input, question_input, select_journal,
-    take_auto_turn, trim_journal, validate_lead_action, work_events, AgentId, BlockedKind, Entry,
-    EntryKind, GoalStatus, LeadAction, LeadSettings, LeadState, LeadThread, LeadTurnWorkspace,
-    Node, NodeBrief, NodeEdit, Refs, Session, SessionBrief, State, Work, WorkBrief, WorkStatus,
-    WorkWorkspace, JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT, MAX_THREAD_TURNS,
+    action_summary, approval_input, build_lead_next_prompt, build_lead_prompt, check_draft_rights,
+    clean_entry_text, describe_workspace, edit_entry, entries_since, follow_up_input, gate_input,
+    lead_may_accept, new_cleanup_gates, node_from_action, parse_lead_reply, pause_event,
+    pause_input, question_input, select_journal, take_approval_turn, take_auto_turn, trim_journal,
+    validate_lead_action, work_events, AgentId, BlockedKind, Entry, EntryKind, GoalStatus,
+    LeadAction, LeadSettings, LeadState, LeadThread, LeadTurnWorkspace, Node, NodeBrief, NodeEdit,
+    Refs, Session, SessionBrief, State, Work, WorkBrief, WorkStatus, WorkWorkspace, JOURNAL_BUDGET,
+    MAX_ENTRIES, MAX_ENTRY_TEXT, MAX_PLANNING, MAX_THREAD_TURNS,
 };
 use tokio::sync::Mutex;
 
@@ -26,8 +27,9 @@ use crate::works::{self, Works};
 
 mod keeper;
 
-/// 2: questions are closed one by one.
-const FILE_VERSION: u32 = 2;
+/// 2: questions are closed one by one. 3: the lead refuses and accepts, so its conversation
+/// starts over to learn the new rules.
+const FILE_VERSION: u32 = 3;
 
 /// The longest you wait to hear of a block the lead took, even when its turn hangs.
 const HOLD_LIMIT: Duration = Duration::from_secs(120);
@@ -45,12 +47,36 @@ pub struct LeadFile {
     /// The lead's ongoing conversation with its agent, when its agent can keep one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<LeadThread>,
+    /// New works whose graph is being drawn. What is left here after a restart never finished.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planning: Vec<Planning>,
+}
+
+/// A new work whose graph is being drawn, apart from the lead's turns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Planning {
+    pub id: String,
+    pub title: String,
+    pub at: u64,
+}
+
+/// What a turn the lead takes by itself is for, which decides when there is room for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Auto {
+    /// Something went wrong or an agent asks.
+    FollowUp,
+    /// You asked to hear this: runs with follow-ups paused too.
+    Result,
+    /// An approval or a gate, which you can settle yourself: takes at most half of the hour's
+    /// turns, and is yours at once when there is no room.
+    Yours,
 }
 
 impl Default for LeadFile {
     fn default() -> Self {
         Self {
             version: FILE_VERSION,
+            planning: Vec::new(),
             settings: LeadSettings::default(),
             journal: Vec::new(),
             thread: None,
@@ -100,8 +126,28 @@ impl Lead {
             _ => LeadFile::default(),
         };
         if file.version < FILE_VERSION {
-            syncaidync_core::journal::close_answered(&mut file.journal);
+            if file.version < 2 {
+                syncaidync_core::journal::close_answered(&mut file.journal);
+            }
+            file.thread = None;
             file.version = FILE_VERSION;
+        }
+        for p in std::mem::take(&mut file.planning) {
+            file.journal.push(Entry {
+                id: uuid_v4(),
+                at: now_ms(),
+                kind: EntryKind::Event,
+                text: format!(
+                    "“{}” was still being drawn when SyncAiDync closed. Ask for it again.",
+                    p.title
+                ),
+                refs: Refs::default(),
+                pinned: false,
+                edited_at: None,
+                turn: None,
+                question: false,
+                closed: false,
+            });
         }
         Arc::new_cyclic(|me| Self {
             inner: Mutex::new(file),
@@ -135,20 +181,21 @@ impl Lead {
     /// allows. `trigger` is the entry that caused it; it joins the turn.
     async fn start_auto(&self, trigger: Entry, input: String) {
         let about = trigger.refs.clone();
-        self.start_auto_about(trigger, input, about, false).await;
+        self.start_auto_about(trigger, input, about, Auto::FollowUp)
+            .await;
     }
 
-    /// An automatic turn about `about` (its reply links there). `always` runs it with
-    /// follow-ups paused, for what you asked to hear: a finished work's result.
+    /// An automatic turn about `about` (its reply links there). `why` decides
+    /// whether there is room for it.
     async fn start_auto_about(
         &self,
         trigger: Entry,
         input: String,
         about: Refs,
-        always: bool,
+        why: Auto,
     ) -> bool {
         let settings = self.inner.lock().await.settings.clone();
-        if !settings.follow_up && !always {
+        if !settings.follow_up && why != Auto::Result {
             return false;
         }
         let (Some(me), Some((reg, works))) = (self.me.upgrade(), self.links()) else {
@@ -157,8 +204,15 @@ impl Lead {
         let now = now_ms();
         let allowed = {
             let mut times = self.auto_times.lock().unwrap_or_else(|e| e.into_inner());
-            take_auto_turn(&mut times, now, settings.max_auto_turns_per_hour)
+            let cap = settings.max_auto_turns_per_hour;
+            match why {
+                Auto::Yours => take_approval_turn(&mut times, now, cap),
+                _ => take_auto_turn(&mut times, now, cap),
+            }
         };
+        if !allowed && why == Auto::Yours {
+            return false;
+        }
         if !allowed {
             use std::sync::atomic::Ordering;
             let last = self.cap_noted_at.load(Ordering::Relaxed);
@@ -211,8 +265,8 @@ impl Lead {
         Box::pin(async move { self.run_turn(&turn, &input, &asked, reg, works).await })
     }
 
-    /// A session changed. When a session in a work stops to ask a question, or its goal stops
-    /// and waits for you, the lead hears it.
+    /// A session changed. When a session in a work stops to ask a question or for an approval,
+    /// or its goal stops and waits for you, the lead hears it.
     pub fn session_changed(&self, s: &Session) {
         self.note_block(s);
         let (Some(work), Some(node)) = (s.work.clone(), s.node.clone()) else {
@@ -222,7 +276,12 @@ impl Lead {
         let Some(blocked) = s.blocked.as_ref() else {
             return;
         };
-        if s.state != State::Blocked || blocked.kind != BlockedKind::Question || !s.live {
+        let approval = match blocked.kind {
+            BlockedKind::Question => false,
+            BlockedKind::Approval => true,
+            BlockedKind::Startup => return,
+        };
+        if s.state != State::Blocked || !s.live {
             return;
         }
         {
@@ -242,10 +301,13 @@ impl Lead {
         }
         let (id, title, message) = (s.id.clone(), s.title.clone(), blocked.message.clone());
         let options = syncaidync_core::ask::questions_text(&blocked.questions);
+        let request = blocked.request.clone();
         // Run apart from the caller: it may hold the registry's or the works' locks.
         tokio::spawn(async move {
             let short: String = message.trim().chars().take(240).collect();
-            let text = if short.is_empty() {
+            let text = if approval {
+                format!("Session “{title}” asks for approval: {short}")
+            } else if short.is_empty() {
                 format!("Session “{title}” stopped to ask a question.")
             } else {
                 format!("Session “{title}” asks: {short}")
@@ -259,20 +321,80 @@ impl Lead {
                 me.release(&id, since);
                 return;
             };
-            let asked = if options.is_empty() { message } else { options };
-            let input = question_input(&id, &title, &work, &node, &asked);
+            let (input, why) = if approval {
+                let refusable = !request.is_empty();
+                let asked = if refusable { request } else { message };
+                let input = approval_input(&id, &title, &work, &node, &asked, refusable);
+                (input, Auto::Yours)
+            } else {
+                let asked = if options.is_empty() { message } else { options };
+                let input = question_input(&id, &title, &work, &node, &asked);
+                (input, Auto::FollowUp)
+            };
             let about = entry.refs.clone();
-            if !me.start_auto_about(entry, input, about, false).await {
+            if !me.start_auto_about(entry, input, about, why).await {
                 me.release(&id, since);
             }
         });
     }
 
-    /// The blocks the lead is dealing with, for the page.
+    /// Take the cleanup gates that just came up, so you hear of them only when the lead passes
+    /// them on.
+    pub fn hold_gates(&self, before: Option<&Work>, after: &Work) {
+        // One that was accepted is settled.
+        for g in before.map_or(&[][..], |b| &b.gates) {
+            if !after.gates.iter().any(|x| x.node == g.node && x.at == g.at) {
+                self.release(&gate_key(&after.id, &g.node), g.at);
+            }
+        }
+        let follows = self.inner.try_lock().map_or(true, |g| g.settings.follow_up);
+        if !follows || self.links.get().is_none() {
+            return;
+        }
+        for g in new_cleanup_gates(before, after) {
+            self.hold(&gate_key(&after.id, &g.node), g.at);
+        }
+    }
+
+    /// Look at a cleanup gate, when the lead may accept it; otherwise it is yours at once.
+    async fn look_at_gate(&self, trigger: Entry, work: Work, node: &str) {
+        let Some(at) = work.gates.iter().find(|g| g.node == node).map(|g| g.at) else {
+            return;
+        };
+        let taken = match self.links() {
+            None => false,
+            Some((reg, _)) => {
+                let goal = works::node_goal(&work, node, &reg).await;
+                let may = lead_may_accept(&work, node, goal.as_ref()).is_ok();
+                match (may, goal, work.nodes.iter().find(|n| n.id == node)) {
+                    (true, Some(goal), Some(n)) => {
+                        let checks: Vec<String> = goal
+                            .checks
+                            .iter()
+                            .filter(|c| c.is_command())
+                            .map(|c| c.title.clone())
+                            .collect();
+                        let paths = n.gate.as_ref().map_or(&[][..], |g| &g.paths);
+                        let input =
+                            gate_input(&work.id, node, &n.title, &n.goal.text, paths, &checks);
+                        let about = trigger.refs.clone();
+                        self.start_auto_about(trigger, input, about, Auto::Yours)
+                            .await
+                    }
+                    _ => false,
+                }
+            }
+        };
+        if !taken {
+            self.release(&gate_key(&work.id, node), at);
+        }
+    }
+
+    /// The blocks and gates the lead is dealing with, for the page.
     pub fn holding(&self) -> serde_json::Value {
         let g = self.holding.lock().unwrap_or_else(|e| e.into_inner());
         g.iter()
-            .map(|(id, since)| serde_json::json!({ "session": id, "since": since }))
+            .map(|(id, since)| serde_json::json!({ "key": id, "since": since }))
             .collect()
     }
 
@@ -305,22 +427,26 @@ impl Lead {
 
     /// Release what a finished turn was about, once an answered agent had time to move on.
     fn release_after_turn(&self, about: &Refs) {
-        let Some(id) = about.session.clone() else {
-            return;
-        };
-        let since = {
-            let g = self.holding.lock().unwrap_or_else(|e| e.into_inner());
-            g.get(&id).copied()
-        };
-        let (Some(since), me) = (since, self.me.clone()) else {
-            return;
-        };
-        tokio::spawn(async move {
-            tokio::time::sleep(HOLD_SETTLE).await;
-            if let Some(me) = me.upgrade() {
-                me.release(&id, since);
-            }
-        });
+        let gate = about
+            .work
+            .as_deref()
+            .zip(about.node.as_deref())
+            .map(|(w, n)| gate_key(w, n));
+        for id in about.session.clone().into_iter().chain(gate) {
+            let since = {
+                let g = self.holding.lock().unwrap_or_else(|e| e.into_inner());
+                g.get(&id).copied()
+            };
+            let (Some(since), me) = (since, self.me.clone()) else {
+                continue;
+            };
+            tokio::spawn(async move {
+                tokio::time::sleep(HOLD_SETTLE).await;
+                if let Some(me) = me.upgrade() {
+                    me.release(&id, since);
+                }
+            });
+        }
     }
 
     /// When a session moves on from a block, the lead lets go of it and what the lead asked
@@ -548,6 +674,7 @@ impl Lead {
         self.set_thinking(true, turn);
         let settings = self.inner.lock().await.settings.clone();
         let mut state = board_state(&reg, &works).await;
+        state.planning = self.planning().await.into_iter().map(|p| p.title).collect();
         let journal = self.inner.lock().await.journal.clone();
         // The message itself goes in NOW, not twice.
         let earlier: Vec<Entry> = journal
@@ -619,14 +746,37 @@ impl Lead {
                     let (outcome, refs) = match allowed {
                         Err(why) => (Err(why), Refs::default()),
                         Ok(()) => {
-                            if matches!(action, LeadAction::StartWork { .. }) {
+                            if let LeadAction::StartWork { workspace: ws, .. } = action {
                                 started += 1;
+                                let ws = workspace.resolve(ws.as_ref());
+                                match self
+                                    .plan_work(action, turn, &settings, ws, &reg, &works)
+                                    .await
+                                {
+                                    Ok(title) => {
+                                        state.planning.push(title);
+                                        continue;
+                                    }
+                                    Err(why) => {
+                                        let line = action_summary(action, Err(&why));
+                                        let _ = self
+                                            .add(
+                                                EntryKind::Action,
+                                                &line,
+                                                asked.about.clone(),
+                                                false,
+                                                at.clone(),
+                                            )
+                                            .await;
+                                        continue;
+                                    }
+                                }
                             }
                             let ctx = TurnCtx {
                                 id: turn,
                                 settings: &settings,
-                                workspace,
                                 state: &state,
+                                from_person: asked.from_person,
                             };
                             self.carry_out(action, ctx, &reg, &works).await
                         }
@@ -641,7 +791,7 @@ impl Lead {
                                 | LeadAction::StartDraft { .. }
                         )
                     {
-                        state.works = works_brief(&works).await;
+                        state.works = works_brief(&works, &reg.list().await).await;
                     }
                     // A note writes itself; everything else gets a line saying what happened.
                     if matches!(action, LeadAction::Note { .. }) && outcome.is_ok() {
@@ -669,6 +819,80 @@ impl Lead {
         self.release_after_turn(&asked.about);
     }
 
+    /// New works whose graph is being drawn now.
+    pub async fn planning(&self) -> Vec<Planning> {
+        self.inner.lock().await.planning.clone()
+    }
+
+    /// Draw a new work's graph apart from the turn, so the lead can answer you and the agents
+    /// meanwhile. What came of it is written down as part of the turn that asked for it.
+    async fn plan_work(
+        &self,
+        action: &LeadAction,
+        turn: &str,
+        settings: &LeadSettings,
+        ws: WorkWorkspace,
+        reg: &Arc<Registry>,
+        works: &Arc<Works>,
+    ) -> Result<String, String> {
+        let (LeadAction::StartWork { prompt, title, .. }, Some(me)) = (action, self.me.upgrade())
+        else {
+            return Err("That is not a new work.".into());
+        };
+        let title = title.clone().filter(|t| !t.trim().is_empty());
+        let name: String = title
+            .as_deref()
+            .unwrap_or(prompt)
+            .trim()
+            .chars()
+            .take(120)
+            .collect();
+        let id = uuid_v4();
+        {
+            let mut g = self.inner.lock().await;
+            if g.planning.len() >= MAX_PLANNING {
+                return Err(format!(
+                    "{MAX_PLANNING} graphs are being drawn already. Try again when one is ready."
+                ));
+            }
+            g.planning.push(Planning {
+                id: id.clone(),
+                title: name.clone(),
+                at: now_ms(),
+            });
+            self.hub.publish("lead_planning", &g.planning);
+            self.save(&g).await;
+        }
+        let (agent, model) = (settings.agent, settings.model.clone());
+        let (action, turn, prompt) = (action.clone(), turn.to_string(), prompt.clone());
+        let (reg, works) = (reg.clone(), works.clone());
+        // Boxed for the same reason as `turn_task`.
+        let draw: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
+            Box::pin(async move {
+                let (outcome, refs) = draw_work(
+                    agent,
+                    model.as_deref(),
+                    &prompt,
+                    title.as_deref(),
+                    ws,
+                    reg,
+                    &works,
+                )
+                .await;
+                let line = action_summary(&action, outcome.as_deref().map_err(String::as_str));
+                let line: String = line.chars().take(MAX_ENTRY_TEXT).collect();
+                let _ = me
+                    .add(EntryKind::Action, &line, refs, false, Some(turn))
+                    .await;
+                let mut g = me.inner.lock().await;
+                g.planning.retain(|p| p.id != id);
+                me.hub.publish("lead_planning", &g.planning);
+                me.save(&g).await;
+            });
+        tokio::spawn(draw);
+        Ok(name)
+    }
+
     /// Run one checked action through the same code the board uses.
     async fn carry_out(
         &self,
@@ -680,90 +904,14 @@ impl Lead {
         let TurnCtx {
             id: turn,
             settings,
-            workspace: where_to,
             state,
+            from_person,
         } = ctx;
         let err = |e: ApiError| e.message;
         match action {
-            LeadAction::StartWork {
-                prompt,
-                title,
-                workspace,
-            } => {
-                let ws = where_to.resolve(workspace.as_ref());
-                let place = describe_workspace(&ws);
-                let installed = works::installed_agents();
-                let draft = match works
-                    .draft(
-                        settings.agent,
-                        settings.model.as_deref(),
-                        prompt,
-                        &works::workspace_to_create(&ws),
-                        &installed,
-                    )
-                    .await
-                {
-                    Ok(d) => d,
-                    Err(e) => return (Err(err(e)), Refs::default()),
-                };
-                let nodes: Vec<Node> = match serde_json::from_value(draft["nodes"].clone()) {
-                    Ok(n) => n,
-                    Err(_) => {
-                        return (
-                            Err("The drafted graph was not usable.".into()),
-                            Refs::default(),
-                        )
-                    }
-                };
-                let title = title
-                    .clone()
-                    .filter(|t| !t.trim().is_empty())
-                    .or_else(|| draft["title"].as_str().map(str::to_string))
-                    .unwrap_or_else(|| prompt.chars().take(80).collect());
-                if nodes.len() > 1 {
-                    return match works
-                        .save_draft(title.trim().to_string(), prompt.clone(), ws, nodes)
-                        .await
-                    {
-                        Ok(w) => (
-                            Ok(format!(
-                                "drafted “{}” with {} nodes in {place}; it waits for your Start",
-                                w.title,
-                                w.nodes.len(),
-                            )),
-                            Refs {
-                                work: Some(w.id),
-                                ..Refs::default()
-                            },
-                        ),
-                        Err(e) => (Err(err(e)), Refs::default()),
-                    };
-                }
-                match works
-                    .start(
-                        title.trim().to_string(),
-                        prompt.clone(),
-                        false,
-                        ws,
-                        nodes,
-                        reg.clone(),
-                    )
-                    .await
-                {
-                    Ok(w) => (
-                        Ok(format!(
-                            "started “{}” with {} node{} in {place}",
-                            w.title,
-                            w.nodes.len(),
-                            if w.nodes.len() == 1 { "" } else { "s" }
-                        )),
-                        Refs {
-                            work: Some(w.id),
-                            ..Refs::default()
-                        },
-                    ),
-                    Err(e) => (Err(err(e)), Refs::default()),
-                }
+            // Drawn apart from the turn, see `plan_work`.
+            LeadAction::StartWork { .. } => {
+                (Err("It is drawn on its own.".into()), Refs::default())
             }
             LeadAction::AddNode {
                 work,
@@ -856,8 +1004,12 @@ impl Lead {
                 let Some(s) = reg.get(session).await else {
                     return (Err("No session with that id.".into()), refs);
                 };
-                let Some(b) = s.blocked else {
-                    return (Err("It is no longer asking.".into()), refs);
+                let shown = shown_block(state, session);
+                let Some(b) = s
+                    .blocked
+                    .filter(|b| shown == Some((s.state_since, block_text(b))))
+                else {
+                    return (Err("It is no longer asking that.".into()), refs);
                 };
                 let done = if b.questions.is_empty() {
                     reg.send(session, answers.join("\n").trim(), true).await
@@ -869,6 +1021,23 @@ impl Lead {
                 match done {
                     Ok(()) => (Ok("sent".into()), refs),
                     Err(e) => (Err(e.into_api().message), refs),
+                }
+            }
+            LeadAction::Refuse { session, text } => {
+                let refs = session_refs(state, session);
+                let Some((since, request)) = shown_block(state, session) else {
+                    return (Err("No session with that id.".into()), refs);
+                };
+                let reply = crate::registry::Reply::Deny(text.clone());
+                match reg.answer(session, since, request, reply).await {
+                    Ok(()) => (Ok("refused".into()), refs),
+                    Err(e) => (Err(e.into_api().message), refs),
+                }
+            }
+            LeadAction::Accept { work, node } => {
+                match works.accept_by_lead(work, node, reg).await {
+                    Ok(_) => (Ok("accepted".into()), node_refs(work, node)),
+                    Err(e) => (Err(err(e)), node_refs(work, node)),
                 }
             }
             LeadAction::More { session, text } => {
@@ -886,7 +1055,13 @@ impl Lead {
                     node: Some(node.clone()),
                     session: None,
                 };
-                match works.retry(work, node, reg.clone()).await {
+                // Your word is not one of the lead's own few tries.
+                let again = if from_person {
+                    works.retry(work, node, reg.clone()).await
+                } else {
+                    works.retry_by_lead(work, node, reg.clone()).await
+                };
+                match again {
                     Ok(_) => (Ok("started again".into()), refs),
                     Err(e) => (Err(err(e)), refs),
                 }
@@ -1047,6 +1222,23 @@ impl Lead {
             else {
                 continue;
             };
+            // The gate's own line, not the one saying the node froze.
+            let gate = event_node.clone().filter(|n| {
+                text.starts_with("Gate on")
+                    && new_cleanup_gates(before, after)
+                        .iter()
+                        .any(|g| &g.node == n)
+            });
+            if let (Some(node), true) = (gate, self.links.get().is_some()) {
+                let (me, work) = (self.me.clone(), after.clone());
+                // Not inline: the caller holds the works' locks, and a turn reads works.
+                tokio::spawn(async move {
+                    if let Some(me) = me.upgrade() {
+                        me.look_at_gate(entry, work, &node).await;
+                    }
+                });
+                continue;
+            }
             let became_done = before.is_some_and(|b| b.status != WorkStatus::Done)
                 && after.status == WorkStatus::Done
                 && says_done;
@@ -1108,7 +1300,8 @@ impl Lead {
             node: None,
             session: None,
         };
-        self.start_auto_about(trigger, input, about, true).await;
+        self.start_auto_about(trigger, input, about, Auto::Result)
+            .await;
     }
 
     /// A node that froze wakes the keeper (a failed one wakes it with the lead's follow-up).
@@ -1178,12 +1371,118 @@ impl Lead {
     }
 }
 
+/// Draw a graph for `prompt` and save it: one node starts right away, more wait for your Start.
+async fn draw_work(
+    agent: AgentId,
+    model: Option<&str>,
+    prompt: &str,
+    title: Option<&str>,
+    ws: WorkWorkspace,
+    reg: Arc<Registry>,
+    works: &Arc<Works>,
+) -> (Result<String, String>, Refs) {
+    let err = |e: ApiError| e.message;
+    let place = describe_workspace(&ws);
+    let installed = works::installed_agents();
+    let draft = match works
+        .draft(
+            agent,
+            model,
+            prompt,
+            &works::workspace_to_create(&ws),
+            &installed,
+        )
+        .await
+    {
+        Ok(d) => d,
+        Err(e) => return (Err(err(e)), Refs::default()),
+    };
+    let nodes: Vec<Node> = match serde_json::from_value(draft["nodes"].clone()) {
+        Ok(n) => n,
+        Err(_) => {
+            return (
+                Err("The drafted graph was not usable.".into()),
+                Refs::default(),
+            )
+        }
+    };
+    let title = title
+        .map(str::to_string)
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| draft["title"].as_str().map(str::to_string))
+        .unwrap_or_else(|| prompt.chars().take(80).collect());
+    if nodes.len() > 1 {
+        return match works
+            .save_draft(title.trim().to_string(), prompt.to_string(), ws, nodes)
+            .await
+        {
+            Ok(w) => (
+                Ok(format!(
+                    "drafted “{}” with {} nodes in {place}; it waits for your Start",
+                    w.title,
+                    w.nodes.len(),
+                )),
+                Refs {
+                    work: Some(w.id),
+                    ..Refs::default()
+                },
+            ),
+            Err(e) => (Err(err(e)), Refs::default()),
+        };
+    }
+    match works
+        .start(
+            title.trim().to_string(),
+            prompt.to_string(),
+            false,
+            ws,
+            nodes,
+            reg,
+        )
+        .await
+    {
+        Ok(w) => (
+            Ok(format!(
+                "started “{}” with {} node{} in {place}",
+                w.title,
+                w.nodes.len(),
+                if w.nodes.len() == 1 { "" } else { "s" }
+            )),
+            Refs {
+                work: Some(w.id),
+                ..Refs::default()
+            },
+        ),
+        Err(e) => (Err(err(e)), Refs::default()),
+    }
+}
+
 fn node_refs(work: &str, node: &str) -> Refs {
     Refs {
         work: Some(work.to_string()),
         node: Some(node.to_string()),
         session: None,
     }
+}
+
+/// How a gate the lead holds is named among the blocks it holds.
+fn gate_key(work: &str, node: &str) -> String {
+    format!("gate:{work}:{node}")
+}
+
+/// All a block shows: the whole approval when it is known, else its message.
+fn block_text(b: &syncaidync_core::Blocked) -> &str {
+    if b.request.is_empty() {
+        &b.message
+    } else {
+        &b.request
+    }
+}
+
+/// The block the lead was shown for a session: since when, and what it said.
+fn shown_block<'a>(state: &'a LeadState, id: &str) -> Option<(u64, &'a str)> {
+    let s = state.sessions.iter().find(|s| s.id == id)?;
+    Some((s.since, &s.prompt))
 }
 
 fn session_refs(state: &LeadState, id: &str) -> Refs {
@@ -1198,8 +1497,8 @@ fn session_refs(state: &LeadState, id: &str) -> Refs {
 /// What the lead is shown about the board: works that are not dropped (newest first, at most
 /// 20) and sessions that are not archived (most recently changed first, at most 40).
 pub async fn board_state(reg: &Registry, works: &Works) -> LeadState {
-    let works = works_brief(works).await;
     let mut sessions = reg.list().await;
+    let works = works_brief(works, &sessions).await;
     sessions.retain(|s| !s.archived);
     sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
     sessions.truncate(40);
@@ -1211,6 +1510,13 @@ pub async fn board_state(reg: &Registry, works: &Works) -> LeadState {
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_string))
             }),
+            since: s.state_since,
+            refusable: s.blocked.as_ref().is_some_and(|b| !b.request.is_empty()),
+            prompt: s
+                .blocked
+                .as_ref()
+                .map(|b| block_text(b).to_string())
+                .unwrap_or_default(),
             goal_met: s.goal.as_ref().map(|g| g.status == GoalStatus::Met),
             id: s.id,
             title: s.title,
@@ -1227,11 +1533,18 @@ pub async fn board_state(reg: &Registry, works: &Works) -> LeadState {
             .into_iter()
             .filter(|a| *a != AgentId::Shell)
             .collect(),
+        planning: Vec::new(),
     }
 }
 
-/// The works part of what the lead is shown.
-async fn works_brief(works: &Works) -> Vec<WorkBrief> {
+/// The works part of what the lead is shown: goals while a work is drafted or running, and why
+/// a running node stopped or what it reported.
+async fn works_brief(works: &Works, sessions: &[Session]) -> Vec<WorkBrief> {
+    let cut = |s: &str, max: usize| -> String { s.trim().chars().take(max).collect() };
+    let goal_of = |n: &Node| {
+        let id = n.session.as_deref()?;
+        sessions.iter().find(|s| s.id == id)?.goal.as_ref()
+    };
     let mut all_works = works.list().await;
     all_works.retain(|w| w.status != WorkStatus::Dropped);
     all_works.truncate(20);
@@ -1239,7 +1552,7 @@ async fn works_brief(works: &Works) -> Vec<WorkBrief> {
         .into_iter()
         .map(|w| {
             let drafting = w.status == WorkStatus::Drafting;
-            let gated: Vec<String> = w.gates.iter().map(|g| g.node.clone()).collect();
+            let running = matches!(w.status, WorkStatus::Running | WorkStatus::Gated);
             WorkBrief {
                 merged: w.merged_at.is_some(),
                 nodes: w
@@ -1250,10 +1563,24 @@ async fn works_brief(works: &Works) -> Vec<WorkBrief> {
                         title: n.title.clone(),
                         status: n.status,
                         session: n.session.clone(),
-                        gate: gated.contains(&n.id),
+                        gate: w.gates.iter().find(|g| g.node == n.id).map(|g| g.class),
+                        retried: Some(n.lead_retries).filter(|r| *r > 0),
+                        paused: goal_of(n)
+                            .filter(|g| running && g.status == GoalStatus::Paused)
+                            .and_then(|g| g.paused.as_ref())
+                            .map(|p| cut(&p.message, 240)),
+                        report: goal_of(n)
+                            .filter(|_| running)
+                            .and_then(|g| g.report.as_ref())
+                            .map(|r| cut(&r.summary, 400))
+                            .filter(|r| !r.is_empty()),
                         depends_on: n.depends_on.clone(),
-                        goal: drafting.then(|| n.goal.text.clone()),
-                        agent: drafting.then_some(n.fit.agent),
+                        goal: if drafting {
+                            Some(n.goal.text.clone())
+                        } else {
+                            running.then(|| cut(&n.goal.text, 200))
+                        },
+                        agent: (drafting || running).then_some(n.fit.agent),
                         done_when: if drafting {
                             n.goal.criteria.iter().map(|c| c.text.clone()).collect()
                         } else {
@@ -1291,6 +1618,6 @@ struct TurnAsk {
 struct TurnCtx<'a> {
     id: &'a str,
     settings: &'a LeadSettings,
-    workspace: LeadTurnWorkspace<'a>,
     state: &'a LeadState,
+    from_person: bool,
 }

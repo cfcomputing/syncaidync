@@ -47,13 +47,13 @@ pub use journal::{
 };
 pub use json_extract::extract_json;
 pub use lead::{
-    action_summary, build_next_turn_prompt as build_lead_next_prompt,
+    action_summary, approval_input, build_next_turn_prompt as build_lead_next_prompt,
     build_turn_prompt as build_lead_prompt, check_chosen_workspace, check_draft_rights,
-    describe_about, describe_workspace, entries_since, follow_up_input, node_from_action,
-    parse_reply as parse_lead_reply, pause_event, pause_input, question_input, result_input,
-    select_journal, take_auto_turn, validate_action as validate_lead_action, LeadAction, LeadReply,
-    LeadState, NodeBrief, SessionBrief, TurnWorkspace as LeadTurnWorkspace, WorkBrief,
-    JOURNAL_BUDGET,
+    describe_about, describe_workspace, entries_since, follow_up_input, gate_input,
+    node_from_action, parse_reply as parse_lead_reply, pause_event, pause_input, question_input,
+    result_input, select_journal, take_approval_turn, take_auto_turn,
+    validate_action as validate_lead_action, LeadAction, LeadReply, LeadState, NodeBrief,
+    SessionBrief, TurnWorkspace as LeadTurnWorkspace, WorkBrief, JOURNAL_BUDGET, MAX_PLANNING,
 };
 pub use model::{
     default_title, mark_ended, mark_launching, mark_startup_blocked, push_tool, set_title, Blocked,
@@ -78,10 +78,11 @@ pub use transcript::{condense_claude, condense_terminal, DEFAULT_BUDGET as TRANS
 pub use work::{
     accept_cleanup_gates, accept_gate, add_node, adopt_session, apply_fit,
     build_draft_prompt as build_work_draft_prompt, build_postmortem_prompt, classify_gate,
-    draft_work, drop_node, drop_work, edit_node, edit_node_goal, freeze_node, mark_node_failed,
-    mark_ready, mark_working, new_work, node_autonomy, node_prompt,
-    parse_draft as parse_work_draft, ready_nodes, refresh_status, resume_node, retry_node,
-    set_node_deps, start_draft, summarize_work, validate_start, wants_auto_merge, DoneNote,
-    Draft as WorkDraft, Fit, Frozen, Gate, GateClass, Node, NodeEdit, NodeKind, NodeStatus,
-    PendingGate, Work, WorkSettings, WorkStatus, WorkWorkspace, MAX_LESSONS,
+    draft_work, drop_node, drop_work, edit_node, edit_node_goal, freeze_node, lead_may_accept,
+    mark_node_failed, mark_ready, mark_working, new_cleanup_gates, new_work, node_autonomy,
+    node_prompt, parse_draft as parse_work_draft, ready_nodes, refresh_status, resume_node,
+    retry_node, retry_node_by_lead, set_node_deps, start_draft, summarize_work, validate_start,
+    wants_auto_merge, DoneNote, Draft as WorkDraft, Fit, Frozen, Gate, GateClass, Node, NodeEdit,
+    NodeKind, NodeStatus, PendingGate, Work, WorkSettings, WorkStatus, WorkWorkspace,
+    MAX_LEAD_RETRIES, MAX_LESSONS,
 };

@@ -14,7 +14,9 @@ export const store = {
   journal: new Map(),
   /** Bumped whenever the journal changes, so views can skip repaints. */
   journalRev: 0,
-  /** Blocks the lead is dealing with: session id to when the block began. */
+  /** New works whose graph is being drawn: `{ id, title, at }`. */
+  planning: [],
+  /** What the lead is dealing with: a session id or `gate:<work>:<node>`, to when it began. */
   holding: new Map(),
   /** True once the lead was asked for, even when that failed. */
   leadLoaded: false,
@@ -37,7 +39,11 @@ let source = null;
 let started = false;
 
 function holdingMap(list) {
-  return new Map((Array.isArray(list) ? list : []).filter((h) => h?.session).map((h) => [h.session, h.since]));
+  return new Map((Array.isArray(list) ? list : []).filter((h) => h?.key).map((h) => [h.key, h.since]));
+}
+
+function planningList(list) {
+  return (Array.isArray(list) ? list : []).filter((p) => p?.id);
 }
 
 function emit() {
@@ -96,6 +102,9 @@ function applyEvent(type, data) {
     case "lead_holding":
       store.holding = holdingMap(data);
       break;
+    case "lead_planning":
+      store.planning = planningList(data);
+      break;
     case "lead_thread":
       store.leadThread = leadThread(data);
       break;
@@ -146,6 +155,7 @@ function connect() {
     "lead_turn",
     "lead_thread",
     "lead_holding",
+    "lead_planning",
   ]) {
     source.addEventListener(type, (ev) => {
       try {
@@ -168,6 +178,7 @@ function loadLead() {
       store.journalRev++;
       store.leadSettings = lead?.settings || null;
       store.holding = holdingMap(lead?.holding);
+      store.planning = planningList(lead?.planning);
       store.leadThinking = !!lead?.thinking;
       if (store.leadThinking && !store.leadThinkingSince) store.leadThinkingSince = Date.now();
       store.leadThread = leadThread(lead?.thread);

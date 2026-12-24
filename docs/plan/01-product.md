@@ -226,8 +226,10 @@ Type into the box at the top and press **Ask the lead** (⌘↩) to talk to the 
 keeps the text as a note instead. While the lead works, "The lead is thinking…" shows. Its turn
 appears as one card: your message, its reply, then each thing it did and whether it worked.
 The lead can start a work, add a node to a running work, answer a session that is waiting,
-ask a met goal to keep working, retry a failed node, ask you a question, or write a note. It
-cannot accept gates, merge, or drop work.
+ask a met goal to keep working, retry a failed node, refuse an approval, accept a checked cleanup
+gate, ask you a question, or write a note. It cannot approve anything, accept a gate with no undo,
+merge, or drop work. A new work's graph is drawn apart from its turn, so it can answer you
+meanwhile; the command center says what is being drawn.
 
 ### 2.6 Ask the lead
 
@@ -244,7 +246,9 @@ say what you want; the lead routes it. The dialog shows:
 
 With follow-ups on, the lead takes a turn without you when a node fails, a node's agent stops
 to ask a question, or a node's goal stops and waits for you (most often: the agent finished and
-only checks you tick are left). It may retry, add a node, answer the agent, or ask you. In the
+only checks you tick are left). It may retry (twice per node), add a node, answer the agent, or ask you. It also looks first at
+an approval, to advise you or refuse it, and at a cleanup gate whose command checks passed, to
+accept it when what changed fits the goal. You hear of these only when the lead passes them on. In the
 work view such a node reads "Needs your check" on the graph, and its detail lists the checks to
 tick; ticking the last one freezes the node and starts the next. The event and what
 the lead did show as one card in the Journal. **Settings → Lead** picks the lead's agent and

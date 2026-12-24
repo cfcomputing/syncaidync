@@ -33,6 +33,7 @@ export class DyncHome extends DyncElement {
           aria-label="Resize the conversation" title="Drag to resize; double-click resets"></div>
         <div class="home-stage">
           <div class="home-tabs" role="group" aria-label="Works" data-tabs></div>
+          <div class="home-planning" data-planning role="status" hidden></div>
           <div class="home-asks" data-asks aria-label="Needs you" role="region" hidden></div>
           <div class="home-view" data-view-host></div>
         </div>
@@ -78,6 +79,16 @@ export class DyncHome extends DyncElement {
     this.#paintView();
     this.#paintTabs();
     this.#paintAsks(asks);
+    this.#paintPlanning();
+  }
+
+  /** Graphs on their way, before there is a work to show. */
+  #paintPlanning() {
+    const host = this.querySelector("[data-planning]");
+    const names = store.planning.map((p) => `“${p.title}”`).join(", ");
+    const text = names ? `The lead is drawing a graph for ${names}` : "";
+    host.hidden = !text;
+    if (host.textContent !== text) host.textContent = text;
   }
 
   #paintView() {

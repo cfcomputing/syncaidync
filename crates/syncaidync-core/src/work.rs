@@ -188,7 +188,17 @@ pub struct Node {
     pub frozen: Option<Frozen>,
     #[serde(default)]
     pub gate: Option<Gate>,
+    /// Times the lead started this node again by itself since you last did.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lead_retries: u32,
 }
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Times the lead may start a failed node again before it has to come to you.
+pub const MAX_LEAD_RETRIES: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Work {
@@ -346,6 +356,7 @@ pub fn parse_draft(text: &str) -> Result<Draft, String> {
             status: NodeStatus::Waiting,
             frozen: None,
             gate: None,
+            lead_retries: 0,
         });
     }
     if nodes.is_empty() {
@@ -1018,6 +1029,73 @@ pub fn wants_auto_merge(work: &Work, settings: &WorkSettings) -> bool {
         && matches!(work.workspace, WorkWorkspace::Worktree { .. })
 }
 
+/// Whether the lead may accept the gate on `node_id` for you: a cleanup gate, with known paths,
+/// on a node whose goal is met and whose command checks all passed in their last run.
+pub fn lead_may_accept(
+    work: &Work,
+    node_id: &str,
+    goal: Option<&crate::goal::Goal>,
+) -> Result<(), String> {
+    let gate = work
+        .gates
+        .iter()
+        .find(|g| g.node == node_id)
+        .ok_or("That node has no gate.")?;
+    if gate.class != GateClass::Cleanup {
+        return Err("Only the person can accept a change that has no undo.".into());
+    }
+    if gate.paths.is_empty() {
+        return Err("What it changed is not known, so the person has to look.".into());
+    }
+    let goal = goal
+        .filter(|g| g.status == crate::goal::GoalStatus::Met)
+        .ok_or("Its goal is not met by its checks.")?;
+    let mut commands = goal.checks.iter().filter(|c| c.is_command()).peekable();
+    if commands.peek().is_none() {
+        return Err("No command checked it, so the person has to look.".into());
+    }
+    let passed = |c: &crate::goal::Check| {
+        c.last
+            .as_ref()
+            .is_some_and(|r| r.passed && !r.skipped && !r.tampered && !r.timed_out)
+    };
+    match commands.find(|c| !passed(c)) {
+        Some(c) => Err(format!("Its check “{}” has not passed.", c.title)),
+        None => Ok(()),
+    }
+}
+
+/// Cleanup gates in `after` that were not waiting in `before`.
+pub fn new_cleanup_gates<'a>(before: Option<&Work>, after: &'a Work) -> Vec<&'a PendingGate> {
+    after
+        .gates
+        .iter()
+        .filter(|g| g.class == GateClass::Cleanup && !g.paths.is_empty())
+        .filter(|g| {
+            !before.is_some_and(|b| b.gates.iter().any(|x| x.node == g.node && x.at == g.at))
+        })
+        .collect()
+}
+
+/// Put a failed node back for the lead, which may do so only a few times by itself.
+pub fn retry_node_by_lead(work: &mut Work, node_id: &str, at: u64) -> Result<(), String> {
+    let tried = work
+        .nodes
+        .iter()
+        .find(|n| n.id == node_id)
+        .map_or(0, |n| n.lead_retries);
+    if tried >= MAX_LEAD_RETRIES {
+        return Err(format!(
+            "It already failed after {tried} retries. Ask the person."
+        ));
+    }
+    retry_node(work, node_id, at)?;
+    if let Some(n) = work.nodes.iter_mut().find(|n| n.id == node_id) {
+        n.lead_retries = tried + 1;
+    }
+    Ok(())
+}
+
 /// Put a failed (or stuck ready-without-session) node back so it can be spawned again.
 pub fn retry_node(work: &mut Work, node_id: &str, at: u64) -> Result<(), String> {
     let node = work
@@ -1033,6 +1111,7 @@ pub fn retry_node(work: &mut Work, node_id: &str, at: u64) -> Result<(), String>
     node.session = None;
     node.frozen = None;
     node.gate = None;
+    node.lead_retries = 0;
     work.gates.retain(|g| g.node != node_id);
     work.updated_at = at;
     mark_ready(work);
@@ -1734,6 +1813,7 @@ pub fn adopt_session(id: String, session: &crate::model::Session, at: u64) -> Re
         },
         frozen: None,
         gate: None,
+        lead_retries: 0,
     };
     let prompt = session
         .prompt
@@ -1801,6 +1881,7 @@ mod tests {
             status: NodeStatus::Waiting,
             frozen: None,
             gate: None,
+            lead_retries: 0,
         }
     }
 
@@ -2027,6 +2108,96 @@ mod tests {
         drop_work(&mut work, 2);
         assert_eq!(work.status, WorkStatus::Dropped);
         assert_eq!(work.nodes[0].status, NodeStatus::Dropped);
+    }
+
+    #[test]
+    fn the_lead_accepts_only_checked_cleanup_gates() {
+        use crate::goal::{Goal, GoalStatus};
+        let gated = |paths: Option<Vec<String>>| {
+            let nodes = vec![node("n1", NodeKind::Fix, &[], AgentId::Claude)];
+            let mut w = new_work(
+                "w1".into(),
+                "T".into(),
+                "do the thing".into(),
+                false,
+                WorkWorkspace::Scratch,
+                nodes,
+                1,
+            )
+            .unwrap();
+            freeze_node(&mut w, "n1", "f".into(), paths, 2).unwrap();
+            w
+        };
+        let goal = |checks: serde_json::Value, status: GoalStatus| -> Goal {
+            let mut g: Goal = serde_json::from_value(serde_json::json!({
+                "text": "t", "criteria": [{ "id": "k1", "text": "t" }], "checks": checks,
+                "limits": { "rounds": 3 }, "status": "met", "started_at": 1
+            }))
+            .unwrap();
+            g.status = status;
+            g
+        };
+        let check = |last: serde_json::Value| {
+            serde_json::json!([{ "id": "c1", "criterion": "k1", "title": "Tests",
+                "kind": "command", "command": "true", "last": last }])
+        };
+        let ran = |passed: bool, tampered: bool| {
+            check(serde_json::json!({ "passed": passed, "tampered": tampered,
+                "duration_ms": 1, "at": 1 }))
+        };
+        let cleanup = gated(Some(vec!["src/main.rs".into()]));
+        let good = goal(ran(true, false), GoalStatus::Met);
+        assert_eq!(lead_may_accept(&cleanup, "n1", Some(&good)), Ok(()));
+        let manual = serde_json::json!([{ "id": "c1", "criterion": "k1", "title": "Look",
+            "kind": "manual", "done": true }]);
+        for g in [
+            None,
+            Some(goal(ran(false, false), GoalStatus::Met)),
+            Some(goal(ran(true, true), GoalStatus::Met)),
+            Some(goal(check(serde_json::Value::Null), GoalStatus::Met)),
+            Some(goal(manual, GoalStatus::Met)),
+            Some(goal(serde_json::json!([]), GoalStatus::Met)),
+            Some(goal(ran(true, false), GoalStatus::Working)),
+        ] {
+            assert!(lead_may_accept(&cleanup, "n1", g.as_ref()).is_err());
+        }
+        let no_undo = gated(Some(vec!["migrations/1.sql".into()]));
+        assert!(lead_may_accept(&no_undo, "n1", Some(&good)).is_err());
+        let unknown = gated(None);
+        assert!(lead_may_accept(&unknown, "n1", Some(&good)).is_err());
+        assert!(lead_may_accept(&cleanup, "n2", Some(&good)).is_err());
+
+        assert_eq!(new_cleanup_gates(None, &cleanup).len(), 1);
+        assert!(new_cleanup_gates(Some(&cleanup), &cleanup).is_empty());
+        assert!(new_cleanup_gates(None, &no_undo).is_empty());
+        assert!(new_cleanup_gates(None, &unknown).is_empty());
+    }
+
+    #[test]
+    fn the_lead_retries_a_node_a_few_times_then_it_is_yours() {
+        let nodes = vec![node("n1", NodeKind::Fix, &[], AgentId::Claude)];
+        let mut work = new_work(
+            "w1".into(),
+            "T".into(),
+            "do the thing".into(),
+            false,
+            WorkWorkspace::Scratch,
+            nodes,
+            1,
+        )
+        .unwrap();
+        for _ in 0..MAX_LEAD_RETRIES {
+            mark_node_failed(&mut work, "n1", 2);
+            retry_node_by_lead(&mut work, "n1", 3).unwrap();
+        }
+        mark_node_failed(&mut work, "n1", 4);
+        assert!(retry_node_by_lead(&mut work, "n1", 5).is_err());
+        assert_eq!(work.nodes[0].status, NodeStatus::Failed);
+        retry_node(&mut work, "n1", 6).unwrap();
+        assert_eq!(
+            work.nodes[0].lead_retries, 0,
+            "your retry gives it a new start"
+        );
     }
 
     #[test]

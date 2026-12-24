@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use syncaidync_core::keeper::{build_prompt, fix_summary, parse_plan, worth_a_look, Trigger};
+use syncaidync_core::keeper::{
+    build_prompt, fix_summary, parse_plan, so_far, worth_a_look, Trigger,
+};
 use syncaidync_core::{strip_ansi, EntryKind, Refs, Work};
 
 use super::Lead;
@@ -119,7 +121,8 @@ impl Lead {
         trigger: &Trigger,
     ) {
         let settings = self.inner.lock().await.settings.clone();
-        let prompt = build_prompt(work, trigger);
+        let done = so_far(&self.inner.lock().await.journal, &work.id);
+        let prompt = build_prompt(work, trigger, &done);
         let refs = Refs {
             work: Some(work.id.clone()),
             node: Some(trigger.node().to_string()),

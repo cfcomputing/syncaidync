@@ -51,3 +51,12 @@ test("answers need every question, and words replace a single pick", () => {
     { choices: [0], text: "Huge" },
   ]);
 });
+
+test("a gate the lead looks at is not yours until it lets go", () => {
+  const work = { id: "w", title: "W", status: "gated", nodes: [{ id: "n1", title: "One", status: "frozen" }],
+    gates: [{ node: "n1", class: "cleanup", at: 7 }] };
+  const gates = (holding) => openAsks({ works: [work], holding }).filter((a) => a.kind === "gate").length;
+  assert.equal(gates(new Map([["gate:w:n1", 7]])), 0);
+  assert.equal(gates(new Map([["gate:w:n1", 3]])), 1, "an earlier gate on the same node");
+  assert.equal(gates(new Map()), 1);
+});

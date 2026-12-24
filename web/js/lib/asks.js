@@ -13,6 +13,12 @@ export function isHeld(session, holding) {
   return session?.state === "blocked" && holding?.get?.(session.id) === session.state_since;
 }
 
+/** True while the lead looks at a gate it may accept. */
+export function isGateHeld(work, gate, holding) {
+  const since = holding?.get?.(`gate:${work?.id}:${gate?.node}`);
+  return since !== undefined && since === gate?.at;
+}
+
 /** Sessions in Your move that ask nothing: ready for a look. */
 export function readySessions(sessions) {
   return queueSessions(sessions).filter((s) => s.state === "ready");
@@ -76,6 +82,7 @@ export function openAsks({ sessions, works, journal, holding } = {}) {
   }
   for (const w of gatedWorks(works)) {
     for (const g of w.gates || []) {
+      if (isGateHeld(w, g, holding)) continue;
       const n = (w.nodes || []).find((x) => x.id === g.node);
       out.push({
         key: `g:${w.id}:${g.node}:${g.at || 0}`,
