@@ -134,10 +134,7 @@ function taskHtml(task, open) {
  * The log is the journal, oldest at the top; the prompt sits under it. Enter sends,
  * Shift+Enter starts a new line, and the up and down arrows walk through what you said before.
  * It can point at a session, a node or a work: messages still go to the lead, with its ids.
- * With the `docked` attribute it can fold down to its prompt line.
- * Docked, it can also be resized from its top-right corner.
- * Fires `driver-go` when a link in it is followed, and `driver-fold` when it folds, opens or is
- * resized.
+ * Fires `driver-go` when a link in it is followed.
  */
 export class DyncDriver extends DyncElement {
   #paintedKey = "";
@@ -162,11 +159,8 @@ export class DyncDriver extends DyncElement {
   #openTasks = new Set();
 
   mount() {
-    const docked = this.hasAttribute("docked");
     this.render(
-      html`<section class="driver" aria-label="Driver" data-folded="${docked && prefs.get("driver-folded", false) ? "true" : "false"}">
-        ${docked ? html`<span class="driver-grip" data-grip role="separator" tabindex="0" aria-orientation="vertical"
-          aria-label="Resize the driver" title="Drag to resize. Arrow keys work too; double-click resets."></span>` : ""}
+      html`<section class="driver" aria-label="Driver">
         <header class="driver-head">
           <span class="driver-who"><span class="driver-dot" aria-hidden="true"></span>lead</span>
           <span class="driver-state" data-state role="status"></span>
@@ -182,7 +176,6 @@ export class DyncDriver extends DyncElement {
             <button type="button" class="ghost sm driver-follow" data-follow aria-pressed="true"
               title="When on, the lead takes a turn by itself when a node fails or a node's agent asks a question">Follow-ups on</button>
             <a href="#/journal" class="ghost sm driver-link" data-go>Journal</a>
-            ${docked ? html`<button type="button" class="ghost sm driver-fold" data-fold aria-expanded="true" title="Fold the driver">▾</button>` : ""}
           </span>
         </header>
         <div class="driver-log" data-log role="log" aria-label="Conversation with the lead" tabindex="0"></div>
@@ -281,7 +274,6 @@ export class DyncDriver extends DyncElement {
         this.#day = this.#day === start ? null : start;
         return void this.#paintHistory();
       }
-      if (ev.target.closest("[data-fold]")) return void this.#setFolded(!this.#folded());
       if (ev.target.closest("[data-new-thread]")) return void this.#newThread();
       const reuse = ev.target.closest("[data-reuse]");
       if (reuse) {
@@ -304,13 +296,12 @@ export class DyncDriver extends DyncElement {
     });
     this.cleanup(store.subscribe(() => this.#paint()));
     this.cleanup(() => clearInterval(this.#timer));
-    if (docked) this.#mountGrip();
     this.#fillWhere();
     this.#paint(true);
   }
 
   /**
-   * Put the caret in the prompt, unfolding the driver first.
+   * Put the caret in the prompt.
    * @param {{ text?: string, about?: object | null }} [opts] text to start the message with,
    *   when the prompt is empty; what to point at, when given
    */
@@ -318,7 +309,6 @@ export class DyncDriver extends DyncElement {
     const box = this.querySelector("textarea");
     if (!box) return;
     if ("about" in opts) this.pointAt(opts.about);
-    if (this.#folded()) this.#setFolded(false);
     if (opts.text && !box.value.trim()) {
       box.value = opts.text;
       this.#fit();
@@ -354,95 +344,6 @@ export class DyncDriver extends DyncElement {
       "aria-label",
       label ? `Message for the lead about ${name}` : "Message for the lead",
     );
-  }
-
-  // ---- folding (docked only) ----
-
-  #folded() {
-    return this.querySelector(".driver")?.dataset.folded === "true";
-  }
-
-  #setFolded(on) {
-    const box = this.querySelector(".driver");
-    if (!box || !this.hasAttribute("docked")) return;
-    box.dataset.folded = on ? "true" : "false";
-    const btn = this.querySelector("[data-fold]");
-    btn.setAttribute("aria-expanded", on ? "false" : "true");
-    btn.textContent = on ? "▴" : "▾";
-    btn.title = on ? "Open the driver" : "Fold the driver";
-    prefs.set("driver-folded", on);
-    if (!on) this.#toBottom();
-    this.dispatchEvent(new CustomEvent("driver-fold", { bubbles: true, detail: { folded: on } }));
-  }
-
-  // ---- resizing (docked only) ----
-
-  #mountGrip() {
-    const grip = this.querySelector("[data-grip]");
-    if (!grip) return;
-    this.#applySize(prefs.get("driver-size", null));
-    let start = null;
-    this.on(grip, "pointerdown", (ev) => {
-      if (ev.button !== 0) return;
-      ev.preventDefault();
-      grip.setPointerCapture(ev.pointerId);
-      const r = this.getBoundingClientRect();
-      start = { x: ev.clientX, y: ev.clientY, w: r.width, h: r.height };
-      this.dataset.resizing = "true";
-    });
-    this.on(grip, "pointermove", (ev) => {
-      if (!start) return;
-      // The driver is anchored bottom-left, so the grip on its top-right corner grows it
-      // right and up.
-      this.#applySize({ w: start.w + ev.clientX - start.x, h: start.h - (ev.clientY - start.y) });
-    });
-    const end = () => {
-      if (!start) return;
-      start = null;
-      delete this.dataset.resizing;
-      this.#saveSize();
-    };
-    this.on(grip, "pointerup", end);
-    this.on(grip, "pointercancel", end);
-    this.on(grip, "dblclick", () => {
-      this.#applySize(null);
-      prefs.set("driver-size", null);
-      this.#resized();
-    });
-    this.on(grip, "keydown", (ev) => {
-      const step = ev.shiftKey ? 64 : 16;
-      const d = { ArrowRight: [step, 0], ArrowLeft: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[ev.key];
-      if (!d) return;
-      ev.preventDefault();
-      const r = this.getBoundingClientRect();
-      this.#applySize({ w: r.width + d[0], h: r.height + d[1] });
-      this.#saveSize();
-    });
-    this.on(window, "resize", () => this.#applySize(prefs.get("driver-size", null)));
-  }
-
-  /** Set the docked size, kept inside the window; null goes back to the stylesheet's size. */
-  #applySize(size) {
-    if (!size) {
-      this.style.width = "";
-      this.style.height = "";
-      return;
-    }
-    const maxW = Math.max(320, window.innerWidth - 32);
-    const maxH = Math.max(200, window.innerHeight - 120);
-    this.style.width = `${Math.round(Math.min(maxW, Math.max(320, size.w)))}px`;
-    this.style.height = `${Math.round(Math.min(maxH, Math.max(200, size.h)))}px`;
-    if (!this.#folded()) this.#toBottom();
-  }
-
-  #saveSize() {
-    const r = this.getBoundingClientRect();
-    prefs.set("driver-size", { w: Math.round(r.width), h: Math.round(r.height) });
-    this.#resized();
-  }
-
-  #resized() {
-    this.dispatchEvent(new CustomEvent("driver-fold", { bubbles: true, detail: { folded: this.#folded() } }));
   }
 
   // ---- the prompt ----
@@ -698,7 +599,6 @@ export class DyncDriver extends DyncElement {
     }
     this.querySelector("[data-log]").hidden = this.#view !== "now";
     this.querySelector("[data-history]").hidden = this.#view !== "history";
-    if (this.#folded()) this.#setFolded(false);
     if (this.#view === "history") this.#paintHistory();
     else this.#paint(true);
   }

@@ -2,7 +2,6 @@ import { DyncElement, html, escapeText } from "../lib/element.js";
 import { store } from "../lib/store.js";
 import * as route from "../lib/route.js";
 import { openAsk } from "./dync-ask.js";
-import "./dync-driver.js";
 import { startDraft } from "./dync-work-group.js";
 import {
   RING,
@@ -34,7 +33,7 @@ function reducedMotion() {
 }
 
 /**
- * The command center: the lead at the core, works as arms with their nodes clustered at the
+ * The map of everything: the lead at the core, works as arms with their nodes clustered at the
  * ends, finished works on a dim outer ring, plain sessions orbiting close in. Click a cluster to
  * dive in, double-click or press Enter to open what is selected, Esc to back out.
  */
@@ -64,7 +63,7 @@ export class DyncCenter extends DyncElement {
           aria-label="Command center map. Arrow keys move between works, nodes and sessions; Enter opens; Escape backs out; slash goes to the driver."
           aria-describedby="center-help"></canvas>
         <div class="center-hud">
-          <p class="center-title">Command center</p>
+          <p class="center-title">Everything</p>
           <p class="center-counts" data-counts aria-live="polite"></p>
           <p class="center-help muted sm" id="center-help">Click a cluster to dive in · double-click or Enter opens · Esc backs out · / talks to the lead</p>
         </div>
@@ -73,7 +72,6 @@ export class DyncCenter extends DyncElement {
         <div class="center-tools">
           <button type="button" class="ghost sm" data-fit title="Show everything (0)">Show all</button>
         </div>
-        <dync-driver class="center-driver" docked></dync-driver>
         <nav class="center-list" aria-label="Everything on the map" data-list></nav>
       </section>`,
     );
@@ -102,11 +100,9 @@ export class DyncCenter extends DyncElement {
       if (it) this.#open(it);
     });
     this.on(canvas, "keydown", (ev) => this.#onKey(ev));
-    this.on(this, "driver-fold", () => {
-      if (this.#focusWork) this.#fitWork(this.#focusWork);
-      else if (!this.#selected) this.#fitAll();
-    });
     this.on(this, "click", (ev) => {
+      const link = ev.target.closest('[data-list] a[href^="#/w/"]');
+      if (link && !this.#leaveFor(decodeURIComponent(link.hash.slice(4)))) return void ev.preventDefault();
       if (ev.target.closest("[data-fit]")) return void this.#backOut(true);
       const open = ev.target.closest("[data-open]");
       if (open) {
@@ -117,7 +113,7 @@ export class DyncCenter extends DyncElement {
       const start = ev.target.closest("[data-start-work]");
       if (start) return void startDraft(start.dataset.startWork, start);
       const openWork = ev.target.closest("[data-open-work]");
-      if (openWork) route.go({ name: "work", id: openWork.dataset.openWork });
+      if (openWork && this.#leaveFor(openWork.dataset.openWork)) route.go({ name: "work", id: openWork.dataset.openWork });
     });
 
     this.#relayout();
@@ -162,30 +158,21 @@ export class DyncCenter extends DyncElement {
     if (!this.#size.w) return;
     const items = this.#layout.items;
     const box = boundsOf(items.length > 1 ? items : [{ x: 0, y: 0, r: RING.works }], 80);
-    this.#aim(this.#fitBeside(box, 1.4), jump);
+    this.#aim(this.#fitBox(box, 1.4), jump);
     this.#fitted = true;
   }
 
-  /**
-   * Fit a box into the part of the map the docked driver leaves free, so nothing hides under
-   * it. On a narrow screen the driver floats over the map and the whole width is used.
-   */
-  #fitBeside(box, maxZoom) {
-    const { w, h } = this.#size;
-    const term = this.querySelector(".center-driver .driver");
-    const map = this.querySelector(".center")?.getBoundingClientRect();
-    let left = 0;
-    if (term && map && term.dataset.folded !== "true" && w > 960) {
-      left = Math.max(0, term.getBoundingClientRect().right - map.left + 16);
-    }
-    const cam = fitCamera(box, w - left, h, maxZoom);
-    return { ...cam, x: cam.x - left / 2 / cam.zoom };
+  #fitBox(box, maxZoom) {
+    // Leave the heading's height free at the top.
+    const top = Math.min(96, this.#size.h / 4);
+    const cam = fitCamera(box, this.#size.w, this.#size.h - top, maxZoom);
+    return { ...cam, y: cam.y - top / 2 / cam.zoom };
   }
 
   #fitWork(workId) {
     const cluster = workCluster(this.#layout.items, workId);
     if (!cluster.length) return;
-    this.#aim(this.#fitBeside(boundsOf(cluster, 90), 2.4));
+    this.#aim(this.#fitBox(boundsOf(cluster, 90), 2.4));
   }
 
   #aim(cam, jump = false) {
@@ -323,7 +310,7 @@ export class DyncCenter extends DyncElement {
     this.#selected = id;
     const it = id ? this.#byId.get(id) : null;
     // The driver points at what is selected; its messages still go through the lead.
-    this.querySelector("dync-driver")?.pointAt?.(it?.about || null);
+    this.closest("dync-home")?.querySelector("dync-driver")?.pointAt(it?.about || null);
     if (move && it) {
       if ((it.kind === "work" || it.kind === "node") && it.work) {
         if (this.#focusWork !== it.work || it.kind === "work") this.#fitWork(it.work);
@@ -339,7 +326,14 @@ export class DyncCenter extends DyncElement {
 
   #open(it) {
     if (it.kind === "core") return void openAsk();
+    // The command center shows the graph beside the conversation instead of leaving it.
+    if (it.href?.startsWith("#/w/") && !this.#leaveFor(it.work || it.about?.work)) return;
     if (it.href) location.hash = it.href;
+  }
+
+  /** Tell whoever holds the map that a work should open; false when they show it themselves. */
+  #leaveFor(work) {
+    return this.dispatchEvent(new CustomEvent("center-open-work", { bubbles: true, cancelable: true, detail: { work } }));
   }
 
   #setHover(it, ev) {
@@ -407,7 +401,7 @@ export class DyncCenter extends DyncElement {
       ? `<ul>${items
           .map(
             (it) =>
-              `<li><a href="${escapeText(it.href || "#/center")}">${escapeText(KIND_WORDS[it.kind])}: ${escapeText(it.label)} (${escapeText(it.detail)})</a></li>`,
+              `<li><a href="${escapeText(it.href || "#/")}">${escapeText(KIND_WORDS[it.kind])}: ${escapeText(it.label)} (${escapeText(it.detail)})</a></li>`,
           )
           .join("")}</ul>`
       : "<p>No works or sessions yet.</p>";

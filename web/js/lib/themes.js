@@ -176,6 +176,11 @@ export function applyTheme(name, { animate = true } = {}) {
   root.style.setProperty("--accent-2", theme.accent2);
   root.style.setProperty("--accent-ink", ink);
   root.style.setProperty("--on-accent", onAccent);
+  // The terminal stays dark in both appearances, so it needs its own readable accents.
+  const term = cssVar("--term-bg", "#0c0c14");
+  const termText = cssVar("--term-fg", "#ececf2");
+  root.style.setProperty("--term-accent", readableInk(theme.accent, term, termText));
+  root.style.setProperty("--term-accent-2", readableInk(theme.accent2, term, termText));
 
   prefs.set("theme", name);
   window.dispatchEvent(

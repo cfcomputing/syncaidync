@@ -15,7 +15,7 @@ function onScreen() {
 
 /**
  * Talk to the lead from any screen: the driver in a window, with ways to start a session or
- * a work yourself. In the command center the driver is docked instead.
+ * a work yourself. In the command center the driver is always there instead.
  */
 export class DyncAsk extends DyncElement {
   mount() {
@@ -67,14 +67,14 @@ if (typeof customElements !== "undefined" && !customElements.get("dync-ask")) {
 }
 
 /**
- * Talk to the lead from anywhere: the docked driver when the command center is showing,
+ * Talk to the lead from anywhere: the conversation in the command center when it is showing,
  * otherwise the driver in a window.
  * @param {{ text?: string, about?: object | null }} [opts]
  */
 export function openAsk(opts) {
-  const docked = document.querySelector("dync-center dync-driver");
-  if (docked?.isConnected && docked.offsetParent !== null) {
-    docked.focusPrompt(opts);
+  const talk = document.querySelector("dync-home dync-driver");
+  if (talk?.isConnected && talk.offsetParent !== null) {
+    talk.focusPrompt(opts);
     return;
   }
   let el = document.querySelector("dync-ask");

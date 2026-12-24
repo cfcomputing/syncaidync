@@ -77,7 +77,7 @@ was deferred.
 | WO-40 | Command center polish | [26](26-phase-16-command-center.md) | 37 | web | not started |
 | WO-41 | Drafted works: confirm the graph before it runs | [27](27-phase-17-lead-first.md) | 38 | both | done |
 | WO-42 | Ask cards | [27](27-phase-17-lead-first.md) | 41 | both | done |
-| WO-43 | The command center as home | [27](27-phase-17-lead-first.md) | 41, 42 | web | todo |
+| WO-43 | The command center as home | [27](27-phase-17-lead-first.md) | 41, 42 | web | done |
 | WO-44 | A lead that can manage | [27](27-phase-17-lead-first.md) | 42 | server | todo |
 | WO-45 | Retire the board | [27](27-phase-17-lead-first.md) | 43 | web | todo |
 

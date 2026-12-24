@@ -54,6 +54,12 @@
   --term-bg: #0c0c14;
   --term-fg: #ececf2;
   --term-dim: #a4a4b8;
+  /* State and accent text on the terminal; the day values of --ok and friends are too dark there. */
+  --term-accent: #a78bfa;
+  --term-accent-2: #818cf8;
+  --term-ok: #34d399;
+  --term-warn: #f5b84a;
+  --term-danger: #f27070;
 
   accent-color: var(--accent);
   color-scheme: dark;

@@ -110,7 +110,8 @@ word for it.
 | Live CPU and memory for SyncAiDync and agent processes | `load` | Load |
 | Run with the CLI's skip-approvals flag | `autonomy` | Run without approval prompts |
 | Where a session runs | `workspace` with kind `worktree`, `folder`, `scratch` | New worktree / Existing folder / Scratch folder |
-| The home screen | `board` | Board |
+| The home screen: the conversation with the lead beside a graph | `home` (route `center`) | Command center (button: Center) |
+| Every session and work as cards | `board` | Board |
 | One session on the board, full size | `card` | — |
 | One session on the board, collapsed | `strip` | — |
 | The four things in a workspace | `tool`: `terminal`, `files`, `changes`, `session` | Terminal, Files, Changes, Session |
@@ -160,10 +161,10 @@ word for it.
 | Journal entry kinds | `message`, `reply`, `action`, `event`, `note` | You / Lead / Did / Happened / Note |
 | An entry the lead always reads | `pinned` | Pinned |
 | Take a plain session into a one-node work | `adopt` | Make it a work |
-| The map with the lead at the core and every work around it | `center` | Command center (button: Center) |
+| The map with the lead at the core and every work around it | `center` | Everything |
 | The lead's spot in the middle of the map | `core` | Lead |
 | How strongly something on the map asks for attention | `glow`: `you`, `working`, `failed`, `done`, `idle` | (color only) |
-| The console that is always docked and talks through the lead | `driver` | Driver |
+| The conversation with the lead, on every screen | `driver` | Driver |
 | Reopen a finished work | `wake` | Wake |
 | Bring a past prompt, question or work in as a quoted reference | `recall` | Recall |
 

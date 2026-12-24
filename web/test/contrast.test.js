@@ -101,6 +101,11 @@ pairs.push(
   { fg: "--on-warn", bg: "--warn", min: TEXT, why: "warning fill" },
   { fg: "--term-fg", bg: "--term-bg", min: TEXT, why: "terminal text" },
   { fg: "--term-dim", bg: "--term-bg", min: TEXT, why: "terminal dim text" },
+  { fg: "--term-accent", bg: "--term-bg", min: TEXT, why: "driver labels" },
+  { fg: "--term-accent-2", bg: "--term-bg", min: TEXT, why: "the lead's label" },
+  { fg: "--term-ok", bg: "--term-bg", min: TEXT, why: "driver: done" },
+  { fg: "--term-warn", bg: "--term-bg", min: TEXT, why: "driver: needs you" },
+  { fg: "--term-danger", bg: "--term-bg", min: TEXT, why: "driver: refused" },
 );
 
 // Decorative only: hairlines between regions that are already told apart by spacing,
@@ -187,6 +192,19 @@ describe("contrast: accent themes", () => {
       assert.deepEqual(bad, []);
     });
   }
+
+  it(`both accents reach ${TEXT}:1 on the terminal for every theme`, () => {
+    const bad = [];
+    for (const theme of Object.values(themes)) {
+      for (const t of accents) {
+        for (const c of [t.accent, t.accent2]) {
+          const r = contrast(readableInk(c, theme["--term-bg"], theme["--term-fg"]), theme["--term-bg"]);
+          if (r < TEXT) bad.push(`${t.name} ${c} ${r.toFixed(2)}`);
+        }
+      }
+    }
+    assert.deepEqual(bad, []);
+  });
 
   it(`--on-accent reaches ${TEXT}:1 on the --accent fill for every theme`, () => {
     const bad = [];

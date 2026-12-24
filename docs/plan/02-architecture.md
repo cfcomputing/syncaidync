@@ -1169,7 +1169,8 @@ web/js/components/dync-*.js
 
 | Hash | Screen |
 |---|---|
-| `#/` | Board |
+| `#/` | Command center (`#/center` and anything unknown too) |
+| `#/board` | Board |
 | `#/s/<session id>` | Workspace view |
 | `#/s/<session id>/<tool>?solo=1` | One tool alone, for pop-out windows |
 | `#/pulls` | Pull request list |

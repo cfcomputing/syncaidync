@@ -1,6 +1,6 @@
 # Phase 17: Lead first
 
-**Status: agreed 2026-12-24. WO-41 and WO-42 built; WO-43 to WO-45 not started.**
+**Status: agreed 2026-12-24. WO-41 to WO-43 built; WO-44 and WO-45 not started.**
 
 ## Why
 

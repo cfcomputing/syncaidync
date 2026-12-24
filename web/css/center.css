@@ -1,6 +1,6 @@
-/* Command center: the lead at the core, works around it. The map itself is a canvas. */
+/* The map of everything: the lead at the core, works around it. It is a canvas. */
 
-.shell-main > dync-center {
+dync-center {
   flex: 1;
   min-height: 0;
   display: block;

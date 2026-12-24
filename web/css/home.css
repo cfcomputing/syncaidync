@@ -1,0 +1,112 @@
+/* Command center: the conversation, and beside it the graph that matters now. */
+
+.shell-main > dync-home { display: block; flex: 1; height: 100%; min-height: 0; }
+.home {
+  display: grid;
+  grid-template-columns: var(--home-talk, clamp(22rem, 32vw, 32rem)) 0.75rem minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  padding: 0.75rem;
+}
+.home-talk { min-width: 0; }
+.home-split { position: relative; cursor: col-resize; touch-action: none; outline: none; }
+.home-split::after {
+  content: "";
+  position: absolute;
+  inset: 40% 0.3rem;
+  border-radius: 2px;
+  background: var(--control-border);
+  opacity: 0.45;
+}
+.home-split:hover::after, .home-split:focus-visible::after { background: var(--accent); opacity: 1; }
+
+.home-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+.home-tabs {
+  display: flex;
+  flex: none;
+  gap: 0.25rem;
+  overflow-x: auto;
+  padding: 0.4rem;
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--glass);
+}
+.home-tabs[hidden] { display: none; }
+.home-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 17rem;
+  padding: 0.3rem 0.65rem;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.84rem;
+}
+.home-tab[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  color: var(--text);
+}
+.home-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-tab-detail { flex: none; color: var(--text-muted); font-size: 0.75rem; font-weight: 400; }
+.home-dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: color-mix(in srgb, var(--text-muted) 50%, transparent); }
+.home-dot[data-glow="you"] { background: var(--warn); }
+.home-dot[data-glow="working"] { background: var(--ok); }
+.home-dot[data-glow="failed"] { background: var(--danger); }
+
+.home-asks {
+  flex: none;
+  padding: 0.3rem 0.75rem;
+  border-bottom: var(--border-width) solid var(--border);
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+}
+.home-asks[hidden] { display: none; }
+.home-ask { display: flex; align-items: center; gap: 0.6rem; min-width: 0; padding: 0.3rem 0; font-size: 0.88rem; }
+.home-ask strong { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-ask-line { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.home-more { margin: 0.1rem 0 0.3rem; }
+
+.home-view { flex: 1; min-height: 0; }
+.home-view > * { display: block; height: 100%; }
+.home-view > .home-empty { display: grid; place-content: center; justify-items: center; gap: 0.5rem; padding: 2rem; text-align: center; }
+.home-empty h2, .home-empty p { margin: 0; }
+.home-empty p { max-width: 26rem; color: var(--text-muted); }
+
+/* The work view in here: the graph has the room, details open when you pick a node. */
+.work-side-close { display: none; }
+dync-work-view[embedded] .work-term { display: none; }
+dync-work-view[embedded] .work-view-body { grid-template-columns: minmax(0, 1fr); }
+dync-work-view[embedded]:not([picked]) .work-view-side { display: none; }
+/* Closed, it still shows what the work itself needs: a gate, a merge, how it ended. */
+dync-work-view[embedded]:not([picked]) .work-view-body:has([data-alerts] > *) { grid-template-rows: auto minmax(0, 1fr); }
+dync-work-view[embedded]:not([picked]) .work-view-side:has([data-alerts] > *) {
+  display: block;
+  grid-row: 1;
+  padding: 0.6rem 1rem;
+  border-left: 0;
+  border-bottom: var(--border-width) solid var(--border);
+}
+dync-work-view[embedded]:not([picked]) .work-view-side > :not([data-alerts]) { display: none; }
+dync-work-view[embedded] .wg-canvas { margin: auto; }
+dync-work-view[embedded][picked] .work-view-body { grid-template-columns: minmax(0, 1fr) minmax(17rem, 21rem); }
+dync-work-view[embedded][picked] .work-view-side { display: flex; }
+dync-work-view[embedded] .work-side-close { display: inline-flex; flex: none; align-self: flex-end; margin-bottom: -0.6rem; }
+dync-work-view[embedded]:not([picked]) button.wg-node.is-selected:not(:focus-visible) { box-shadow: var(--edge-light); }
+
+@media (max-width: 960px) {
+  .home { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(15rem, 45%); gap: 0.6rem; }
+  .home-split { display: none; }
+  .home-stage { grid-row: 1; }
+  .home-talk { grid-row: 2; }
+  dync-work-view[embedded][picked] .work-view-body { grid-template-columns: minmax(0, 1fr); }
+}

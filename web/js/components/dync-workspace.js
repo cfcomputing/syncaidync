@@ -68,7 +68,7 @@ export class DyncWorkspace extends DyncElement {
         <dync-canvas data-canvas class="ws-canvas"></dync-canvas>
         <div class="ws-gone" data-gone hidden>
           <p>That session is gone.</p>
-          <button type="button" class="sm" data-action="back">Back to the board</button>
+          <button type="button" class="sm" data-action="back">Back</button>
         </div>
       </div>`,
     );
@@ -77,7 +77,7 @@ export class DyncWorkspace extends DyncElement {
       const action = ev.target.closest("[data-action]")?.getAttribute("data-action");
       if (action === "back") {
         if (!(await this.confirmLeave())) return;
-        route.go({ name: "board" });
+        route.goBack();
         return;
       }
       if (action === "reset") {
@@ -192,7 +192,7 @@ export class DyncWorkspace extends DyncElement {
           ev.preventDefault();
           ev.stopPropagation();
           void this.confirmLeave().then((ok) => {
-            if (ok) route.go({ name: "board" });
+            if (ok) route.goBack();
           });
           return;
         }
@@ -239,7 +239,7 @@ export class DyncWorkspace extends DyncElement {
     const slot = document.querySelector("dync-topbar")?.sessionSlot?.();
     if (!slot) return;
     slot._owner = this;
-    slot.innerHTML = html`${raw(tbButton({ icon: "back", label: "Board", title: "Back to the Board", cls: "topbar-back", attrs: 'data-action="back"' }))}
+    slot.innerHTML = html`${raw(tbButton({ icon: "back", label: route.mainScreen().label, title: "Back", cls: "topbar-back", attrs: 'data-action="back"' }))}
       <div class="tb-session">
         <div class="tb-session-top">
           <span class="sc-dot" data-el="dot" aria-hidden="true"></span>

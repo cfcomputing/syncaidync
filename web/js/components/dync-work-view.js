@@ -36,7 +36,11 @@ const NODE_H = 88;
 const ARROWS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
 const TERM_DEFAULT = { open: true, frac: 0.42 };
 
-/** Full work surface: the graph on the left, gates and node detail on the right. */
+/**
+ * Full work surface: the graph on the left, gates and node detail on the right.
+ * With `embedded` (in the command center) the graph has the room: the side opens when you pick a
+ * node, and `work-pick` says which, or null once it closes.
+ */
 export class DyncWorkView extends DyncElement {
   static get observedAttributes() {
     return ["work-id"];
@@ -83,6 +87,7 @@ export class DyncWorkView extends DyncElement {
             </section>
           </div>
           <aside class="work-view-side">
+            <button type="button" class="ghost sm work-side-close" data-action="unpick" title="Close (Esc)">Close</button>
             <div data-alerts></div>
             <div data-detail></div>
             <div data-edit></div>
@@ -91,12 +96,18 @@ export class DyncWorkView extends DyncElement {
         </div>
         <div class="work-view-gone" data-gone hidden>
           <p>That work is gone.</p>
-          <button type="button" class="sm" data-action="back">Back to the board</button>
+          <button type="button" class="sm" data-action="back">Back</button>
         </div>
       </div>`,
     );
     this.on(this, "click", (ev) => this.#onClick(ev));
-    this.on(this, "keydown", (ev) => this.#onGraphKey(ev));
+    this.on(this, "keydown", (ev) => {
+      if (ev.key === "Escape" && this.hasAttribute("picked") && !ev.defaultPrevented) {
+        ev.preventDefault();
+        return void this.#pick(null);
+      }
+      this.#onGraphKey(ev);
+    });
     this.on(this, "change", (ev) => {
       const box = ev.target.closest?.("[data-manual-check]");
       if (box) this.#tickCheck(box);
@@ -112,6 +123,7 @@ export class DyncWorkView extends DyncElement {
     this.#workId = value || "";
     this.#work = null;
     this.#selectedId = null;
+    this.removeAttribute("picked");
     this.#editOpen = false;
     const lessons = this.querySelector("[data-lessons]");
     if (lessons) {
@@ -245,7 +257,7 @@ export class DyncWorkView extends DyncElement {
   /** The selected node's session, live, under the graph. */
   #paintTerminal() {
     const pane = this.querySelector("[data-term]");
-    if (!pane) return;
+    if (!pane || this.hasAttribute("embedded")) return;
     const n = this.#selected();
     const s = n?.session ? store.sessions.get(n.session) || null : null;
     const open = this.#termPrefs.open;
@@ -332,27 +344,27 @@ export class DyncWorkView extends DyncElement {
       const about = this.#selectedId ? { work: w.id, node: this.#selectedId } : { work: w.id };
       return void openAsk({ about });
     }
-    if (action === "back") {
-      route.go({ name: "board" });
-      return;
-    }
+    if (action === "back") return void route.goBack();
+    if (action === "unpick") return void this.#pick(null);
     if (!w) return;
     if (action === "edit") {
       this.#editOpen = !this.#editOpen;
+      if (this.#editOpen && this.#selectedId) this.#pick(this.#selectedId);
       this.#paintBar();
       this.#paintEdit();
       return;
     }
     if (action === "draft-add") return void this.#addDraftNode();
+    if (action === "full") return void route.go({ name: "work", id: w.id });
     if (action === "lessons") return void this.#lessons();
     if (action === "save-lessons") return void this.#saveLessons();
     if (action === "merge") return void this.#merge();
     if (action === "remove") {
-      removeWork(w).then((removed) => removed && route.go({ name: "board" }));
+      removeWork(w).then((removed) => removed && this.#leave());
       return;
     }
     if (action === "drop") {
-      dropWork(w).then((dropped) => dropped && route.go({ name: "board" }));
+      dropWork(w).then((dropped) => dropped && this.#leave());
       return;
     }
     const accept = ev.target.closest("[data-accept]");
@@ -372,7 +384,21 @@ export class DyncWorkView extends DyncElement {
       return;
     }
     const pick = ev.target.closest("[data-node-id]");
-    if (pick) this.#select(pick.dataset.nodeId);
+    if (pick) this.#pick(pick.dataset.nodeId);
+  }
+
+  /** A node you chose, as opposed to the one the view opened on. */
+  #pick(id) {
+    if (id) this.#select(id);
+    if (!this.hasAttribute("embedded")) return;
+    this.toggleAttribute("picked", !!id);
+    if (!id) this.querySelector("[data-main] .is-selected")?.focus({ preventScroll: true });
+    const detail = id ? { work: this.#workId, node: id } : null;
+    this.dispatchEvent(new CustomEvent("work-pick", { bubbles: true, detail }));
+  }
+
+  #leave() {
+    if (!this.hasAttribute("embedded")) route.goBack();
   }
 
   #paintBar() {
@@ -384,11 +410,12 @@ export class DyncWorkView extends DyncElement {
     const canEdit = !past && workTopologyEditable(w.status);
     const done = w.status === "done";
     const endedAt = w.merged_at || w.updated_at;
+    const embedded = this.hasAttribute("embedded");
     const ended = past
       ? `<span class="muted sm" title="${escapeText(absoluteTime(endedAt))}">${pastKind(w) === "done" ? "Finished" : pastLabel(w)} ${escapeText(absoluteTime(endedAt))}</span>`
       : "";
     bar.innerHTML = `
-      <button type="button" class="ghost sm" data-action="back">← Board</button>
+      ${embedded ? "" : `<button type="button" class="ghost sm" data-action="back">← ${route.mainScreen().label}</button>`}
       <div class="work-view-heading">
         <h1 title="${escapeText(w.title || "Work")}">${escapeText(w.title || "Work")}</h1>
         <span class="work-badge" data-status="${escapeText(w.status)}">${escapeText(workStatusLabel(w.status))}</span>
@@ -400,7 +427,8 @@ export class DyncWorkView extends DyncElement {
       <div class="work-view-actions">
         ${isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="ask" title="Tell the lead what to change in this graph">Ask for changes</button>` : ""}
         ${canEdit && !isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="edit" aria-pressed="${this.#editOpen}">${this.#editOpen ? "Done editing" : "Edit graph"}</button>` : ""}
-        ${isDraftWork(w) ? "" : `<button type="button" class="ghost sm" data-action="lessons">Compile lessons</button>`}
+        ${embedded && !isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="full" title="The graph with the selected node's terminal">Open work</button>` : ""}
+        ${embedded || isDraftWork(w) ? "" : `<button type="button" class="ghost sm" data-action="lessons">Compile lessons</button>`}
         ${done && !w.merged_at && w.workspace?.kind !== "scratch" ? `<button type="button" class="sm" data-action="merge">Merge into base…</button>` : ""}
         ${past ? `<button type="button" class="ghost sm" data-action="remove">Remove from history</button>` : `<button type="button" class="ghost sm" data-action="drop">Drop work</button>`}
         ${isDraftWork(w) ? `<button type="button" class="sm primary" data-start-work="${escapeText(w.id)}">Start</button>` : ""}
@@ -709,6 +737,7 @@ export class DyncWorkView extends DyncElement {
       store.works.set(next.id, next);
       this.#selectedId = id;
       this.#sync();
+      this.#pick(id);
       this.#paintGraph();
       this.#paintDetail();
       this.querySelector('dync-node-editor [name="title"]')?.select();

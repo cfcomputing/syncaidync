@@ -98,6 +98,8 @@ leave a note for the agent. The terminal stays within reach while you review.
 
 ## Tour
 
+- **Command center** is home: talk to the lead on the left, and see and change the graph of what
+  it is doing on the right. What needs you sits above the graph.
 - **Board** switches between rows, a grid, and free placement. Open a session for the full
   workspace or use its terminal from the card.
 - **Your move** puts sessions that need you in one place. Snooze a session to hide it from
@@ -127,7 +129,7 @@ leave a note for the agent. The terminal stays within reach while you review.
 | `Alt+N` | Ask the lead |
 | `Alt+Enter` | Open the focused session’s workspace |
 | `Alt+Z` | Snooze or wake the focused session |
-| `Alt+0` | Back to the board |
+| `Alt+0` | Back to the command center or board |
 | `Esc` | Close a dialog or menu |
 | `Ctrl/Cmd+Enter` | Send the message in the Session tool |
 | `Cmd+K` | Clear the focused terminal’s screen and scrollback |

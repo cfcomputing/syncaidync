@@ -251,9 +251,25 @@ the lead did show as one card in the Journal. **Settings → Lead** picks the le
 model, where new works run when you do not say, follow-ups, and the most automatic turns an
 hour (default 12).
 
+### 2.7 The command center
+
+The home screen (`#/`): the conversation with the lead on the left, one graph on the right. Drag
+the line between them to resize; double-click resets it. On a narrow window the graph sits on top.
+
+- **Tabs** over the graph: every work on its way, newest first, with how far it is. A work that
+  has just been drafted shows by itself, unless you are typing in the graph. Otherwise what you
+  picked stays, also after it finishes. **Everything** is the map of all works and sessions.
+- **Needs you**: up to three lines above the graph, each opening its ask card. A gate or a Start
+  on the graph you are looking at shows there instead.
+- **The graph** is the work view with the room to itself. Pick a node to open its details, or to
+  change it in a drafted work, and your next message to the lead is about that node. Close or Esc
+  puts it away. **Open work** goes to the full work view with the terminal.
+- A work named in the conversation opens beside it. Back from a session or a work returns to the
+  command center or the board, whichever you were on.
+
 ## 3. The board
 
-The home screen. Top to bottom:
+Every session and work as cards (`#/board`, **Board** in the top bar). Top to bottom:
 
 ### 3.1 Top bar
 
@@ -269,7 +285,7 @@ The home screen. Top to bottom:
 - Layout switch: Rows, Grid, Free.
 - Settings button. Appearance (Auto, Day, Night), the accent theme and theme cycling live in
   Settings, not in the top bar.
-- On a session's workspace, right after the brand: back to the Board, the state dot and label,
+- On a session's workspace, right after the brand: back to the command center or the Board, the state dot and label,
   the title (click to rename), agent and model, usage, then Stop/Resume/Archive and "Reset
   layout". There is no separate workspace header. When space is short the agent, usage and
   state label hide first and the title shortens; below that the top bar wraps to a second row.

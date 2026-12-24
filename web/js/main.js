@@ -26,7 +26,7 @@ function stripKeyFromHash() {
   } catch {
     /* keep raw */
   }
-  // Drop the key fragment entirely; land on the board hash.
+  // Drop the key fragment entirely; land on the home hash.
   history.replaceState(null, "", `${location.pathname}${location.search}#/`);
   return key;
 }

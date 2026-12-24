@@ -55,7 +55,7 @@ export class DyncTopbar extends DyncElement {
 
     this.render(
       html`<header class="topbar">
-        <a class="brand" href="#/" aria-label="SyncAiDync Board">
+        <a class="brand" href="#/" aria-label="SyncAiDync, command center">
           ${raw(brandMark(28))}
           ${raw(wordmark())}
         </a>
@@ -86,7 +86,8 @@ export class DyncTopbar extends DyncElement {
 
           <div class="tb-group" role="group" aria-label="App">
             ${raw(tbButton({ icon: "plus", label: "Ask", title: "Ask the lead (Alt+N): say what you want; it routes the work into a graph", cls: "tb-primary", attrs: 'data-action="ask"' }))}
-            ${raw(tbButton({ icon: "graph", label: "Center", title: "Command center: the lead at the core and every work around it", attrs: 'data-action="center"' }))}
+            ${raw(tbButton({ icon: "graph", label: "Center", title: "Command center: talk to the lead beside the graph", attrs: 'data-action="center"' }))}
+            ${raw(tbButton({ icon: "rows", label: "Board", title: "Board: every session and work as cards", attrs: 'data-action="board"' }))}
             ${raw(tbButton({ icon: "journal", label: "Journal", title: "Journal: what happened in your works, and notes for the lead", attrs: 'data-action="journal"' }))}
             ${raw(tbButton({ icon: "pull-request", label: "Pulls", title: "Pull requests", attrs: 'data-action="pulls"' }))}
             ${raw(tbButton({ icon: "import", label: "Import", title: "Import history", attrs: 'data-action="import" data-board-only' }))}
@@ -102,7 +103,7 @@ export class DyncTopbar extends DyncElement {
       if (ev.target.closest("a.brand")) {
         if (!ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
           ev.preventDefault();
-          this.#navigate({ name: "board" });
+          this.#navigate({ name: "center" });
         }
         return;
       }
@@ -135,6 +136,10 @@ export class DyncTopbar extends DyncElement {
       }
       if (action === "center") {
         this.#navigate({ name: "center" });
+        return;
+      }
+      if (action === "board") {
+        this.#navigate({ name: "board" });
         return;
       }
       if (action === "journal") {
@@ -251,9 +256,11 @@ export class DyncTopbar extends DyncElement {
       control.hidden = current.name !== "board";
     }
     this.querySelector('[data-slot="tools"]').hidden = current.name !== "session" || current.solo;
-    const center = this.querySelector('[data-action="center"]');
-    if (current.name === "center") center?.setAttribute("aria-current", "page");
-    else center?.removeAttribute("aria-current");
+    for (const name of ["center", "board"]) {
+      const button = this.querySelector(`[data-action="${name}"]`);
+      if (current.name === name) button?.setAttribute("aria-current", "page");
+      else button?.removeAttribute("aria-current");
+    }
     const journal = this.querySelector('[data-action="journal"]');
     if (current.name === "journal") journal?.setAttribute("aria-current", "page");
     else journal?.removeAttribute("aria-current");

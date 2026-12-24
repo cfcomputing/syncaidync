@@ -128,7 +128,7 @@ function alertAsks(asks) {
   // What you are already looking at needs no alert.
   const fresh = asks.filter((a) => {
     if (document.hidden) return true;
-    // The command center shows these beside the conversation.
+    // The command center shows these as they come.
     if (route.current().name === "center" && (a.kind === "draft" || a.kind === "lead")) return false;
     return !a.session || focusedTerminalSession() !== a.session;
   });
@@ -143,6 +143,8 @@ function alertAsks(asks) {
       open: () => openAskCard(a.key),
     });
   }
+  // The command center lists what needs you above the graph; elsewhere a banner says so.
+  if (route.current().name === "center") return;
   window.dispatchEvent(new CustomEvent("dync-ask-new", { detail: { key: fresh[0].key } }));
 }
 
