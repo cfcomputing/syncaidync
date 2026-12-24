@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.7
 
 - **The lead manages more by itself**: it stays free to answer while a new graph is drawn. It reads
   approvals before you do, and either tells you what it would do or refuses one your notes rule

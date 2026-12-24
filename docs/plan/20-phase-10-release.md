@@ -106,4 +106,4 @@ The original 0.1.0 notes below describe the initial release pass.
   table; a fresh timed newcomer walkthrough is still welcome before the next tag.
 - HTTP audit outside `web/vendor/`: SVG `xmlns` and the `https://github.com/` filter in
   `session-links.js` only. No leftover `TODO`/`FIXME` outside vendor and plan docs.
-- Version is `0.1.6` across workspace Cargo, `--version`, and mac `Info.plist`.
+- Version is `0.1.7` across workspace Cargo, `--version`, and mac `Info.plist`.
