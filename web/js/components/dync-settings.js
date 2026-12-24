@@ -19,137 +19,139 @@ export class DyncSettings extends DyncElement {
         <form method="dialog" class="dialog-body" data-form>
           <h2>Settings</h2>
 
-          <fieldset>
-            <legend>Board</legend>
-            <label class="row">
-              <input type="checkbox" name="show_archived_sessions" />
-              <span>Show archived sessions</span>
-            </label>
-            <label class="row">
-              <input type="checkbox" name="show_work_sessions" />
-              <span>Show work sessions with the others</span>
-            </label>
-            <p class="muted sm">Off: a work’s sessions open from its node chips on the work card.</p>
-          </fieldset>
+          <div class="settings-groups">
+            <fieldset>
+              <legend>Board</legend>
+              <label class="row">
+                <input type="checkbox" name="show_archived_sessions" />
+                <span>Show archived sessions</span>
+              </label>
+              <label class="row">
+                <input type="checkbox" name="show_work_sessions" />
+                <span>Show work sessions with the others</span>
+              </label>
+              <p class="muted sm">Off: a work’s sessions open from its node chips on the work card.</p>
+            </fieldset>
 
-          <fieldset>
-            <legend>Work</legend>
-            <label class="row">
-              <input type="checkbox" name="autonomy" />
-              <span>Agents run without approval prompts</span>
-            </label>
-            <p class="muted sm">Every node’s agent starts with its skip-approvals flag, in every work, including the lead’s. They can run any command, reach the network, push and deploy without asking. Gates and checks still stop them. Sessions already running keep how they started.</p>
-            <label class="row">
-              <input type="checkbox" name="keeper" />
-              <span>The keeper keeps works moving</span>
-            </label>
-            <p class="muted sm">A node’s agent confirms its own manual checks, quoting what it ran and saw, and the keeper reads that evidence before ticking them. When a node stalls, the keeper fixes the work’s graph so it keeps going toward its goal. Off: manual checks wait for you.</p>
-            <label class="row">
-              <input type="checkbox" name="auto_accept_cleanup" />
-              <span>Auto-accept cleanup gates</span>
-            </label>
-            <p class="muted sm">When on, cleanup undo gates clear themselves. No-undo gates still need you.</p>
-            <label class="row">
-              <input type="checkbox" name="auto_merge_when_done" />
-              <span>Auto-merge into base when work is done</span>
-            </label>
-            <p class="muted sm">Worktree nodes only. Merges frozen branches into the base with merge commits. Nothing is pushed. Skips when the repo is not on that base.</p>
-            <p class="muted sm">Both run in SyncAiDync itself, so they act even with no tab open.</p>
-          </fieldset>
+            <fieldset>
+              <legend>Work</legend>
+              <label class="row">
+                <input type="checkbox" name="autonomy" />
+                <span>Agents run without approval prompts</span>
+              </label>
+              <p class="muted sm">Every node’s agent starts with its skip-approvals flag, in every work, including the lead’s. They can run any command, reach the network, push and deploy without asking. Gates and checks still stop them. Sessions already running keep how they started.</p>
+              <label class="row">
+                <input type="checkbox" name="keeper" />
+                <span>The keeper keeps works moving</span>
+              </label>
+              <p class="muted sm">A node’s agent confirms its own manual checks, quoting what it ran and saw, and the keeper reads that evidence before ticking them. When a node stalls, the keeper fixes the work’s graph so it keeps going toward its goal. Off: manual checks wait for you.</p>
+              <label class="row">
+                <input type="checkbox" name="auto_accept_cleanup" />
+                <span>Auto-accept cleanup gates</span>
+              </label>
+              <p class="muted sm">When on, cleanup undo gates clear themselves. No-undo gates still need you.</p>
+              <label class="row">
+                <input type="checkbox" name="auto_merge_when_done" />
+                <span>Auto-merge into base when work is done</span>
+              </label>
+              <p class="muted sm">Worktree nodes only. Merges frozen branches into the base with merge commits. Nothing is pushed. Skips when the repo is not on that base.</p>
+              <p class="muted sm">Both run in SyncAiDync itself, so they act even with no tab open.</p>
+            </fieldset>
 
-          <fieldset data-lead-settings>
-            <legend>Lead</legend>
-            <div class="lead-grid">
-              <label>
-                <span>Agent</span>
-                <select name="lead_agent"></select>
+            <fieldset class="settings-lead" data-lead-settings>
+              <legend>Lead</legend>
+              <div class="lead-grid">
+                <label>
+                  <span>Agent</span>
+                  <select name="lead_agent"></select>
+                </label>
+                <label>
+                  <span>Model</span>
+                  <input name="lead_model" list="lead-models" autocomplete="off" spellcheck="false" placeholder="Agent default" />
+                  <datalist id="lead-models"></datalist>
+                </label>
+                <label>
+                  <span>New works run in</span>
+                  <select name="lead_ws_kind">
+                    <option value="scratch">Scratch folder</option>
+                    <option value="worktree">New worktree</option>
+                    <option value="folder">Existing folder</option>
+                  </select>
+                </label>
+                <label data-lead-ws-path hidden>
+                  <span data-lead-ws-path-label>Repository</span>
+                  <input name="lead_ws_path" autocomplete="off" spellcheck="false" placeholder="~/code/app" />
+                </label>
+              </div>
+              <p class="muted sm">Used when you do not name a place. The lead runs this agent once per turn.</p>
+              <label class="row">
+                <input type="checkbox" name="lead_follow_up" />
+                <span>Follow up by itself</span>
+              </label>
+              <p class="muted sm">When a node fails or a node’s agent asks a question, the lead takes a turn without waiting for you.</p>
+              <label class="row lead-cap">
+                <span>At most</span>
+                <input type="number" name="lead_cap" min="0" max="120" step="1" inputmode="numeric" />
+                <span>automatic turns an hour</span>
+              </label>
+            </fieldset>
+
+            <fieldset class="settings-alerts">
+              <legend>Alerts</legend>
+              <label class="row">
+                <input type="checkbox" name="sound" />
+                <span>Sounds</span>
               </label>
               <label>
-                <span>Model</span>
-                <input name="lead_model" list="lead-models" autocomplete="off" spellcheck="false" placeholder="Agent default" />
-                <datalist id="lead-models"></datalist>
+                <span>Volume</span>
+                <div class="row gap">
+                  <input type="range" name="volume" min="0" max="1" step="0.05" />
+                  <button type="button" class="ghost sm" data-action="test-sound">Test</button>
+                </div>
               </label>
+              <label class="row">
+                <input type="checkbox" name="notify" />
+                <span>Desktop notifications</span>
+              </label>
+              <p class="muted sm" data-notify-hint hidden></p>
               <label>
-                <span>New works run in</span>
-                <select name="lead_ws_kind">
-                  <option value="scratch">Scratch folder</option>
-                  <option value="worktree">New worktree</option>
-                  <option value="folder">Existing folder</option>
+                <span>Reminder</span>
+                <select name="remind_minutes">
+                  <option value="off">Off</option>
+                  <option value="2">Every 2 minutes</option>
+                  <option value="5">Every 5 minutes</option>
+                  <option value="10">Every 10 minutes</option>
+                  <option value="15">Every 15 minutes</option>
                 </select>
               </label>
-              <label data-lead-ws-path hidden>
-                <span data-lead-ws-path-label>Repository</span>
-                <input name="lead_ws_path" autocomplete="off" spellcheck="false" placeholder="~/code/app" />
+              <label class="row">
+                <input type="checkbox" name="on_ready" />
+                <span>Alert when ready</span>
               </label>
-            </div>
-            <p class="muted sm">Used when you do not name a place. The lead runs this agent once per turn.</p>
-            <label class="row">
-              <input type="checkbox" name="lead_follow_up" />
-              <span>Follow up by itself</span>
-            </label>
-            <p class="muted sm">When a node fails or a node’s agent asks a question, the lead takes a turn without waiting for you.</p>
-            <label class="row lead-cap">
-              <span>At most</span>
-              <input type="number" name="lead_cap" min="0" max="120" step="1" inputmode="numeric" />
-              <span>automatic turns an hour</span>
-            </label>
-          </fieldset>
+            </fieldset>
 
-          <fieldset>
-            <legend>Alerts</legend>
-            <label class="row">
-              <input type="checkbox" name="sound" />
-              <span>Sounds</span>
-            </label>
-            <label>
-              <span>Volume</span>
-              <div class="row gap">
-                <input type="range" name="volume" min="0" max="1" step="0.05" />
-                <button type="button" class="ghost sm" data-action="test-sound">Test</button>
+            <fieldset class="settings-appearance">
+              <legend>Appearance</legend>
+              <div class="segmented" role="radiogroup" aria-label="Appearance">
+                <label><input type="radio" name="appearance" value="auto" /><span>Auto</span></label>
+                <label><input type="radio" name="appearance" value="day" /><span>Day</span></label>
+                <label><input type="radio" name="appearance" value="night" /><span>Night</span></label>
               </div>
-            </label>
-            <label class="row">
-              <input type="checkbox" name="notify" />
-              <span>Desktop notifications</span>
-            </label>
-            <p class="muted sm" data-notify-hint hidden></p>
-            <label>
-              <span>Reminder</span>
-              <select name="remind_minutes">
-                <option value="off">Off</option>
-                <option value="2">Every 2 minutes</option>
-                <option value="5">Every 5 minutes</option>
-                <option value="10">Every 10 minutes</option>
-                <option value="15">Every 15 minutes</option>
-              </select>
-            </label>
-            <label class="row">
-              <input type="checkbox" name="on_ready" />
-              <span>Alert when ready</span>
-            </label>
-          </fieldset>
+            </fieldset>
 
-          <fieldset>
-            <legend>Appearance</legend>
-            <div class="segmented" role="radiogroup" aria-label="Appearance">
-              <label><input type="radio" name="appearance" value="auto" /><span>Auto</span></label>
-              <label><input type="radio" name="appearance" value="day" /><span>Day</span></label>
-              <label><input type="radio" name="appearance" value="night" /><span>Night</span></label>
-            </div>
-          </fieldset>
-
-          <fieldset>
-            <legend>Accent theme</legend>
-            <label class="row">
-              <input type="checkbox" name="theme_cycle" />
-              <span>Cycle through themes</span>
-            </label>
-            <label>
-              <span>Search</span>
-              <input type="search" name="theme-search" placeholder="Filter themes" autocomplete="off" />
-            </label>
-            <div class="theme-grid" data-themes role="listbox" aria-label="Accent themes"></div>
-          </fieldset>
+            <fieldset>
+              <legend>Accent theme</legend>
+              <label class="row">
+                <input type="checkbox" name="theme_cycle" />
+                <span>Cycle through themes</span>
+              </label>
+              <label>
+                <span>Search</span>
+                <input type="search" name="theme-search" placeholder="Filter themes" autocomplete="off" />
+              </label>
+              <div class="theme-grid" data-themes role="listbox" aria-label="Accent themes"></div>
+            </fieldset>
+          </div>
 
           <section data-update hidden>
             <h3 data-update-title></h3>

@@ -11,6 +11,8 @@
   your works as tabs and what needs you above it. A new graph shows itself when the lead drafts it.
   Pick a node to change it or to talk about it. **Everything** is the map. The board moved to its
   own button (`#/board`), and Back returns to whichever of the two you came from.
+- **Settings** uses wide screens: its groups sit side by side in two or three columns, so more
+  shows at once. Phones and small windows keep the single column.
 - Fixed: the conversation's labels and states could be too dark to read in day mode.
 - **Ask cards**: when something needs you, a notification or banner opens a card with what it is
   about, what the agent was doing, the lead's advice, and a way to answer. Pick an option, use your

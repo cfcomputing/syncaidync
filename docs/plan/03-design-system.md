@@ -185,6 +185,7 @@ State colours, used for dots, borders and labels:
   `color-mix(in srgb, var(--bg) 55%, rgba(0,0,0,0.45))` with `backdrop-filter: blur(6px) saturate(140%)`.
   Surface: `--glass-strong` plus `--sheen`, `--radius-lg`, `box-shadow: var(--shadow-lg), var(--edge-light)`,
   width `min(34rem, calc(100vw - 2rem))`, padding 1.25rem. Title is an `<h2>` at 1rem.
+  Settings is wider: its groups sit in two columns from 1100px and three from 1800px.
   Actions are right-aligned: ghost "Cancel" then the primary. Arrive:
   `from { opacity: 0; scale: 0.94; translate: 0 10px }` over 0.22s `--ease-out`.
 - **Menu / popover:** `color-mix(in srgb, var(--surface) 82%, transparent)` with

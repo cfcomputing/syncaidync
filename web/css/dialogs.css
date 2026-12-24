@@ -405,6 +405,12 @@ button.menu-item.danger:focus-visible {
   max-width: min(28rem, calc(100vw - 2rem));
 }
 
+.settings-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
 .settings-dialog fieldset {
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius);
@@ -451,6 +457,49 @@ button.menu-item.danger:focus-visible {
   max-height: 14rem;
   overflow: auto;
   padding: 0.15rem;
+}
+
+/* Settings on wider screens: whole groups in two or three columns, read and tabbed down each
+   column in turn. The breaks are fixed so a group never jumps when a hint or field appears. */
+@media (min-width: 1100px) {
+  .settings-dialog {
+    max-width: min(58rem, calc(100vw - 2rem));
+  }
+  .settings-groups {
+    display: block;
+    columns: 2;
+    column-gap: 0.9rem;
+  }
+  .settings-groups > fieldset {
+    break-inside: avoid;
+  }
+  .settings-groups > fieldset + fieldset {
+    margin-top: 0.9rem;
+  }
+  .settings-groups > .settings-alerts {
+    break-before: column;
+    margin-top: 0;
+  }
+}
+@media (min-width: 1800px) {
+  .settings-dialog {
+    max-width: 92rem;
+  }
+  .settings-groups {
+    columns: 3;
+  }
+  .settings-groups > .settings-alerts {
+    break-before: auto;
+    margin-top: 0.9rem;
+  }
+  .settings-groups > .settings-lead,
+  .settings-groups > .settings-appearance {
+    break-before: column;
+    margin-top: 0;
+  }
+  .settings-groups .theme-grid {
+    max-height: 26rem;
+  }
 }
 
 .theme-chip {
