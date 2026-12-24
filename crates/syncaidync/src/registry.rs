@@ -25,7 +25,44 @@ struct SessionsFile {
     sessions: Vec<Session>,
 }
 
+/// Time for an agent's prompt to redraw between two keys.
+const KEY_GAP_MS: u64 = 500;
+
+/// Your reply to what a session is blocked on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    Answers(Vec<syncaidync_core::ask::Answer>),
+    Approve,
+    /// Refuse, with what to do instead.
+    Deny(String),
+}
+
+type Answering = std::sync::Mutex<std::collections::HashSet<String>>;
+
+/// Holds a session while its answer is typed, so two answers never mix.
+struct AnswerGuard<'a>(&'a Answering, String);
+
+impl<'a> AnswerGuard<'a> {
+    fn take(set: &'a Answering, id: &str) -> Option<Self> {
+        let fresh = set
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string());
+        fresh.then(|| Self(set, id.to_string()))
+    }
+}
+
+impl Drop for AnswerGuard<'_> {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.1);
+    }
+}
+
 pub struct Registry {
+    answering: Answering,
     me: Weak<Registry>,
     inner: Arc<Mutex<Inner>>,
     lifecycle: Mutex<()>,
@@ -113,6 +150,7 @@ impl Registry {
         }
         let saver = Saver::new(path);
         let reg = Arc::new_cyclic(|me| Self {
+            answering: Answering::default(),
             me: me.clone(),
             works: std::sync::OnceLock::new(),
             inner: Arc::new(Mutex::new(Inner {
@@ -600,6 +638,26 @@ impl Registry {
     }
 
     pub async fn send(&self, id: &str, text: &str, submit: bool) -> Result<(), CreateError> {
+        if submit {
+            // Words for a prompt with options go in as an answer, not as loose typing.
+            let asking = self.get(id).await.and_then(|s| {
+                let b = s.blocked.filter(|b| !b.questions.is_empty())?;
+                Some((s.state_since, b))
+            });
+            if let Some((since, b)) = asking {
+                if b.questions.len() > 1 {
+                    return Err(CreateError::conflict(format!(
+                        "This session asks {} questions. Answer each of them.",
+                        b.questions.len()
+                    )));
+                }
+                let answers =
+                    syncaidync_core::ask::answers_from_words(&b.questions, &[text.to_string()]);
+                return self
+                    .answer(id, since, &b.message, Reply::Answers(answers))
+                    .await;
+            }
+        }
         let term = self
             .terminal(id)
             .await
@@ -607,6 +665,78 @@ impl Registry {
         send_text(&term, text, submit)
             .await
             .map_err(CreateError::bad_request)?;
+        Ok(())
+    }
+
+    /// Answer what a session is blocked on, in its own prompt. `since` and `message` name the
+    /// block you saw: when the session has moved on, nothing is typed.
+    pub async fn answer(
+        &self,
+        id: &str,
+        since: u64,
+        message: &str,
+        reply: Reply,
+    ) -> Result<(), CreateError> {
+        use syncaidync_core::ask::{answer_keys, Key};
+        let _one = AnswerGuard::take(&self.answering, id)
+            .ok_or_else(|| CreateError::conflict("That answer is already on its way."))?;
+        let gone = || CreateError::conflict("The session is no longer waiting on that.");
+        let session = self
+            .get(id)
+            .await
+            .ok_or_else(|| CreateError::not_found("No session with that id."))?;
+        let blocked = session
+            .blocked
+            .as_ref()
+            .filter(|b| {
+                // An approval names all it allows: two long commands can start the same.
+                let shown = if b.request.is_empty() {
+                    &b.message
+                } else {
+                    &b.request
+                };
+                session.live && session.state_since == since && shown == message
+            })
+            .ok_or_else(gone)?;
+        if matches!(reply, Reply::Approve | Reply::Deny(_)) && blocked.request.is_empty() {
+            return Err(CreateError::bad_request(
+                "This approval can only be given in its session.",
+            ));
+        }
+        let term = self.terminal(id).await.ok_or_else(gone)?;
+        let approved = reply == Reply::Approve;
+        let keys = match reply {
+            Reply::Answers(a) => {
+                answer_keys(&blocked.questions, &a).map_err(CreateError::bad_request)?
+            }
+            Reply::Approve => vec![Key::Press("1".into())],
+            Reply::Deny(why) => {
+                // Refusing stops the agent's turn, so a message has to follow.
+                let why = match why.trim() {
+                    "" => "I said no to that. Do it another way, or finish without it.",
+                    w => w,
+                };
+                vec![
+                    Key::Press("\u{1b}".into()),
+                    Key::Paste(why.to_string()),
+                    Key::Press("\r".into()),
+                ]
+            }
+        };
+        for (i, key) in keys.iter().enumerate() {
+            if i > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(KEY_GAP_MS)).await;
+            }
+            match key {
+                Key::Press(k) => term.write(k.as_bytes()).await,
+                Key::Paste(t) => send_text(&term, t, false).await,
+            }
+            .map_err(CreateError::bad_request)?;
+        }
+        if approved {
+            // Its next report comes when the approved tool ends, which can take a while.
+            self.apply_signal(id, Signal::PromptSubmitted).await?;
+        }
         Ok(())
     }
 
@@ -789,12 +919,14 @@ impl Registry {
         let bytes = term.snapshot().await;
         let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
         let prompt = match agent {
-            AgentId::Shell => {
-                shell_question(&tail).map(|message| Signal::QuestionAsked { message })
-            }
+            AgentId::Shell => shell_question(&tail).map(|message| Signal::QuestionAsked {
+                message,
+                questions: Vec::new(),
+            }),
             AgentId::Cursor if syncaidync_core::agents::awaiting_command_approval(&tail) => {
                 Some(Signal::ApprovalNeeded {
                     message: "Run this command?".into(),
+                    request: String::new(),
                 })
             }
             _ => None,
@@ -890,6 +1022,7 @@ impl Registry {
         ) {
             (State::Working, Some(true)) => Signal::ApprovalNeeded {
                 message: "Waiting for your approval in its terminal".into(),
+                request: String::new(),
             },
             (State::Blocked, Some(false)) => Signal::PromptSubmitted,
             _ => return,
@@ -1205,10 +1338,11 @@ impl Registry {
     }
 
     async fn publish_session(&self, session: &Session) {
-        self.hub.publish("session", session);
+        // The lead first: a question it takes is marked as its own before you hear of it.
         if let Some(lead) = self.works().and_then(|w| w.lead()) {
             lead.session_changed(session);
         }
+        self.hub.publish("session", session);
     }
 
     async fn persist(&self) {

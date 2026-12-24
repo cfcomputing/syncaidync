@@ -675,6 +675,15 @@ Work decide rules (pure):
 
 ### 7.12 Lead turn
 
+**Who hears of a block first.** When a session in a work asks a question and follow-ups are on, the
+lead holds it: the page counts and alerts it only once the lead lets go, 1.5 s after its turn or
+after 120 s at most. With follow-ups off, at the hourly cap, or after a restart it is yours at
+once. Approvals are yours at once. What the lead asks in that turn carries the session's refs, so
+its card shows it as the lead's advice.
+
+A question from the lead is open until its entry is `closed`: you answered it (`answers` names
+it, or it was the only open one), dismissed it, or the session it is about moved on.
+
 `POST /lead/ask` writes a `message` entry with a new turn id and returns 202 at once. An optional
 `workspace` (the Where picker in Ask: worktree, folder or scratch) sets where every
 `start_work` of that turn runs, over the lead's choice and the default; follow-up turns never
@@ -717,6 +726,7 @@ the board:
 | `edit_node { work, node, title?, kind?, goal?, done_when?, depends_on?, agent? }` | work drafting | Change the node |
 | `drop_node { work, node }` | work drafting | Remove the node |
 | `start_draft { work }` | work drafting | Start it |
+| `answer { session, answers }` | session live and Blocked on a question | One string per question: an option's label, or words |
 | `send { session, text }` | session live and Ready, or Blocked on a question | Type the text and submit |
 | `more { session, text }` | session live with a met goal | Keep working… |
 | `retry { work, node }` | node failed | Retry |
@@ -816,7 +826,8 @@ Base path `/api/v1`. JSON in, JSON out, unless noted. `{id}` is a session id, `{
 | `POST /sessions/{id}/archive` | `{ archived: bool }` | Session. Archive requires an ended session. Restore before resuming. |
 | `POST /sessions/{id}/snooze` | `{ snoozed: bool }` | Session |
 | `POST /sessions/{id}/title` | `{ title }` (1–120 chars after trim) | Session |
-| `POST /sessions/{id}/send` | `{ text, submit: bool }` | 204; 409 if not live |
+| `POST /sessions/{id}/send` | `{ text, submit: bool }` | 204; 409 if not live. Submitted text answers a single question with options; with several questions, 409 |
+| `POST /sessions/{id}/answer` | `{ since, message, answers: [{ choices, text }] }` or `{ since, message, approve, text? }` | 204. `since` is the session's `state_since` and `message` the `blocked.request` (or `blocked.message`) you saw; 409 when the session moved on, 400 when the answer does not fit |
 | `GET /sessions/{id}/terminal[?mode=view]` | | WebSocket (section 9.2) |
 | `GET /sessions/{id}/links` | | `{ repo_url, branch_url, pull: { number, url, state } \| null }` (any may be null) |
 | `GET /sessions/{id}/removal` | | `{ owned, dirty, unpushed, path }`, for the remove dialog |
@@ -884,10 +895,11 @@ All goal routes on a session without a goal → 404.
 | `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
 | `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |
 | `GET /lead` | | `{ version, settings, journal: [Entry], thinking, thread: { turns, started_at } \| null }` (journal oldest first) |
-| `POST /lead/ask` | `{ text, workspace?, about? }` | 202 `{ turn }` (§7.12); 400 when a picked workspace has no path or `about` names something not on the board |
+| `POST /lead/ask` | `{ text, workspace?, about?, answers? }` | 202 `{ turn }` (§7.12); 400 when a picked workspace has no path or `about` names something not on the board |
 | `POST /lead/journal` | `{ text, pinned?, refs? }` | 201 Entry (`note`) |
 | `PATCH /lead/journal/{id}` | `{ text?, pinned? }` (at least one) | Entry |
 | `DELETE /lead/journal/{id}` | | 204 |
+| `POST /lead/journal/{id}/dismiss` | | 204; closes a question from the lead. 409 when it is already closed |
 | `PUT /lead/settings` | LeadSettings | LeadSettings |
 | `DELETE /lead/thread` | | 200 `{ thread: null }`; the next turn starts a new conversation and an event says so |
 
@@ -1039,6 +1051,7 @@ Base path `/agent/v1`. Bearer signal token.
 | `lead_settings` | LeadSettings |
 | `lead_thread` | `{ turns, started_at }` or null |
 | `lead_turn` | `{ turn, state }` (`thinking` or `idle`) |
+| `lead_holding` | `[{ session, since }]`: blocks the lead is dealing with (also `holding` in `GET /lead`) |
 | `work_notice` | `{ id, kind, message }` — auto-merge outcome for a toast (`kind`: `ok`, `error`, or empty) |
 
 A comment line `: ping` goes out every 20 seconds. Events are fanned out through one

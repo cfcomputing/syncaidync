@@ -1,7 +1,5 @@
 import { DyncElement, html } from "../lib/element.js";
-import { store } from "../lib/store.js";
 import { openDialog } from "../lib/dialog.js";
-import { openQuestions } from "../lib/journal.js";
 import { openNewSession } from "./dync-new-session.js";
 import { openNewWork } from "./dync-new-work.js";
 import * as route from "../lib/route.js";
@@ -85,9 +83,4 @@ export function openAsk(opts) {
     document.body.appendChild(el);
   }
   el.open(opts);
-}
-
-/** How many questions from the lead wait for your answer. */
-export function questionsCount() {
-  return openQuestions(store.journal.values()).length;
 }

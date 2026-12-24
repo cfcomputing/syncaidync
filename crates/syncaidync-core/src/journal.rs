@@ -50,9 +50,12 @@ pub struct Entry {
     /// The lead turn that wrote it, when one did.
     #[serde(default)]
     pub turn: Option<String>,
-    /// The lead asked you this. It stays open in Your move until you next message the lead.
+    /// The lead asked you this. It stays open in Your move until it is `closed`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub question: bool,
+    /// A question you answered or dismissed, or one that no longer matters.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
 }
 
 /// The lead's ongoing conversation with its agent: each turn continues it, so the lead
@@ -148,6 +151,17 @@ pub fn edit_entry(
         }
     }
     Ok(changed)
+}
+
+/// Close the questions that have a message to the lead after them: how a journal written
+/// before questions were answered one by one says they are settled.
+pub fn close_answered(entries: &mut [Entry]) {
+    let Some(last) = entries.iter().rposition(|e| e.kind == EntryKind::Message) else {
+        return;
+    };
+    for e in &mut entries[..last] {
+        e.closed |= e.question;
+    }
 }
 
 /// Keep the journal under `max`: drop the oldest unpinned events, then the oldest unpinned
@@ -485,6 +499,7 @@ mod tests {
     fn entry(id: &str, kind: EntryKind, pinned: bool) -> Entry {
         Entry {
             question: false,
+            closed: false,
             id: id.into(),
             at: 1,
             kind,
@@ -562,5 +577,31 @@ mod tests {
         crate::work::drop_work(&mut dropped, 5);
         let ev = work_events(Some(&draft), &dropped);
         assert!(texts(&ev).iter().any(|t| t.contains("was dropped")));
+    }
+
+    #[test]
+    fn questions_before_your_last_message_are_settled() {
+        let mut list: Vec<Entry> = ["q", "m", "q"]
+            .iter()
+            .map(|k| Entry {
+                id: "e".into(),
+                at: 1,
+                kind: if *k == "m" {
+                    EntryKind::Message
+                } else {
+                    EntryKind::Action
+                },
+                text: "x".into(),
+                refs: Refs::default(),
+                pinned: false,
+                edited_at: None,
+                turn: None,
+                question: *k == "q",
+                closed: false,
+            })
+            .collect();
+        close_answered(&mut list);
+        let closed: Vec<bool> = list.iter().map(|e| e.closed).collect();
+        assert_eq!(closed, [true, false, false]);
     }
 }

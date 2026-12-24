@@ -3,14 +3,13 @@ import { brandMark, wordmark } from "../lib/brand.js";
 import { icon } from "../lib/icons.js";
 import * as themes from "../lib/themes.js";
 import * as prefs from "../lib/prefs.js";
-import { openAsk, questionsCount } from "./dync-ask.js";
-import { openQuestions } from "../lib/journal.js";
+import { openAsk } from "./dync-ask.js";
+import { askLabel, openAsks, readySessions } from "../lib/asks.js";
+import { openAskCard } from "../lib/alerts.js";
 import { nodeWaitLabel } from "../lib/nodewait.js";
 import { openImport } from "./dync-import.js";
 import { openSettings } from "./dync-settings.js";
 import { store } from "../lib/store.js";
-import { queueCounts, queueSessions } from "../lib/queue.js";
-import { draftWorks, gateClassLabel, gatedWorks, queueWithGates, strictestGate } from "../lib/work.js";
 import { openMenuBelow, closeMenu } from "../lib/menu.js";
 import { stateLabel } from "../lib/labels.js";
 import * as route from "../lib/route.js";
@@ -206,33 +205,19 @@ export class DyncTopbar extends DyncElement {
   }
 
   #openQueueMenu(pill) {
-    const merged = queueWithGates(queueSessions(store.sessions), store.works);
-    const questions = openQuestions(store.journal.values());
-    if (!merged.length && !questions.length) return;
+    const asks = openAsks(store);
+    const ready = readySessions(store.sessions);
+    if (!asks.length && !ready.length) return;
     if (pill.getAttribute("aria-expanded") === "true") {
       closeMenu();
       pill.setAttribute("aria-expanded", "false");
       return;
     }
-    const items = merged.map((item) => {
-      if (item.kind === "draft") {
-        return { id: `work:${item.id}`, label: `${item.work.title || "Work"} · Ready to start` };
-      }
-      if (item.kind === "work") {
-        const n = item.work.gates?.length || 0;
-        const cls = strictestGate(item.work);
-        const gate = n > 1 ? `${n} gates` : cls ? `${gateClassLabel(cls)} gate` : "Gate";
-        return {
-          id: `work:${item.id}`,
-          label: `${item.work.title || "Work"} · ${gate}`,
-        };
-      }
-      return { id: `session:${item.id}`, label: queueItemLabel(item.session) };
-    });
-    for (const q of questions) {
-      const t = String(q.text || "");
-      items.unshift({ id: `ask:${q.id}`, label: `Lead asks · ${t.length > 48 ? `${t.slice(0, 45)}…` : t}` });
-    }
+    const cut = (t) => (t.length > 48 ? `${t.slice(0, 45)}…` : t);
+    const items = [
+      ...asks.map((a) => ({ id: `ask:${a.key}`, label: cut(`${askLabel(a.kind)} · ${a.kind === "lead" ? a.line : a.title}`) })),
+      ...ready.map((x) => ({ id: `session:${x.id}`, label: queueItemLabel(x) })),
+    ];
     const menu = openMenuBelow(pill, items, (id) => this.#pickQueueItem(id));
     menu.classList.add("queue-menu");
     pill.setAttribute("aria-expanded", "true");
@@ -243,11 +228,7 @@ export class DyncTopbar extends DyncElement {
   #pickQueueItem(id) {
     if (!id) return;
     if (id.startsWith("ask:")) {
-      openAsk();
-      return;
-    }
-    if (id.startsWith("work:")) {
-      this.#navigate({ name: "work", id: id.slice(5) });
+      openAskCard(id.slice(4));
       return;
     }
     const sessionId = id.startsWith("session:") ? id.slice(8) : id;
@@ -290,13 +271,9 @@ export class DyncTopbar extends DyncElement {
   #syncQueue() {
     const pill = this.querySelector('[data-slot="queue"]');
     if (!pill) return;
-    const counts = queueCounts(store.sessions);
-    const gated = gatedWorks(store.works);
-    const gates = gated.length;
-    const gateCount = gated.reduce((n, w) => n + (w.gates?.length || 0), 0);
-    const drafts = draftWorks(store.works).length;
-    const asks = questionsCount();
-    const total = counts.total + gates + drafts + asks;
+    const asks = openAsks(store);
+    const ready = readySessions(store.sessions).length;
+    const total = asks.length + ready;
     const label = pill.querySelector("[data-queue-label]");
     if (total === 0) {
       if (pill.getAttribute("aria-expanded") === "true") closeMenu();
@@ -312,11 +289,15 @@ export class DyncTopbar extends DyncElement {
     const text = total === 1 ? "Your move · 1" : `Your move · ${total}`;
     if (label) label.textContent = text;
     const parts = [];
-    if (counts.blocked) parts.push(`${counts.blocked} blocked`);
-    if (counts.ready) parts.push(`${counts.ready} ready`);
-    if (gateCount) parts.push(`${gateCount} gate${gateCount === 1 ? "" : "s"}`);
-    if (drafts) parts.push(`${drafts} work${drafts === 1 ? "" : "s"} to start`);
-    if (asks) parts.push(`${asks} question${asks === 1 ? "" : "s"} from the lead`);
+    const count = (one, many, ...kinds) => {
+      const n = asks.filter((a) => kinds.includes(a.kind)).length;
+      if (n) parts.push(`${n} ${n === 1 ? one : many}`);
+    };
+    count("blocked", "blocked", "question", "approval", "startup");
+    count("question from the lead", "questions from the lead", "lead");
+    count("gate", "gates", "gate");
+    count("work to start", "works to start", "draft");
+    if (ready) parts.push(`${ready} ready`);
     pill.title = parts.join(", ") || "Your move";
   }
 

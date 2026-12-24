@@ -1,0 +1,128 @@
+/* —— What needs you: the card and the banner that announces it —— */
+
+.ask-card {
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 3rem);
+  padding: 0;
+  overflow: auto;
+}
+.ask-card form { display: flex; flex-direction: column; gap: 1rem; padding: 1.25rem; }
+.ask-card form[aria-busy] { opacity: 0.6; }
+.ask-card-head { display: flex; align-items: center; gap: 0.6rem; }
+.ask-card-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.ask-nav { display: flex; align-items: center; gap: 0.5rem; white-space: nowrap; }
+.ask-nav[hidden] { display: none; }
+.ask-kind {
+  flex: none;
+  padding: 0.15rem 0.55rem;
+  border: var(--border-width) solid color-mix(in srgb, var(--warn) 55%, var(--border));
+  border-radius: 999px;
+  color: var(--warn);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.ask-kind[data-kind="draft"], .ask-kind[data-kind="lead"] {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent-ink);
+}
+
+.ask-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.35rem 0.9rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+.ask-facts dt { color: var(--text-muted); }
+.ask-facts dd {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.ask-facts code, .ask-paths code { font-size: 0.8rem; }
+.ask-says {
+  margin: 0;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  font-size: 0.9rem;
+  white-space: pre-line;
+}
+.ask-says span { margin-right: 0.5rem; color: var(--accent-ink); font-weight: 600; }
+
+.ask-card-body { display: flex; flex-direction: column; gap: 0.9rem; }
+.ask-line { margin: 0; font-size: 1rem; white-space: pre-line; overflow-wrap: anywhere; }
+.ask-question { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+.ask-question legend { margin-bottom: 0.6rem; padding: 0; font-weight: 600; }
+.ask-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  width: 100%;
+  height: auto;
+  padding: 0.65rem 0.8rem;
+  border: var(--border-width) solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+button.ask-option, .ask-option-text { flex-direction: column; gap: 0.15rem; }
+.ask-option-text { display: flex; }
+.ask-option span { color: var(--text-muted); font-size: 0.85rem; font-weight: 400; }
+.ask-option strong { color: var(--text); font-size: 0.95rem; }
+.ask-option:hover, .ask-option:has(input:checked) { border-color: var(--accent); }
+.ask-option input { flex: none; width: auto; margin: 0.2rem 0 0; }
+.ask-words { display: flex; flex-direction: column; gap: 0.25rem; color: var(--text-muted); font-size: 0.82rem; }
+.ask-words textarea { min-height: 0; resize: vertical; }
+.ask-command {
+  margin: 0;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--term-bg);
+  color: var(--term-fg);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask-nodes, .ask-paths { margin: 0; padding-left: 1.4rem; font-size: 0.9rem; }
+.ask-nodes li, .ask-paths li { margin: 0.2rem 0; }
+.ask-actions { display: flex; gap: 0.5rem; }
+.ask-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding-top: 0.9rem;
+  border-top: var(--border-width) solid var(--border);
+}
+.ask-later { margin-left: auto; }
+
+.ask-banner {
+  position: fixed;
+  top: calc(var(--topbar) + 0.75rem);
+  right: 1rem;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: min(30rem, calc(100vw - 2rem));
+  padding: 0.8rem 0.9rem;
+  border: var(--border-width) solid color-mix(in srgb, var(--warn) 50%, var(--border));
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  animation: ask-in 0.25s var(--ease-out);
+}
+.ask-banner[hidden] { display: none; }
+.ask-banner-text { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 0.2rem; min-width: 0; font-size: 0.88rem; }
+.ask-banner-text > :not(.ask-kind) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes ask-in { from { opacity: 0; transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { .ask-banner { animation: none; } }

@@ -267,13 +267,8 @@ pub fn claude_signals(payload: &Value) -> Vec<Signal> {
         }
         "UserPromptSubmit" => out.push(Signal::PromptSubmitted),
         "PreToolUse" => match tool_name {
-            "AskUserQuestion" => {
-                let q = first_question_text(&tool_input).unwrap_or_else(|| "Question".into());
-                out.push(Signal::QuestionAsked { message: q });
-            }
-            "ExitPlanMode" => out.push(Signal::ApprovalNeeded {
-                message: "Plan is ready for your review".into(),
-            }),
+            "AskUserQuestion" => out.push(asked(&tool_input)),
+            "ExitPlanMode" => out.push(plan_ready()),
             _ => out.push(Signal::ToolStarting {
                 name: tool_name.into(),
                 detail: tool_detail(tool_name, &tool_input, cwd),
@@ -282,6 +277,9 @@ pub fn claude_signals(payload: &Value) -> Vec<Signal> {
         "PostToolUse" => out.push(Signal::ToolFinished {
             name: tool_name.into(),
         }),
+        // Claude sends this for its question and plan prompts too, right after PreToolUse.
+        "PermissionRequest" if tool_name == "AskUserQuestion" => out.push(asked(&tool_input)),
+        "PermissionRequest" if tool_name == "ExitPlanMode" => out.push(plan_ready()),
         "PermissionRequest" => {
             let detail = tool_detail(tool_name, &tool_input, cwd);
             let msg = if detail.is_empty() {
@@ -289,7 +287,10 @@ pub fn claude_signals(payload: &Value) -> Vec<Signal> {
             } else {
                 format!("{tool_name}: {detail}")
             };
-            out.push(Signal::ApprovalNeeded { message: msg });
+            out.push(Signal::ApprovalNeeded {
+                message: msg,
+                request: whole_request(tool_name, &tool_input),
+            });
         }
         "Notification" => {
             let ntype = payload
@@ -297,7 +298,7 @@ pub fn claude_signals(payload: &Value) -> Vec<Signal> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             match ntype {
-                "permission_prompt" => out.push(Signal::ApprovalNeeded {
+                "permission_prompt" => out.push(Signal::PromptShowing {
                     message: if message.is_empty() {
                         "Needs approval".into()
                     } else {
@@ -310,6 +311,7 @@ pub fn claude_signals(payload: &Value) -> Vec<Signal> {
                     } else {
                         message
                     },
+                    questions: Vec::new(),
                 }),
                 _ => out.push(Signal::Other),
             }
@@ -323,6 +325,36 @@ pub fn claude_signals(payload: &Value) -> Vec<Signal> {
         }
     }
     out
+}
+
+fn asked(input: &Value) -> Signal {
+    Signal::QuestionAsked {
+        message: first_question_text(input).unwrap_or_else(|| "Question".into()),
+        questions: crate::ask::read_questions(input),
+    }
+}
+
+/// Its first answer also allows edits without asking, so it is left to the terminal.
+fn plan_ready() -> Signal {
+    Signal::ApprovalNeeded {
+        message: "Plan is ready for your review".into(),
+        request: String::new(),
+    }
+}
+
+/// All that an approval would allow, for a card that can give it. Empty when it is too long to
+/// show whole: then it is read and answered in the terminal.
+fn whole_request(tool: &str, input: &Value) -> String {
+    const MAX: usize = 6_000;
+    let text = match input.get("command").and_then(Value::as_str) {
+        Some(command) if tool == "Bash" => command.to_string(),
+        _ if input.is_null() => String::new(),
+        _ => serde_json::to_string_pretty(input).unwrap_or_default(),
+    };
+    if text.chars().count() > MAX {
+        return String::new();
+    }
+    text
 }
 
 fn first_question_text(input: &Value) -> Option<String> {
@@ -498,7 +530,8 @@ mod tests {
                 "tool_input": {"questions": [{"question": "Which DB?"}]}
             })),
             vec![Signal::QuestionAsked {
-                message: "Which DB?".into()
+                message: "Which DB?".into(),
+                questions: Vec::new(),
             }]
         );
         assert_eq!(
@@ -508,7 +541,8 @@ mod tests {
                 "tool_input": {}
             })),
             vec![Signal::ApprovalNeeded {
-                message: "Plan is ready for your review".into()
+                message: "Plan is ready for your review".into(),
+                request: String::new(),
             }]
         );
         assert_eq!(
@@ -518,8 +552,21 @@ mod tests {
                 "tool_input": {"command": "ls"}
             })),
             vec![Signal::ApprovalNeeded {
-                message: "Bash: ls".into()
+                message: "Bash: ls".into(),
+                request: "ls".into(),
             }]
+        );
+        // Claude sends this right after PreToolUse; it is still the same question.
+        let input =
+            json!({"questions": [{"question": "Which DB?", "options": [{"label": "Lite"}]}]});
+        let both = ["PreToolUse", "PermissionRequest"].map(|event| {
+            a.signals(&json!({
+                "hook_event_name": event, "tool_name": "AskUserQuestion", "tool_input": input
+            }))
+        });
+        assert_eq!(both[0], both[1]);
+        assert!(
+            matches!(&both[0][0], Signal::QuestionAsked { questions, .. } if questions.len() == 1)
         );
         assert_eq!(
             a.signals(&json!({
@@ -527,7 +574,7 @@ mod tests {
                 "notification_type": "permission_prompt",
                 "message": "Allow Bash?"
             })),
-            vec![Signal::ApprovalNeeded {
+            vec![Signal::PromptShowing {
                 message: "Allow Bash?".into()
             }]
         );
@@ -566,5 +613,18 @@ mod tests {
         assert_eq!(u.cost_usd, Some(0.42));
         assert_eq!(u.context_pct, Some(31));
         assert!(a.usage(&json!({})).is_none());
+    }
+
+    #[test]
+    fn an_approval_shows_all_of_it_or_cannot_be_given_from_a_card() {
+        let long = format!("echo one\n{}\nrm -rf /", "x".repeat(500));
+        assert_eq!(whole_request("Bash", &json!({ "command": long })), long);
+        let edit = whole_request("Edit", &json!({"file_path": "/a", "new_string": "b"}));
+        assert!(edit.contains("/a") && edit.contains("new_string"));
+        assert_eq!(
+            whole_request("Bash", &json!({"command": "x".repeat(7_000)})),
+            ""
+        );
+        assert_eq!(whole_request("Bash", &Value::Null), "");
     }
 }

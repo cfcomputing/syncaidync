@@ -1,8 +1,9 @@
 //! The lead's journal and settings, saved in `lead.json`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use syncaidync_core::{
@@ -25,6 +26,15 @@ use crate::works::{self, Works};
 
 mod keeper;
 
+/// 2: questions are closed one by one.
+const FILE_VERSION: u32 = 2;
+
+/// The longest you wait to hear of a block the lead took, even when its turn hangs.
+const HOLD_LIMIT: Duration = Duration::from_secs(120);
+
+/// After the lead's turn, time for an answered agent to report that it moved on.
+const HOLD_SETTLE: Duration = Duration::from_millis(1_500);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LeadFile {
     pub version: u32,
@@ -40,7 +50,7 @@ pub struct LeadFile {
 impl Default for LeadFile {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: FILE_VERSION,
             settings: LeadSettings::default(),
             journal: Vec::new(),
             thread: None,
@@ -73,6 +83,11 @@ pub struct Lead {
     cap_noted_at: std::sync::atomic::AtomicU64,
     /// Session questions already handed to the lead, by session id and the time it blocked.
     asked: std::sync::Mutex<HashSet<(String, u64)>>,
+    /// Blocks the lead is dealing with, by session: when each began. You are not alerted to
+    /// these. Kept in memory only, so after a restart every block is yours to see.
+    holding: std::sync::Mutex<HashMap<String, u64>>,
+    /// Sessions seen blocked, so the lead's questions about them close when they move on.
+    blocked: std::sync::Mutex<HashSet<String>>,
     /// The keeper's runs, per work.
     keeper_runs: std::sync::Mutex<keeper::Runs>,
 }
@@ -80,10 +95,14 @@ pub struct Lead {
 impl Lead {
     pub fn load(home: &Path, hub: Hub) -> Arc<Self> {
         let path = home.join("lead.json");
-        let file = match store::load::<LeadFile>(&path) {
+        let mut file = match store::load::<LeadFile>(&path) {
             Ok(Some(f)) => f,
             _ => LeadFile::default(),
         };
+        if file.version < FILE_VERSION {
+            syncaidync_core::journal::close_answered(&mut file.journal);
+            file.version = FILE_VERSION;
+        }
         Arc::new_cyclic(|me| Self {
             inner: Mutex::new(file),
             saver: Saver::new(path),
@@ -96,6 +115,8 @@ impl Lead {
             auto_times: std::sync::Mutex::new(Vec::new()),
             cap_noted_at: std::sync::atomic::AtomicU64::new(0),
             asked: std::sync::Mutex::new(HashSet::new()),
+            holding: std::sync::Mutex::new(HashMap::new()),
+            blocked: std::sync::Mutex::new(HashSet::new()),
             keeper_runs: std::sync::Mutex::new(keeper::Runs::default()),
         })
     }
@@ -113,19 +134,25 @@ impl Lead {
     /// Start a turn without a message from you, if follow-ups are on and the hourly cap
     /// allows. `trigger` is the entry that caused it; it joins the turn.
     async fn start_auto(&self, trigger: Entry, input: String) {
-        self.start_auto_about(trigger, input, Refs::default(), false)
-            .await;
+        let about = trigger.refs.clone();
+        self.start_auto_about(trigger, input, about, false).await;
     }
 
     /// An automatic turn about `about` (its reply links there). `always` runs it with
     /// follow-ups paused, for what you asked to hear: a finished work's result.
-    async fn start_auto_about(&self, trigger: Entry, input: String, about: Refs, always: bool) {
+    async fn start_auto_about(
+        &self,
+        trigger: Entry,
+        input: String,
+        about: Refs,
+        always: bool,
+    ) -> bool {
         let settings = self.inner.lock().await.settings.clone();
         if !settings.follow_up && !always {
-            return;
+            return false;
         }
         let (Some(me), Some((reg, works))) = (self.me.upgrade(), self.links()) else {
-            return;
+            return false;
         };
         let now = now_ms();
         let allowed = {
@@ -151,7 +178,7 @@ impl Lead {
                     )
                     .await;
             }
-            return;
+            return false;
         }
         let turn = uuid_v4();
         {
@@ -168,6 +195,7 @@ impl Lead {
             from_person: false,
         };
         tokio::spawn(me.turn_task(turn, input, asked, reg, works));
+        true
     }
 
     /// A turn as a boxed, `Send` future. Turns start sessions and sessions can start turns, so
@@ -186,6 +214,7 @@ impl Lead {
     /// A session changed. When a session in a work stops to ask a question, or its goal stops
     /// and waits for you, the lead hears it.
     pub fn session_changed(&self, s: &Session) {
+        self.note_block(s);
         let (Some(work), Some(node)) = (s.work.clone(), s.node.clone()) else {
             return;
         };
@@ -205,7 +234,14 @@ impl Lead {
         let Some(me) = self.me.upgrade() else {
             return;
         };
+        let since = s.state_since;
+        // Yours at once when the lead will not look at it.
+        let follows = self.inner.try_lock().map_or(true, |g| g.settings.follow_up);
+        if follows && self.links.get().is_some() {
+            self.hold(&s.id, since);
+        }
         let (id, title, message) = (s.id.clone(), s.title.clone(), blocked.message.clone());
+        let options = syncaidync_core::ask::questions_text(&blocked.questions);
         // Run apart from the caller: it may hold the registry's or the works' locks.
         tokio::spawn(async move {
             let short: String = message.trim().chars().take(240).collect();
@@ -220,11 +256,136 @@ impl Lead {
                 session: Some(id.clone()),
             };
             let Ok(entry) = me.add(EntryKind::Event, &text, refs, false, None).await else {
+                me.release(&id, since);
                 return;
             };
-            let input = question_input(&id, &title, &work, &node, &message);
-            me.start_auto(entry, input).await;
+            let asked = if options.is_empty() { message } else { options };
+            let input = question_input(&id, &title, &work, &node, &asked);
+            let about = entry.refs.clone();
+            if !me.start_auto_about(entry, input, about, false).await {
+                me.release(&id, since);
+            }
         });
+    }
+
+    /// The blocks the lead is dealing with, for the page.
+    pub fn holding(&self) -> serde_json::Value {
+        let g = self.holding.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter()
+            .map(|(id, since)| serde_json::json!({ "session": id, "since": since }))
+            .collect()
+    }
+
+    fn hold(&self, id: &str, since: u64) {
+        self.holding
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.to_string(), since);
+        self.hub.publish("lead_holding", &self.holding());
+        let (me, id) = (self.me.clone(), id.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(HOLD_LIMIT).await;
+            if let Some(me) = me.upgrade() {
+                me.release(&id, since);
+            }
+        });
+    }
+
+    /// Hand a block to you, when it is still the one the lead took.
+    fn release(&self, id: &str, since: u64) {
+        {
+            let mut g = self.holding.lock().unwrap_or_else(|e| e.into_inner());
+            if g.get(id) != Some(&since) {
+                return;
+            }
+            g.remove(id);
+        }
+        self.hub.publish("lead_holding", &self.holding());
+    }
+
+    /// Release what a finished turn was about, once an answered agent had time to move on.
+    fn release_after_turn(&self, about: &Refs) {
+        let Some(id) = about.session.clone() else {
+            return;
+        };
+        let since = {
+            let g = self.holding.lock().unwrap_or_else(|e| e.into_inner());
+            g.get(&id).copied()
+        };
+        let (Some(since), me) = (since, self.me.clone()) else {
+            return;
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(HOLD_SETTLE).await;
+            if let Some(me) = me.upgrade() {
+                me.release(&id, since);
+            }
+        });
+    }
+
+    /// When a session moves on from a block, the lead lets go of it and what the lead asked
+    /// you about it is settled.
+    fn note_block(&self, s: &Session) {
+        let was = {
+            let mut g = self.blocked.lock().unwrap_or_else(|e| e.into_inner());
+            if s.state == State::Blocked {
+                g.insert(s.id.clone());
+                return;
+            }
+            g.remove(&s.id)
+        };
+        if !was {
+            return;
+        }
+        let since = {
+            let g = self.holding.lock().unwrap_or_else(|e| e.into_inner());
+            g.get(&s.id).copied()
+        };
+        if let Some(since) = since {
+            self.release(&s.id, since);
+        }
+        let (me, id) = (self.me.clone(), s.id.clone());
+        tokio::spawn(async move {
+            if let Some(me) = me.upgrade() {
+                me.close_questions(|e| e.refs.session.as_deref() == Some(id.as_str()))
+                    .await;
+            }
+        });
+    }
+
+    async fn close_questions(&self, which: impl Fn(&Entry) -> bool) {
+        let mut g = self.inner.lock().await;
+        let mut changed = false;
+        for e in g.journal.iter_mut() {
+            if e.question && !e.closed && which(e) {
+                e.closed = true;
+                changed = true;
+                self.hub.publish("lead_entry", &*e);
+            }
+        }
+        if changed {
+            self.save(&g).await;
+        }
+    }
+
+    /// Settle a question from the lead without answering it.
+    pub async fn dismiss(&self, id: &str) -> Result<(), ApiError> {
+        self.open_question(id).await?;
+        self.close_questions(|e| e.id == id).await;
+        Ok(())
+    }
+
+    async fn open_question(&self, id: &str) -> Result<Entry, ApiError> {
+        let g = self.inner.lock().await;
+        let e = g
+            .journal
+            .iter()
+            .find(|e| e.id == id && e.question)
+            .ok_or_else(|| ApiError::not_found("No question with that id."))?;
+        if e.closed {
+            return Err(ApiError::conflict("That question is already settled."));
+        }
+        Ok(e.clone())
     }
 
     /// Take a turn in the lead's ongoing conversation: continue it when there is one for this
@@ -326,10 +487,23 @@ impl Lead {
         self: &Arc<Self>,
         text: &str,
         chosen: Option<WorkWorkspace>,
-        about: Refs,
+        mut about: Refs,
+        answers: Option<&str>,
         reg: Arc<Registry>,
         works: Arc<Works>,
     ) -> Result<String, ApiError> {
+        // With one question open, a message is taken as its answer.
+        let question = match answers {
+            Some(id) => Some(self.open_question(id).await?),
+            None => {
+                let g = self.inner.lock().await;
+                let mut open = g.journal.iter().filter(|e| e.question && !e.closed);
+                open.next().filter(|_| open.next().is_none()).cloned()
+            }
+        };
+        if let (Some(q), true) = (&question, about == Refs::default()) {
+            about = q.refs.clone();
+        }
         let turn = uuid_v4();
         let entry = self
             .add(
@@ -340,9 +514,16 @@ impl Lead {
                 Some(turn.clone()),
             )
             .await?;
+        let mut input = entry.text;
+        if let Some(q) = question {
+            self.close_questions(|e| e.id == q.id).await;
+            if answers.is_some() {
+                input = format!("My answer to your question “{}”:\n{input}", q.text);
+            }
+        }
         tokio::spawn(self.clone().turn_task(
             turn.clone(),
-            entry.text,
+            input,
             TurnAsk {
                 chosen,
                 about,
@@ -470,6 +651,12 @@ impl Lead {
                         Ok(done) => action_summary(action, Ok(done)),
                         Err(why) => action_summary(action, Err(why)),
                     };
+                    // What the lead asks belongs with what the turn was about.
+                    let refs = if refs == Refs::default() {
+                        asked.about.clone()
+                    } else {
+                        refs
+                    };
                     let line: String = line.chars().take(MAX_ENTRY_TEXT).collect();
                     let question = matches!(action, LeadAction::AskUser { .. }) && outcome.is_ok();
                     let _ = self
@@ -479,6 +666,7 @@ impl Lead {
             }
         }
         self.set_thinking(false, turn);
+        self.release_after_turn(&asked.about);
     }
 
     /// Run one checked action through the same code the board uses.
@@ -663,6 +851,26 @@ impl Lead {
                     Err(e) => (Err(e.into_api().message), refs),
                 }
             }
+            LeadAction::Answer { session, answers } => {
+                let refs = session_refs(state, session);
+                let Some(s) = reg.get(session).await else {
+                    return (Err("No session with that id.".into()), refs);
+                };
+                let Some(b) = s.blocked else {
+                    return (Err("It is no longer asking.".into()), refs);
+                };
+                let done = if b.questions.is_empty() {
+                    reg.send(session, answers.join("\n").trim(), true).await
+                } else {
+                    let picked = syncaidync_core::ask::answers_from_words(&b.questions, answers);
+                    let reply = crate::registry::Reply::Answers(picked);
+                    reg.answer(session, s.state_since, &b.message, reply).await
+                };
+                match done {
+                    Ok(()) => (Ok("sent".into()), refs),
+                    Err(e) => (Err(e.into_api().message), refs),
+                }
+            }
             LeadAction::More { session, text } => {
                 let refs = session_refs(state, session);
                 match crate::goals::keep_working(reg.clone(), session.clone(), text.clone(), None)
@@ -758,6 +966,7 @@ impl Lead {
             edited_at: None,
             turn,
             question,
+            closed: false,
         };
         let mut g = self.inner.lock().await;
         g.journal.push(entry.clone());

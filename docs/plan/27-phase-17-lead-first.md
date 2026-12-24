@@ -1,6 +1,6 @@
 # Phase 17: Lead first
 
-**Status: agreed 2026-12-24. WO-41 built; WO-42 to WO-45 not started.**
+**Status: agreed 2026-12-24. WO-41 and WO-42 built; WO-43 to WO-45 not started.**
 
 ## Why
 
@@ -70,9 +70,9 @@ Changing where a drafted work runs.
 
 **Build.**
 
-- An **ask** is its own record: work, node, session, the question, its options, what the agent was
-  doing, the lead's recommendation, and whether it is open or answered. Answering one leaves the
-  others open.
+- An **ask** is read from what is already stored: a session's block, a question from the lead, a
+  gate or a drafted work (`web/js/lib/asks.js`). There is no second record to fall out of step.
+  Answering one leaves the others open.
 - Keep every question and option an agent offers, not only the first question's text.
 - A node's block alerts you only after the lead has passed it on, or when follow-ups are paused
   or the hourly cap is reached. A block must never go quiet because the lead was busy or failed.
@@ -80,8 +80,9 @@ Changing where a drafted work runs.
   a text box. The browser and macOS notifications open that card.
 - Gates and drafts use the same card.
 
-**Verify first.** How an answer reaches each CLI's multiple-choice prompt. Replies are pasted as
-text today, which may not pick an option. Try it in a real session of each agent before building.
+**Verified.** Claude's question and approval prompts take answers as keys
+([04](04-agent-adapters.md)). Codex, Pi and Cursor report no options, so their cards take words for
+a question and open the session for an approval.
 
 ## WO-43: The command center as home
 

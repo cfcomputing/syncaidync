@@ -134,6 +134,44 @@ pub async fn send(state: &AppState, id: &str, req: Request<Incoming>) -> ApiResu
     Ok(empty(StatusCode::NO_CONTENT))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerBody {
+    since: u64,
+    message: String,
+    #[serde(default)]
+    answers: Option<Vec<syncaidync_core::ask::Answer>>,
+    #[serde(default)]
+    approve: Option<bool>,
+    /// With `approve: false`, what to do instead.
+    #[serde(default)]
+    text: String,
+}
+
+/// Answer what a session is blocked on from its card.
+pub async fn answer(
+    state: &AppState,
+    id: &str,
+    req: Request<Incoming>,
+) -> ApiResult<Response<Body>> {
+    use crate::registry::Reply;
+    let body: AnswerBody = read_json(req).await?;
+    if body.text.chars().count() > syncaidync_core::ask::MAX_ANSWER {
+        return Err(ApiError::bad_request("That message is too long."));
+    }
+    let reply = match (body.answers, body.approve) {
+        (Some(a), None) => Reply::Answers(a),
+        (None, Some(true)) => Reply::Approve,
+        (None, Some(false)) => Reply::Deny(body.text),
+        _ => return Err(ApiError::bad_request("Send answers or approve.")),
+    };
+    registry(state)?
+        .answer(id, body.since, &body.message, reply)
+        .await
+        .map_err(|e| e.into_api())?;
+    Ok(empty(StatusCode::NO_CONTENT))
+}
+
 pub async fn terminal(
     state: Arc<AppState>,
     id: String,

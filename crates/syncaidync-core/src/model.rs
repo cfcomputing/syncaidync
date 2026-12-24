@@ -29,6 +29,13 @@ pub enum BlockedKind {
 pub struct Blocked {
     pub kind: BlockedKind,
     pub message: String,
+    /// What the agent asks, when it offers options that can be picked from outside its terminal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<crate::ask::Question>,
+    /// Everything an approval would allow. Set only when it is whole and the approval can be
+    /// given or refused from outside its terminal.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub request: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +197,8 @@ pub fn mark_startup_blocked(session: &mut Session, message: impl Into<String>, n
         Some(Blocked {
             kind: BlockedKind::Startup,
             message: message.into(),
+            questions: Vec::new(),
+            request: String::new(),
         }),
         now_ms,
     );

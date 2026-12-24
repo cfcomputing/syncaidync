@@ -1609,3 +1609,121 @@ async fn one_node_starts_right_away_and_you_can_tell_the_lead_to_start_a_draft()
     assert_eq!(did, ["Start the drafted work — “Twice” is running"]);
     assert_eq!(ctx.work(&id).await["status"], "running");
 }
+
+#[tokio::test]
+async fn a_question_goes_to_the_lead_first_and_then_to_you() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let work = ctx
+        .start_work(json!({ "kind": "scratch" }), vec![node_with("n1", &[])])
+        .await;
+    let s1 = node_session(&work, "n1");
+    lead_answers(
+        &ctx,
+        json!({ "reply": "", "actions": [{ "type": "ask_user", "question": "I would pick Lite." }] }),
+    );
+    let hook = |event: &str| {
+        json!({ "hook_event_name": event, "tool_name": "AskUserQuestion",
+                "tool_input": { "questions": [{ "question": "Which DB?",
+                    "options": [{ "label": "Lite" }, { "label": "Postgres" }] }] } })
+    };
+    for event in ["PreToolUse", "PermissionRequest"] {
+        ctx.reg()
+            .apply_agent_payload(&s1, AgentId::Claude, &hook(event))
+            .await
+            .unwrap();
+    }
+    let s = ctx.reg().get(&s1).await.unwrap();
+    let blocked = s.blocked.clone().unwrap();
+    assert_eq!(blocked.questions[0].options.len(), 2);
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    assert_eq!(lead["holding"][0]["session"], s1.as_str());
+
+    // The lead passes it on: its question points at the session, and the block is yours.
+    let asked = wait_journal(&ctx, "the lead's question", |e| e["question"] == true).await;
+    assert_eq!(asked["refs"]["session"], s1.as_str());
+    let mut held = true;
+    for _ in 0..160 {
+        let (_, lead) = ctx.call("GET", "/lead", None).await;
+        held = lead["holding"] != json!([]);
+        if !held {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(!held, "the lead let go of the question");
+
+    // A stale or ill-fitting answer types nothing; the right one reaches the terminal.
+    let path = format!("/sessions/{s1}/answer");
+    let body = |since: u64, answers: Value| json!({ "since": since, "message": "Which DB?", "answers": answers });
+    let since = s.state_since;
+    for (code, body) in [
+        (409, body(since + 1, json!([{ "choices": [0] }]))),
+        (400, body(since, json!([{ "choices": [7] }]))),
+        (400, body(since, json!([null]))),
+        (
+            400,
+            json!({ "since": since, "message": "Which DB?", "approve": true }),
+        ),
+        (400, json!({ "since": since, "message": "Which DB?" })),
+        (204, body(since, json!([{ "text": "Use Duck." }]))),
+    ] {
+        let (status, got) = ctx.call("POST", &path, Some(body)).await;
+        assert_eq!(status, code, "{got}");
+    }
+    let typed = ctx.ts.home.join("fake/typed.txt");
+    for _ in 0..80 {
+        if fs::read_to_string(&typed)
+            .unwrap_or_default()
+            .contains("Use Duck.")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(fs::read_to_string(&typed)
+        .unwrap_or_default()
+        .contains("Use Duck."));
+
+    // Once the agent moves on, what the lead asked about it is settled.
+    ctx.reg()
+        .apply_agent_payload(&s1, AgentId::Claude, &hook("PostToolUse"))
+        .await
+        .unwrap();
+    wait_journal(&ctx, "the settled question", |e| {
+        e["question"] == true && e["closed"] == true
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn questions_from_the_lead_are_answered_one_by_one() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    lead_answers(
+        &ctx,
+        json!({ "reply": "", "actions": [{ "type": "ask_user", "question": "First?" },
+                                          { "type": "ask_user", "question": "Second?" }] }),
+    );
+    ctx.call("POST", "/lead/ask", Some(json!({ "text": "Plan it" })))
+        .await;
+    let first = wait_journal(&ctx, "one", |e| e["text"] == "First?").await;
+    let second = wait_journal(&ctx, "two", |e| e["text"] == "Second?").await;
+    let id = |e: &Value| e["id"].as_str().unwrap().to_string();
+    lead_answers(&ctx, json!({ "reply": "Thanks.", "actions": [] }));
+    let answer = json!({ "text": "Yes", "answers": id(&first) });
+    let (status, _) = ctx.call("POST", "/lead/ask", Some(answer.clone())).await;
+    assert_eq!(status, 202);
+    let (status, _) = ctx.call("POST", "/lead/ask", Some(answer)).await;
+    assert_eq!(status, 409);
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    let closed = |lead: &Value, id: &str| {
+        let journal = lead["journal"].as_array().unwrap().clone();
+        journal.iter().any(|e| e["id"] == id && e["closed"] == true)
+    };
+    assert!(closed(&lead, &id(&first)) && !closed(&lead, &id(&second)));
+    let path = format!("/lead/journal/{}/dismiss", id(&second));
+    assert_eq!(ctx.call("POST", &path, None).await.0, 204);
+    let (_, lead) = ctx.call("GET", "/lead", None).await;
+    assert!(closed(&lead, &id(&second)));
+}

@@ -235,7 +235,7 @@ cannot accept gates, merge, or drop work.
 say what you want; the lead routes it. The dialog shows:
 
 - **The lead asks**: questions the lead put to you. Each also sits in **Your move** (and the
-  tab title count) until you next message the lead; picking it there opens this dialog.
+  tab title count) until you answer or dismiss it; picking it there opens its card.
 - The last turn: your message, the lead's reply, and each thing it did, marked ✓ or ✕ with the
   reason, with links to the work or session it touched.
 - "The lead is thinking…" while a turn runs.
@@ -356,7 +356,13 @@ When a session enters the queue (becomes blocked, or becomes ready):
 - The browser tab title shows the count, for example `(2) SyncAiDync`, and the favicon gets a
   dot.
 - A short sound plays. Blocked and ready use different sounds.
-- A desktop notification appears if the page is not visible and notifications are allowed.
+- A desktop notification appears if the page is not visible and notifications are allowed. When the
+  page is visible, a banner does. Both open the **ask card**.
+- The ask card shows one thing that needs you: what it is about, the work's progress, what the
+  agent just did, the lead's advice, and the way to answer (options, your own words, approve or
+  refuse, accept a gate, start a drafted work). Afterwards it goes on to the next one. Approve is
+  offered only when the card can show the whole request.
+- A question the lead is already dealing with does not alert you.
   Clicking it opens that session.
 - If something stays blocked, a reminder repeats every few minutes (default 5) until handled or
   snoozed.

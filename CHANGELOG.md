@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Ask cards**: when something needs you, a notification or banner opens a card with what it is
+  about, what the agent was doing, the lead's advice, and a way to answer. Pick an option, use your
+  own words, approve or refuse a command, accept a gate, or start a drafted work, and the agent
+  carries on. The lead gets a question first, so you hear only about what it could not settle.
+  Answering one question from the lead no longer closes the others.
+- Fixed: a question from Claude turned into an approval a moment later.
 - **Confirm the graph before it runs**: when the lead plans a work with more than one node, it is
   saved as a draft and nothing starts until you press **Start** (in the driver, on the map, on the
   board or in the work view). Open it to change any node: title, kind, agent, goal, done when, and

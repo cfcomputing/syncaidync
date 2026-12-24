@@ -225,17 +225,32 @@ fields `session_id`, `transcript_path`, `cwd`.
 |---|---|
 | `SessionStart` | `SessionStarted { agent_session: session_id, transcript: transcript_path }` |
 | `UserPromptSubmit` | `PromptSubmitted` |
-| `PreToolUse` with `tool_name` = `AskUserQuestion` | `QuestionAsked { message: first question's text }` |
-| `PreToolUse` with `tool_name` = `ExitPlanMode` | `ApprovalNeeded { message: "Plan is ready for your review" }` |
+| `PreToolUse` or `PermissionRequest` with `tool_name` = `AskUserQuestion` | `QuestionAsked { message: first question's text, questions }`. Claude sends both for one question. `questions` is empty when any part is not understood |
+| `PreToolUse` or `PermissionRequest` with `tool_name` = `ExitPlanMode` | `ApprovalNeeded { message: "Plan is ready for your review", request: "" }`. Its first choice also turns on automatic edits, so a card never answers it |
 | `PreToolUse` otherwise | `ToolStarting { name: tool_name, detail }` |
 | `PostToolUse` | `ToolFinished { name: tool_name }` |
-| `PermissionRequest` | `ApprovalNeeded { message: "<tool_name>: <detail>" }` |
-| `Notification` with `notification_type` = `permission_prompt` | `ApprovalNeeded { message }` |
+| `PermissionRequest` otherwise | `ApprovalNeeded { message: "<tool_name>: <detail>", request }`: the whole command or tool input, or empty when over 6,000 characters |
+| `Notification` with `notification_type` = `permission_prompt` | `PromptShowing { message }`: blocks as an approval only when the session is not already blocked |
 | `Notification` with `notification_type` = `elicitation_dialog` | `QuestionAsked { message }` |
 | `Notification` otherwise (idle reminders and the rest) | `Other` |
 | `Stop` | `TurnEnded` |
 | `SessionEnd` | `SessionEnded` |
 | anything else | `Other` |
+
+**Answering from outside the terminal** (tried with Claude Code 2.1.358). Keys go one at a time,
+500 ms apart. `N` is the number of options.
+
+| Prompt | Keys |
+|---|---|
+| Pick one | its number |
+| Pick one, in words | `N+1`, paste, Enter |
+| Pick several | each number, Right; Enter too when it is the only question |
+| Pick several, and words | each number, `N+1`, paste, Enter, Enter |
+| Several questions | the above for each, then `1` on the last page |
+| Approve once | `1` |
+| Refuse | Esc, paste what to do instead, Enter. Esc alone stops the turn and no hook says so |
+
+The other agents' approvals are answered in their session.
 
 Every payload that carries `session_id` and `transcript_path` also refreshes those two fields on
 the session (a resumed or cleared conversation can change them).

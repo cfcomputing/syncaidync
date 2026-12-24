@@ -1,10 +1,8 @@
 /** Title, favicon, notifications, and reminder loop. */
 
-import { openQuestions } from "./journal.js";
+import { askLabel, newAsks, openAsks, readySessions } from "./asks.js";
 import { store } from "./store.js";
-import { queueCounts, queueSessions, diffQueue } from "./queue.js";
-import { draftWorks, gatedWorks } from "./work.js";
-import { blockedLabel } from "./labels.js";
+import { diffQueue } from "./queue.js";
 import { pillText } from "./goal.js";
 import { play, unlock } from "./sound.js";
 import * as prefs from "./prefs.js";
@@ -24,6 +22,7 @@ const WARN_DOT = "#f0b429";
 
 let started = false;
 let previous = null; // null until first snapshot processed
+let askedBefore = null; // keys of the asks already seen
 let lastRemindAt = 0;
 let remindTimer = null;
 let iconLink = null;
@@ -95,37 +94,24 @@ function alertsEnabled() {
   return true;
 }
 
-function notifySession(session, kind) {
-  const settings = alertsPrefs();
-  if (!settings.notify) return;
-
-
-  const title = session.title || "Untitled session";
-  const goalDone = session.goal && ["met", "paused"].includes(session.goal.status);
-  const body =
-    kind === "blocked"
-      ? `Blocked on you: ${blockedLabel(session.blocked) || "Needs a look"}`
-      : goalDone
-        ? pillText(session.goal)
-        : "Ready for you";
-
+/** Show a system notification; clicking it brings the window forward and calls `open`. */
+function notify({ id, title, body, open }) {
+  if (!alertsPrefs().notify) return;
   if (native.isNative()) {
-    native.notify({ id: session.id, title, body });
+    native.notify({ id, title, body });
     return;
   }
-
   if (!document.hidden || typeof Notification === "undefined") return;
   if (Notification.permission !== "granted") return;
-
   try {
-    const n = new Notification(title, { body, tag: `dync-${session.id}` });
+    const n = new Notification(title, { body, tag: `dync-${id}` });
     n.onclick = () => {
       try {
         window.focus();
       } catch {
         /* ignore */
       }
-      route.go({ name: "session", id: session.id });
+      open();
       n.close();
     };
   } catch {
@@ -133,19 +119,47 @@ function notifySession(session, kind) {
   }
 }
 
-function handleDiffs(diffs) {
-  const settings = alertsPrefs();
+export function openAskCard(key) {
+  window.dispatchEvent(new CustomEvent("dync-ask-open", { detail: { key } }));
+}
+
+/** One alert for each ask that just became yours. */
+function alertAsks(asks) {
+  // What you are already looking at needs no alert.
+  const fresh = asks.filter((a) => {
+    if (document.hidden) return true;
+    // The command center shows these beside the conversation.
+    if (route.current().name === "center" && (a.kind === "draft" || a.kind === "lead")) return false;
+    return !a.session || focusedTerminalSession() !== a.session;
+  });
+  if (!fresh.length) return;
+  play("blocked");
+  lastRemindAt = Date.now();
+  for (const a of fresh) {
+    notify({
+      id: `ask:${a.key}`,
+      title: `${askLabel(a.kind)}: ${a.title}`,
+      body: a.line,
+      open: () => openAskCard(a.key),
+    });
+  }
+  window.dispatchEvent(new CustomEvent("dync-ask-new", { detail: { key: fresh[0].key } }));
+}
+
+function alertReady(diffs) {
+  if (!alertsPrefs().on_ready) return;
   for (const d of diffs) {
-    if (d.kind === "ready" && !settings.on_ready) continue;
     const session = store.sessions.get(d.id);
-    if (!session || session.snoozed) continue;
-
-    const looking =
-      !document.hidden && focusedTerminalSession() === d.id;
-    if (looking) continue;
-
-    play(d.kind === "blocked" ? "blocked" : "ready");
-    notifySession(session, d.kind);
+    if (d.kind !== "ready" || !session || session.snoozed) continue;
+    if (!document.hidden && focusedTerminalSession() === d.id) continue;
+    const goalDone = session.goal && ["met", "paused"].includes(session.goal.status);
+    play("ready");
+    notify({
+      id: session.id,
+      title: session.title || "Untitled session",
+      body: goalDone ? pillText(session.goal) : "Ready for you",
+      open: () => route.go({ name: "session", id: session.id }),
+    });
     lastRemindAt = Date.now();
   }
 }
@@ -157,29 +171,32 @@ function tick() {
   }
 
   const sessions = store.sessions;
-  const counts = queueCounts(sessions);
-  // Pending work gates, drafts to start and the lead's open questions are part of Your move, so the tab title
-  // counts them too.
-  applyChrome(
-    counts.total + gatedWorks(store.works).length + draftWorks(store.works).length + openQuestions(store.journal?.values?.() || []).length,
-  );
+  const asks = openAsks(store);
+  const ready = readySessions(sessions);
+  applyChrome(asks.length + ready.length);
+  // Drafts and gates wait quietly; the reminder is for work that is stopped.
+  const stopped = asks.filter((a) => a.kind !== "draft").length;
 
-  const first = previous == null;
   const diffs = diffQueue(previous, sessions);
-  previous = new Map(
-    [...sessions].map(([id, s]) => [id, { ...s, blocked: s.blocked ? { ...s.blocked } : null }]),
-  );
-  if (first) {
-    if (counts.blocked > 0) lastRemindAt = Date.now();
+  const fresh = newAsks(askedBefore, asks);
+  if (previous == null) {
+    if (stopped > 0) lastRemindAt = Date.now();
   } else {
-    handleDiffs(diffs);
+    alertAsks(fresh);
+    alertReady(diffs);
+  }
+  if (store.hasSessionSnapshot && store.leadLoaded) {
+    askedBefore = new Set(asks.map((a) => a.key));
+    previous = new Map(
+      [...sessions].map(([id, s]) => [id, { ...s, blocked: s.blocked ? { ...s.blocked } : null }]),
+    );
   }
 
   const settings = alertsPrefs();
   if (
     shouldRemind({
       remind_minutes: settings.remind_minutes,
-      blockedCount: counts.blocked,
+      blockedCount: stopped,
       now: Date.now(),
       lastRemindAt,
     })
@@ -190,7 +207,7 @@ function tick() {
 
   window.dispatchEvent(
     new CustomEvent("dync-queue", {
-      detail: { ...counts, first: queueSessions(sessions)[0] || null },
+      detail: { total: asks.length + ready.length, blocked: stopped, ready: ready.length },
     }),
   );
 }
@@ -219,6 +236,7 @@ export function startAlerts() {
 export function stopAlerts() {
   started = false;
   previous = null;
+  askedBefore = null;
   if (remindTimer) {
     clearInterval(remindTimer);
     remindTimer = null;

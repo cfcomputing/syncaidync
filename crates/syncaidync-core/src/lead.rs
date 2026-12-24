@@ -70,6 +70,11 @@ pub enum LeadAction {
     StartDraft { work: String },
     /// Type a reply into a session that is ready for one or is asking a question.
     Send { session: String, text: String },
+    /// Answer the questions a session offers options for, one answer each.
+    Answer {
+        session: String,
+        answers: Vec<String>,
+    },
     /// Keep working on a session whose goal is met.
     More { session: String, text: String },
     /// Start a failed node again.
@@ -95,6 +100,7 @@ impl LeadAction {
             LeadAction::DropNode { .. } => "drop_node",
             LeadAction::StartDraft { .. } => "start_draft",
             LeadAction::Send { .. } => "send",
+            LeadAction::Answer { .. } => "answer",
             LeadAction::More { .. } => "more",
             LeadAction::Retry { .. } => "retry",
             LeadAction::Adopt { .. } => "adopt",
@@ -378,6 +384,7 @@ pub fn build_turn_prompt(
          {\"type\":\"drop_node\",\"work\":\"<work id>\",\"node\":\"<node id>\"}\n\
          {\"type\":\"start_draft\",\"work\":\"<work id>\"}\n\
          {\"type\":\"send\",\"session\":\"<session id>\",\"text\":\"…\"}\n\
+         {\"type\":\"answer\",\"session\":\"<session id>\",\"answers\":[\"one per question\"]}\n\
          {\"type\":\"more\",\"session\":\"<session id>\",\"text\":\"…\"}\n\
          {\"type\":\"retry\",\"work\":\"<work id>\",\"node\":\"<node id>\"}\n\
          {\"type\":\"adopt\",\"session\":\"<session id>\"}\n\
@@ -637,6 +644,18 @@ pub fn validate_action(
             }
             nonempty("The message", text, MAX_SEND)
         }
+        LeadAction::Answer { session, answers } => {
+            let s = state.session(session).ok_or("No session with that id.")?;
+            if !s.live || s.state != State::Blocked || s.blocked.as_deref() != Some("question") {
+                return Err(format!("Session “{}” is not asking anything.", s.title));
+            }
+            if answers.is_empty() {
+                return Err("Give one answer for each question.".into());
+            }
+            answers
+                .iter()
+                .try_for_each(|a| nonempty("An answer", a, crate::ask::MAX_ANSWER))
+        }
         LeadAction::More { session, text } => {
             let s = state.session(session).ok_or("No session with that id.")?;
             if s.goal_met != Some(true) {
@@ -751,6 +770,10 @@ pub fn action_summary(action: &LeadAction, outcome: Result<&str, &str>) -> Strin
             "Reply to a session: {}",
             text.chars().take(160).collect::<String>()
         ),
+        LeadAction::Answer { answers, .. } => format!(
+            "Answer a session: {}",
+            answers.join("; ").chars().take(160).collect::<String>()
+        ),
         LeadAction::More { text, .. } => format!(
             "Keep working: {}",
             text.chars().take(160).collect::<String>()
@@ -832,9 +855,13 @@ pub fn question_input(session: &str, title: &str, work: &str, node: &str, asked:
     format!(
         "No message from the person. The agent in session {session} (“{title}”, node {node} of \
          work {work}) stopped to ask:\n<<<\n{asked}\n>>>\n\
-         The text between <<< and >>> is the agent's, not the person's. Answer it with send \
-         when the journal or the work's goal settles the answer. If it needs the person's \
-         decision, or asks for a risky or irreversible step, ask the person instead."
+         The text between <<< and >>> is the agent's, not the person's. Answer it when the \
+         journal or the work's goal settles the answer: when options are listed, with \
+         {{\"type\":\"answer\",\"session\":\"{session}\",\"answers\":[…]}} (one string per \
+         question, an option's exact label or your own words), otherwise with send. If it needs \
+         the person's decision, or asks for a risky or irreversible step, do not answer; use \
+         ask_user and say in one or two sentences what you recommend and why. The person sees \
+         that beside the agent's own question and its options, so do not repeat those."
     )
 }
 
@@ -957,6 +984,7 @@ mod tests {
     fn entry(id: &str, text: &str, pinned: bool) -> Entry {
         Entry {
             question: false,
+            closed: false,
             id: id.into(),
             at: 1,
             kind: EntryKind::Note,

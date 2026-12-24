@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agents;
+pub mod ask;
 pub mod changemap;
 pub mod diff;
 pub mod goal;

@@ -93,6 +93,7 @@ async fn dispatch_api(
         }
         (Method::POST, ["sessions", id, "snooze"]) => api::sessions::snooze(&state, id, req).await,
         (Method::POST, ["sessions", id, "title"]) => api::sessions::title(&state, id, req).await,
+        (Method::POST, ["sessions", id, "answer"]) => api::sessions::answer(&state, id, req).await,
         (Method::POST, ["sessions", id, "send"]) => api::sessions::send(&state, id, req).await,
         (Method::GET, ["sessions", id, "terminal"]) => {
             api::sessions::terminal(state, (*id).to_string(), req).await
@@ -168,6 +169,7 @@ async fn dispatch_api(
         (Method::POST, ["lead", "ask"]) => api::lead::ask(&state, req).await,
         (Method::POST, ["lead", "journal"]) => api::lead::add_note(&state, req).await,
         (Method::PATCH, ["lead", "journal", id]) => api::lead::edit(&state, id, req).await,
+        (Method::POST, ["lead", "journal", id, "dismiss"]) => api::lead::dismiss(&state, id).await,
         (Method::DELETE, ["lead", "journal", id]) => api::lead::delete(&state, id).await,
         (Method::PUT, ["lead", "settings"]) => api::lead::settings_put(&state, req).await,
         (Method::DELETE, ["lead", "thread"]) => api::lead::new_thread(&state).await,

@@ -1,5 +1,6 @@
 //! Signals from agent hooks and the session state reducer.
 
+use crate::ask::Question;
 use crate::model::{push_tool, set_state, Blocked, BlockedKind, Session, State};
 
 /// A normalized report from an agent hook or the activity watcher.
@@ -19,8 +20,17 @@ pub enum Signal {
     },
     ApprovalNeeded {
         message: String,
+        /// All it would allow, or empty when it can only be answered in the terminal.
+        request: String,
     },
     QuestionAsked {
+        message: String,
+        /// Empty when its options are not known.
+        questions: Vec<Question>,
+    },
+    /// The agent still shows a prompt of some kind. Says nothing new when the session is
+    /// already blocked, so what is known about that prompt is kept.
+    PromptShowing {
         message: String,
     },
     TurnEnded,
@@ -77,11 +87,25 @@ pub fn apply(session: &mut Session, signal: &Signal, now_ms: u64) -> bool {
                 false
             }
         }
-        Signal::ApprovalNeeded { message } => {
-            set_blocked(session, BlockedKind::Approval, message, now_ms)
-        }
-        Signal::QuestionAsked { message } => {
-            set_blocked(session, BlockedKind::Question, message, now_ms)
+        Signal::ApprovalNeeded { message, request } => set_blocked(
+            session,
+            BlockedKind::Approval,
+            message,
+            &[],
+            request,
+            now_ms,
+        ),
+        Signal::QuestionAsked { message, questions } => set_blocked(
+            session,
+            BlockedKind::Question,
+            message,
+            questions,
+            "",
+            now_ms,
+        ),
+        Signal::PromptShowing { message } => {
+            session.state != State::Blocked
+                && set_blocked(session, BlockedKind::Approval, message, &[], "", now_ms)
         }
         Signal::TurnEnded => {
             if session.state == State::Ready && session.blocked.is_none() {
@@ -142,12 +166,21 @@ fn go_working(session: &mut Session, now_ms: u64) -> bool {
     was != State::Working || had_blocked || was_snoozed
 }
 
-fn set_blocked(session: &mut Session, kind: BlockedKind, message: &str, now_ms: u64) -> bool {
+fn set_blocked(
+    session: &mut Session,
+    kind: BlockedKind,
+    message: &str,
+    questions: &[Question],
+    request: &str,
+    now_ms: u64,
+) -> bool {
     let same = session.state == State::Blocked
-        && session
-            .blocked
-            .as_ref()
-            .is_some_and(|b| b.kind == kind && b.message == message);
+        && session.blocked.as_ref().is_some_and(|b| {
+            b.kind == kind
+                && b.message == message
+                && b.questions == questions
+                && b.request == request
+        });
     if same {
         return false;
     }
@@ -157,6 +190,8 @@ fn set_blocked(session: &mut Session, kind: BlockedKind, message: &str, now_ms: 
         Some(Blocked {
             kind,
             message: message.to_string(),
+            questions: questions.to_vec(),
+            request: request.to_string(),
         }),
         now_ms,
     );
@@ -210,6 +245,7 @@ mod tests {
                     &mut s,
                     &Signal::ApprovalNeeded {
                         message: "x".into(),
+                        request: String::new(),
                     },
                     1001,
                 );
@@ -237,9 +273,11 @@ mod tests {
             },
             Signal::ApprovalNeeded {
                 message: "approve".into(),
+                request: String::new(),
             },
             Signal::QuestionAsked {
                 message: "q".into(),
+                questions: Vec::new(),
             },
             Signal::TurnEnded,
             Signal::SessionEnded,
@@ -293,6 +331,7 @@ mod tests {
             &mut s,
             &Signal::ApprovalNeeded {
                 message: "one".into(),
+                request: String::new(),
             },
             4000,
         );
@@ -301,6 +340,7 @@ mod tests {
             &mut s,
             &Signal::ApprovalNeeded {
                 message: "two".into(),
+                request: String::new(),
             },
             5000,
         );
@@ -309,6 +349,7 @@ mod tests {
             &mut s,
             &Signal::QuestionAsked {
                 message: "q".into(),
+                questions: Vec::new(),
             },
             6000,
         );
@@ -337,5 +378,24 @@ mod tests {
         let mut s = session(State::Working);
         assert!(apply(&mut s, &Signal::SessionEnded, 7));
         assert_eq!(s.state, State::Ready);
+    }
+
+    #[test]
+    fn a_prompt_reminder_keeps_what_is_known() {
+        let mut s = session(State::Working);
+        let asked = Signal::QuestionAsked {
+            message: "Which?".into(),
+            questions: Vec::new(),
+        };
+        apply(&mut s, &asked, 10);
+        let reminder = Signal::PromptShowing {
+            message: "Claude needs your permission".into(),
+        };
+        assert!(!apply(&mut s, &reminder, 20));
+        assert_eq!(s.blocked.as_ref().unwrap().kind, BlockedKind::Question);
+        assert_eq!(s.state_since, 10);
+        apply(&mut s, &Signal::PromptSubmitted, 30);
+        assert!(apply(&mut s, &reminder, 40));
+        assert_eq!(s.blocked.as_ref().unwrap().kind, BlockedKind::Approval);
     }
 }

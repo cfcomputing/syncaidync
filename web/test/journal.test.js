@@ -81,7 +81,7 @@ test("entries written in the same millisecond keep journal order", () => {
   assert.deepEqual(v.days[0].items[0].entries.map((e) => e.id), ["m", "r", "a", "b"]);
 });
 
-test("questions stay open until you next message the lead", () => {
+test("questions stay open until each is closed", () => {
   const e = (id, at, kind, extra = {}) => ({ id, at, kind, text: id, ...extra });
   const entries = [
     e("m1", 1, "message", { turn: "t1" }),
@@ -90,7 +90,9 @@ test("questions stay open until you next message the lead", () => {
   ];
   assert.deepEqual(openQuestions(entries).map((x) => x.id), ["q1", "q2"]);
   entries.push(e("m2", 4, "message", { turn: "t2" }));
-  assert.deepEqual(openQuestions(entries), []);
+  assert.equal(openQuestions(entries).length, 2, "a message alone settles nothing");
+  entries[1].closed = true;
+  entries[2].closed = true;
   entries.push(e("q3", 5, "action", { turn: "t2", question: true }));
   assert.deepEqual(openQuestions(entries).map((x) => x.id), ["q3"]);
 });
@@ -140,7 +142,7 @@ test("the conversation keeps the newest entries and counts the rest", () => {
 
 test("the conversation marks questions still waiting for you", () => {
   const entries = [
-    { id: "q1", kind: "action", text: "Which repo?", question: true, at: at(14, 9) },
+    { id: "q1", kind: "action", text: "Which repo?", question: true, closed: true, at: at(14, 9) },
     { id: "m", kind: "message", text: "app", at: at(14, 10) },
     { id: "q2", kind: "action", text: "Which branch?", question: true, at: at(14, 11) },
   ];
@@ -185,7 +187,7 @@ test("the driver's Now view and week of history", async (t) => {
 
   it("shows today only: live works first, then today's talk and tasks", () => {
     const quiet = new Map([...works, ["w6", { id: "w6", title: "Quiet", status: "running", updated_at: now - 2 * 24 * h }]]);
-    const older = [E("y1", "message", now - 30 * h), E("yq", "action", now - 29 * h, {}, { question: true }), ...entries];
+    const older = [E("y1", "message", now - 30 * h), E("yq", "action", now - 29 * h, {}, { question: true, closed: true }), ...entries];
     const { rows, finished, earlier } = nowView(older, quiet, { now });
     const shape = rows.map((r) => (r.type === "task" ? `task:${r.work.id}:${r.entries.map((e) => e.id).join(",")}` : r.type === "day" ? `day:${r.label}` : r.entry.id));
     assert.deepEqual(shape, [

@@ -4,7 +4,7 @@ import * as themes from "./lib/themes.js";
 import * as route from "./lib/route.js";
 import * as native from "./lib/native.js";
 import { startStore, store } from "./lib/store.js";
-import { startAlerts } from "./lib/alerts.js";
+import { openAskCard, startAlerts } from "./lib/alerts.js";
 import { listenForToastEvents } from "./lib/toast.js";
 import { mountBackdrop } from "./lib/backdrop.js";
 import "./components/dync-app.js";
@@ -13,6 +13,7 @@ import "./components/dync-new-work.js";
 import "./components/dync-remove-session.js";
 import "./components/dync-close-out.js";
 import "./components/dync-settings.js";
+import "./components/dync-ask-card.js";
 
 function stripKeyFromHash() {
   // Printed link is `/#key=<hex>`. Also accept `#/?key=` and `#/&key=`.
@@ -74,6 +75,9 @@ async function enterApp() {
     return;
   }
 
+  if (!route.current().solo && !document.querySelector("dync-ask-card")) {
+    document.body.appendChild(document.createElement("dync-ask-card"));
+  }
   startAlerts();
   mountApp(true);
   native.ready();
@@ -88,7 +92,7 @@ async function boot() {
   await themes.initThemes();
   route.start();
   native.startNative({
-    openSession: (id) => route.go({ name: "session", id }),
+    openSession: (id) => id.startsWith("ask:") ? openAskCard(id.slice(4)) : route.go({ name: "session", id }),
     liveCount: () => store.connected ? [...store.sessions.values()].filter((s) => s.live).length : null,
   });
 

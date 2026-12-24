@@ -28,6 +28,7 @@ pub async fn get(state: &AppState) -> ApiResult<Response<Body>> {
             "settings": file.settings,
             "journal": file.journal,
             "thinking": lead.thinking(),
+            "holding": lead.holding(),
             "thread": crate::lead::thread_summary(file.thread.as_ref()),
         }),
     )
@@ -44,6 +45,9 @@ struct AskBody {
     /// message and stay on the message in the journal.
     #[serde(default)]
     about: AboutBody,
+    /// The question from the lead that this answers, by its journal id.
+    #[serde(default)]
+    answers: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -116,7 +120,14 @@ pub async fn ask(state: &AppState, req: Request<Incoming>) -> ApiResult<Response
     let works = state.works.clone().ok_or_else(ApiError::internal)?;
     let about = resolve_about(body.about, &reg, &works).await?;
     let turn = lead(state)?
-        .ask(&body.text, body.workspace, about, reg, works)
+        .ask(
+            &body.text,
+            body.workspace,
+            about,
+            body.answers.as_deref(),
+            reg,
+            works,
+        )
         .await?;
     json_response(StatusCode::ACCEPTED, &serde_json::json!({ "turn": turn }))
 }
@@ -158,6 +169,12 @@ pub async fn edit(state: &AppState, id: &str, req: Request<Incoming>) -> ApiResu
         .edit(id, body.text.as_deref(), body.pinned)
         .await?;
     json_response(StatusCode::OK, &entry)
+}
+
+/// Settle a question from the lead without answering it.
+pub async fn dismiss(state: &AppState, id: &str) -> ApiResult<Response<Body>> {
+    lead(state)?.dismiss(id).await?;
+    Ok(empty(StatusCode::NO_CONTENT))
 }
 
 pub async fn delete(state: &AppState, id: &str) -> ApiResult<Response<Body>> {

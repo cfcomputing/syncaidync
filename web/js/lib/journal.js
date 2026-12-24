@@ -89,17 +89,12 @@ function inOrder(entries) {
 }
 
 /**
- * Questions the lead asked that you have not answered: question entries with no message to
- * the lead after them. Oldest first.
+ * Questions the lead asked that are still open: not answered, dismissed or out of date.
+ * Oldest first.
  * @param {Iterable<object>} entries journal entries in journal order
  */
 export function openQuestions(entries) {
-  const list = inOrder(entries);
-  let lastMessage = -1;
-  list.forEach((e, i) => {
-    if (e.kind === "message") lastMessage = i;
-  });
-  return list.filter((e, i) => e.question && i > lastMessage);
+  return inOrder(entries).filter((e) => e.question && !e.closed);
 }
 
 /** True when an action entry records something the lead tried that did not happen. */
