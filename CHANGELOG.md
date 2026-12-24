@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Confirm the graph before it runs**: when the lead plans a work with more than one node, it is
+  saved as a draft and nothing starts until you press **Start** (in the driver, on the map, on the
+  board or in the work view). Open it to change any node: title, kind, agent, goal, done when, and
+  what it depends on. Or tell the lead what to change, such as "split step 2", or to start it. A
+  drafted work counts in Your move and survives a restart. A work with one node still starts right
+  away.
 - **Where** in Ask picks where new works run: let the lead decide (it says its default), a
   scratch folder, a new worktree of a recent repository, or any other repository or folder.
   The choice is remembered, and the line under it shows where work will land, including the

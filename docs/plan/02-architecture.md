@@ -584,8 +584,9 @@ A multi-node effort. Edges are the `depends_on` lists on nodes (never stored twi
 }
 ```
 
-- `status`: `drafting` (only while the dialog holds an unsaved draft — not persisted), `running`,
-  `gated`, `done`, `dropped`. Persisted works start as `running`.
+- `status`: `drafting`, `running`, `gated`, `done`, `dropped`. A `drafting` work (WO-41) is saved
+  and can be edited; it has no sessions, its nodes stay `waiting`, and removing a node leaves no
+  record. Start makes it `running`. Works from `POST /works` start as `running`.
 - `merged_at` is set after a successful Merge into base (manual or Settings auto-merge).
   Auto-merge runs on the server when a worktree work becomes `done` with `auto_merge_when_done`
   on; it is tried once per work per run and skipped (with a `work_notice`) when blocked.
@@ -711,14 +712,21 @@ the board:
 
 | Action | Allowed when | Runs |
 |---|---|---|
-| `start_work { prompt, title?, workspace? }` | prompt 1–20 000 chars | Draft graph, then start (autonomy off) in the given or default workspace |
-| `add_node { work, title, kind?, goal, done_when?, depends_on?, agent? }` | work running or gated, not merged; deps exist and are not dropped; agent installed | Add node (next free `nN`, 3 rounds) |
+| `start_work { prompt, title?, workspace? }` | prompt 1–20 000 chars | Draft graph in the given or default workspace (autonomy off). One node starts right away; more are saved as a `drafting` work that waits for Start |
+| `add_node { work, title, kind?, goal, done_when?, depends_on?, agent? }` | work drafting, running or gated, not merged; deps exist and are not dropped; agent installed | Add node (next free `nN`, 3 rounds) |
+| `edit_node { work, node, title?, kind?, goal?, done_when?, depends_on?, agent? }` | work drafting | Change the node |
+| `drop_node { work, node }` | work drafting | Remove the node |
+| `start_draft { work }` | work drafting | Start it |
 | `send { session, text }` | session live and Ready, or Blocked on a question | Type the text and submit |
 | `more { session, text }` | session live with a met goal | Keep working… |
 | `retry { work, node }` | node failed | Retry |
 | `adopt { session }` | session has no work | Make it a work (§7.13) |
 | `ask_user { question }` | non-empty | Nothing; recorded |
 | `note { text, pinned? }` | 1–4000 chars | A `note` entry |
+
+A drafted work changes or starts only in a turn a `message` began; in a turn the lead takes by
+itself those actions are refused. After a graph action the works part of the state is read again,
+so a later action in the same turn can use a node an earlier one added.
 
 The lead cannot accept gates, merge, push, drop, or turn on autonomy (only your `autonomy` work
 setting does that). Its reply becomes a
@@ -864,7 +872,9 @@ All goal routes on a session without a goal → 404.
 | `POST /works/{id}/retry` | `{ node }` | Work; failed node → waiting/ready and spawn again |
 | `POST /works/{id}/freeze` | `{ node }` | Work; a working node frozen because you say it is done, then ready nodes start (422 if not working) |
 | `POST /sessions/{id}/adopt` | | 201 Work: the plain session as node `n1` of a new work (§7.13) |
-| `POST /works/{id}/nodes` | `{ node }` | Work; add a waiting node to a running/gated/done work; may spawn |
+| `POST /works/{id}/start` | | Work (`running`); starts a drafted work. 422 when it already started, a node has no goal, or no node could start (it stays a draft) |
+| `PATCH /works/{id}/nodes/{node}` | `{ title?, kind?, agent?, goal?, done_when?, brief?, depends_on? }` (at least one) | Work; changes a waiting/ready/failed node, all of it or nothing. An unchanged `done_when` line keeps its checks; a new `goal` with no `brief` becomes the brief; a new `agent` clears the model |
+| `POST /works/{id}/nodes` | `{ node }` | Work; add a waiting node to a drafting/running/gated/done work; may spawn (never while drafting) |
 | `POST /works/{id}/nodes/drop` | `{ node }` | Work; drop a waiting/ready/failed node (not working/frozen) |
 | `POST /works/{id}/nodes/deps` | `{ node, depends_on }` | Work; rewire edges for a waiting/ready/failed node |
 | `POST /works/{id}/drop` | | Work (`dropped`); drops unfinished node goals |

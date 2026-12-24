@@ -790,6 +790,10 @@ pub fn node_prompt(work: &Work, node: &Node, done: &[DoneNote]) -> String {
 /// runs its nodes in place, in that one folder, so it runs them one at a time: nothing new is
 /// ready while a node is ready or working, and then only the first in graph order.
 pub fn mark_ready(work: &mut Work) {
+    // A drafted work starts nothing until you press Start.
+    if work.status == WorkStatus::Drafting {
+        return;
+    }
     let mut ready_ids: Vec<String> = work
         .nodes
         .iter()
@@ -1038,9 +1042,8 @@ pub fn retry_node(work: &mut Work, node_id: &str, at: u64) -> Result<(), String>
 
 fn work_allows_topology_edit(work: &Work) -> Result<(), String> {
     match work.status {
-        WorkStatus::Running | WorkStatus::Gated | WorkStatus::Done => Ok(()),
+        WorkStatus::Drafting | WorkStatus::Running | WorkStatus::Gated | WorkStatus::Done => Ok(()),
         WorkStatus::Dropped => Err("That work was dropped.".into()),
-        WorkStatus::Drafting => Err("Start the work before editing its graph.".into()),
     }
 }
 
@@ -1145,7 +1148,10 @@ pub fn drop_node(work: &mut Work, node_id: &str, at: u64) -> Result<(), String> 
     if active <= 1 {
         return Err("A work needs at least one active node. Drop the work instead.".into());
     }
-    if let Some(n) = work.nodes.iter_mut().find(|n| n.id == node_id) {
+    if work.status == WorkStatus::Drafting {
+        // Nothing ran, so there is nothing to keep a record of.
+        work.nodes.retain(|n| n.id != node_id);
+    } else if let Some(n) = work.nodes.iter_mut().find(|n| n.id == node_id) {
         n.status = NodeStatus::Dropped;
         n.session = None;
     }
@@ -1254,6 +1260,139 @@ pub fn edit_node_goal(
     Ok(())
 }
 
+/// Changes to one node; a field left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct NodeEdit {
+    pub title: Option<String>,
+    pub kind: Option<NodeKind>,
+    pub agent: Option<AgentId>,
+    pub goal: Option<String>,
+    pub done_when: Option<Vec<String>>,
+    pub brief: Option<String>,
+    pub depends_on: Option<Vec<String>>,
+}
+
+/// Edit a node that has not started (or failed). All of the edit applies, or none of it.
+/// A done-when line that did not change keeps its checks. A new goal with no new brief becomes
+/// the brief too, because the brief is what the node's agent is told to do.
+pub fn edit_node(
+    work: &mut Work,
+    node_id: &str,
+    edit: &NodeEdit,
+    installed: &[AgentId],
+    at: u64,
+) -> Result<(), String> {
+    work_allows_topology_edit(work)?;
+    let mut next = work.clone();
+    let node = next
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == node_id)
+        .ok_or_else(|| format!("No node {node_id}."))?;
+    if !topology_editable(node.status) {
+        return Err(format!(
+            "Node {node_id} has started; only waiting, ready, or failed nodes can be edited."
+        ));
+    }
+    let text = |what: &str, t: &str, max: usize| -> Result<String, String> {
+        let t = t.trim();
+        if t.is_empty() {
+            return Err(format!("The node's {what} is empty."));
+        }
+        if t.chars().count() > max {
+            return Err(format!("The node's {what} is over {max} characters."));
+        }
+        Ok(t.to_string())
+    };
+    if let Some(t) = &edit.title {
+        node.title = text("title", t, MAX_NODE_TITLE)?;
+    }
+    if let Some(k) = edit.kind {
+        node.kind = k;
+    }
+    if let Some(a) = edit.agent {
+        if a == AgentId::Shell || !installed.contains(&a) {
+            return Err(format!("{} is not installed here.", a.as_str()));
+        }
+        if node.fit.agent != a {
+            // A model name belongs to the agent it was picked for.
+            node.fit = Fit {
+                agent: a,
+                model: None,
+            };
+        }
+    }
+    if let Some(g) = &edit.goal {
+        node.goal.text = text("goal", g, MAX_BRIEF)?;
+        if edit.brief.is_none() {
+            node.brief = node.goal.text.clone();
+        }
+    }
+    if let Some(b) = &edit.brief {
+        let b = b.trim();
+        if b.chars().count() > MAX_BRIEF {
+            return Err(format!("The node's brief is over {MAX_BRIEF} characters."));
+        }
+        node.brief = b.to_string();
+    }
+    if let Some(lines) = &edit.done_when {
+        set_done_when(&mut node.goal, lines)?;
+    }
+    if let Some(deps) = &edit.depends_on {
+        set_node_deps(&mut next, node_id, deps.clone(), at)?;
+    }
+    next.updated_at = at;
+    *work = next;
+    Ok(())
+}
+
+/// Replace a goal's criteria with these lines. Unchanged lines keep their id and checks.
+fn set_done_when(goal: &mut NewGoal, lines: &[String]) -> Result<(), String> {
+    let lines: Vec<&str> = lines
+        .iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return Err("A node needs at least one done-when line.".into());
+    }
+    if lines.len() > MAX_CRITERIA_PER_NODE {
+        return Err(format!(
+            "At most {MAX_CRITERIA_PER_NODE} done-when lines per node."
+        ));
+    }
+    if lines.iter().any(|t| t.chars().count() > 300) {
+        return Err("A done-when line is over 300 characters.".into());
+    }
+    let mut old = std::mem::take(&mut goal.criteria);
+    let taken: Vec<String> = old.iter().map(|c| c.id.clone()).collect();
+    let mut k = 0;
+    for line in lines {
+        let kept = old.iter().position(|c| c.text.trim() == line);
+        let criterion = match kept {
+            Some(i) => old.remove(i),
+            None => {
+                let id = loop {
+                    k += 1;
+                    let id = format!("k{k}");
+                    if !taken.contains(&id) {
+                        break id;
+                    }
+                };
+                Criterion {
+                    id,
+                    text: line.to_string(),
+                }
+            }
+        };
+        goal.criteria.push(criterion);
+    }
+    let ids: Vec<&String> = goal.criteria.iter().map(|c| &c.id).collect();
+    goal.checks.retain(|c| ids.contains(&&c.criterion));
+    Ok(())
+}
+
 fn sanitize_deps(work: &Work, node: &mut Node) {
     let self_id = node.id.clone();
     node.depends_on.retain(|d| {
@@ -1266,7 +1405,7 @@ fn sanitize_deps(work: &Work, node: &mut Node) {
 }
 
 pub fn refresh_status(work: &mut Work) {
-    if work.status == WorkStatus::Dropped {
+    if matches!(work.status, WorkStatus::Dropped | WorkStatus::Drafting) {
         return;
     }
     let all_terminal = work.nodes.iter().all(|n| {
@@ -1471,6 +1610,51 @@ pub fn new_work(
     Ok(work)
 }
 
+/// A drafted work: the graph is saved and can be edited, and nothing runs until `start_draft`.
+pub fn draft_work(
+    id: String,
+    title: String,
+    prompt: String,
+    workspace: WorkWorkspace,
+    nodes: Vec<Node>,
+    at: u64,
+) -> Result<Work, String> {
+    let mut work = new_work(id, title, prompt, false, workspace, nodes, at)?;
+    for n in &mut work.nodes {
+        n.status = NodeStatus::Waiting;
+    }
+    work.status = WorkStatus::Drafting;
+    Ok(work)
+}
+
+/// You pressed Start on a drafted work: its first nodes become ready.
+pub fn start_draft(work: &mut Work, at: u64) -> Result<(), String> {
+    if work.status != WorkStatus::Drafting {
+        return Err("That work has already started.".into());
+    }
+    validate_start(&work.title, &work.prompt, &work.nodes)?;
+    if let Some(n) = work.nodes.iter().find(|n| n.goal.text.trim().is_empty()) {
+        return Err(format!(
+            "Say what node “{}” should do before you start.",
+            n.title.trim()
+        ));
+    }
+    for n in &mut work.nodes {
+        // Left blank, done means the goal holds.
+        let goal = cut(n.goal.text.trim(), 300);
+        for c in &mut n.goal.criteria {
+            if c.text.trim().is_empty() {
+                c.text = goal.clone();
+            }
+        }
+    }
+    work.status = WorkStatus::Running;
+    work.updated_at = at;
+    mark_ready(work);
+    refresh_status(work);
+    Ok(())
+}
+
 /// Make a plain session into a one-node work, with the session as its node. The session's goal
 /// comes along; without one, the node's goal is that you say it is done. A live session's node
 /// is working; an ended one's has failed (Retry starts it again).
@@ -1618,6 +1802,120 @@ mod tests {
             frozen: None,
             gate: None,
         }
+    }
+
+    fn drafted() -> Work {
+        draft_work(
+            "w".into(),
+            "T".into(),
+            "p".into(),
+            WorkWorkspace::Scratch,
+            vec![
+                node("n1", NodeKind::Fix, &[], AgentId::Claude),
+                node("n2", NodeKind::Fix, &["n1"], AgentId::Claude),
+            ],
+            1,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_drafted_work_runs_nothing_until_it_is_started() {
+        let mut w = drafted();
+        let installed = [AgentId::Claude, AgentId::Codex];
+        assert_eq!(w.status, WorkStatus::Drafting);
+        add_node(
+            &mut w,
+            node("n3", NodeKind::Fix, &[], AgentId::Claude),
+            &installed,
+            2,
+        )
+        .unwrap();
+        set_node_deps(&mut w, "n2", vec!["n3".into()], 3).unwrap();
+        drop_node(&mut w, "n1", 4).unwrap();
+        assert_eq!(w.nodes.len(), 2, "a removed draft node leaves no record");
+        assert_eq!(w.status, WorkStatus::Drafting);
+        assert!(w.nodes.iter().all(|n| n.status == NodeStatus::Waiting));
+
+        start_draft(&mut w, 5).unwrap();
+        assert_eq!(w.status, WorkStatus::Running);
+        let ready: Vec<&str> = w
+            .nodes
+            .iter()
+            .filter(|n| n.status == NodeStatus::Ready)
+            .map(|n| n.id.as_str())
+            .collect();
+        assert_eq!(ready, ["n3"]);
+        assert!(start_draft(&mut w, 6).is_err(), "it starts once");
+    }
+
+    #[test]
+    fn a_draft_with_a_blank_node_does_not_start() {
+        let mut w = drafted();
+        w.nodes[1].goal.text = " ".into();
+        w.nodes[1].goal.criteria[0].text = String::new();
+        let before = w.clone();
+        assert!(start_draft(&mut w, 5).unwrap_err().contains("n2"));
+        assert_eq!(w, before);
+        w.nodes[1].goal.text = "Do it".into();
+        start_draft(&mut w, 5).unwrap();
+        assert_eq!(w.nodes[1].goal.criteria[0].text, "Do it");
+    }
+
+    #[test]
+    fn editing_a_node_applies_whole_or_not_at_all() {
+        let mut w = drafted();
+        let installed = [AgentId::Claude, AgentId::Codex];
+        w.nodes[0].fit.model = Some("opus".into());
+        let kept = w.nodes[0].goal.criteria[0].clone();
+        let checks = w.nodes[0].goal.checks.len();
+        let edit = NodeEdit {
+            goal: Some("Ship it".into()),
+            agent: Some(AgentId::Codex),
+            done_when: Some(vec!["new line".into(), kept.text.clone(), "  ".into()]),
+            ..NodeEdit::default()
+        };
+        edit_node(&mut w, "n1", &edit, &installed, 2).unwrap();
+        let n = &w.nodes[0];
+        assert_eq!(n.brief, "Ship it", "the agent is told the new goal");
+        assert_eq!(n.fit.agent, AgentId::Codex);
+        assert_eq!(n.fit.model, None, "a model belongs to its agent");
+        assert_eq!(n.goal.criteria.len(), 2);
+        assert_eq!(n.goal.criteria[1], kept);
+        assert_ne!(n.goal.criteria[0].id, kept.id);
+        assert_eq!(
+            n.goal.checks.len(),
+            checks,
+            "an unchanged line keeps its checks"
+        );
+
+        // A loop refuses the title too.
+        let before = w.clone();
+        let bad = NodeEdit {
+            title: Some("Renamed".into()),
+            depends_on: Some(vec!["n2".into()]),
+            ..NodeEdit::default()
+        };
+        assert!(edit_node(&mut w, "n1", &bad, &installed, 3).is_err());
+        assert_eq!(w, before);
+        for bad in [
+            NodeEdit {
+                agent: Some(AgentId::Pi),
+                ..NodeEdit::default()
+            },
+            NodeEdit {
+                title: Some("  ".into()),
+                ..NodeEdit::default()
+            },
+            NodeEdit {
+                done_when: Some(vec![]),
+                ..NodeEdit::default()
+            },
+        ] {
+            assert!(edit_node(&mut w, "n1", &bad, &installed, 3).is_err());
+        }
+        w.nodes[0].status = NodeStatus::Working;
+        assert!(edit_node(&mut w, "n1", &edit, &installed, 4).is_err());
     }
 
     #[test]

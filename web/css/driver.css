@@ -504,6 +504,14 @@ dialog.driver-dialog {
 .dr-task-meta { color: var(--term-dim); font-size: 0.78rem; white-space: nowrap; flex: none; }
 .dr-task[data-waiting] .dr-task-meta { color: var(--warn); }
 .dr-task-head .dr-chip { margin-left: 0; flex: none; font-size: 0.75rem; }
+.dr-task-head .dr-start {
+  cursor: pointer;
+  background: none;
+  font-family: inherit;
+  line-height: inherit;
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
 .dr-task-lines { padding: 0 0.5rem 0.3rem 1.6rem; }
 .dr-task-line {
   display: grid;

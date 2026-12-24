@@ -3,7 +3,7 @@
 import { openQuestions } from "./journal.js";
 import { store } from "./store.js";
 import { queueCounts, queueSessions, diffQueue } from "./queue.js";
-import { gatedWorks } from "./work.js";
+import { draftWorks, gatedWorks } from "./work.js";
 import { blockedLabel } from "./labels.js";
 import { pillText } from "./goal.js";
 import { play, unlock } from "./sound.js";
@@ -158,10 +158,10 @@ function tick() {
 
   const sessions = store.sessions;
   const counts = queueCounts(sessions);
-  // Pending work gates and the lead's open questions are part of Your move, so the tab title
+  // Pending work gates, drafts to start and the lead's open questions are part of Your move, so the tab title
   // counts them too.
   applyChrome(
-    counts.total + gatedWorks(store.works).length + openQuestions(store.journal?.values?.() || []).length,
+    counts.total + gatedWorks(store.works).length + draftWorks(store.works).length + openQuestions(store.journal?.values?.() || []).length,
   );
 
   const first = previous == null;

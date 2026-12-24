@@ -3,6 +3,7 @@ import { store } from "../lib/store.js";
 import * as route from "../lib/route.js";
 import { openAsk } from "./dync-ask.js";
 import "./dync-driver.js";
+import { startDraft } from "./dync-work-group.js";
 import {
   RING,
   boundsOf,
@@ -113,6 +114,8 @@ export class DyncCenter extends DyncElement {
         if (it) this.#open(it);
         return;
       }
+      const start = ev.target.closest("[data-start-work]");
+      if (start) return void startDraft(start.dataset.startWork, start);
       const openWork = ev.target.closest("[data-open-work]");
       if (openWork) route.go({ name: "work", id: openWork.dataset.openWork });
     });
@@ -126,11 +129,15 @@ export class DyncCenter extends DyncElement {
   // ---- layout and camera ----
 
   #relayout() {
+    const worksBefore = this.#layout.items.filter((it) => it.kind === "work").length;
     this.#layout = layoutCenter({ works: store.works, sessions: store.sessions, thinking: store.leadThinking });
     this.#byId = new Map(this.#layout.items.map((it) => [it.id, it]));
     if (this.#selected && !this.#byId.has(this.#selected)) this.#selected = null;
     if (this.#focusWork && !this.#byId.has(`w:${this.#focusWork}`)) this.#focusWork = null;
     if (!this.#fitted && this.#size.w) this.#fitAll(true);
+    // A work just appeared: bring it into view, unless you are looking at something.
+    else if (!this.#selected && !this.#focusWork && !this.#drag &&
+      this.#layout.items.filter((it) => it.kind === "work").length > worksBefore) this.#fitAll();
     this.#paintHud();
     this.#paintList();
     this.#paintPanel();
@@ -377,14 +384,15 @@ export class DyncCenter extends DyncElement {
       panel.innerHTML = "";
       return;
     }
-    const opens = it.href?.startsWith("#/s/") ? "Open session" : "Open work";
+    const opens = it.draft ? "Review graph" : it.href?.startsWith("#/s/") ? "Open session" : "Open work";
     const showWork = it.kind === "node" && it.work && !it.href?.startsWith("#/w/");
     panel.innerHTML = `
       <p class="center-kind" data-glow="${escapeText(it.glow)}">${escapeText(KIND_WORDS[it.kind] || "")}</p>
       <h2 class="center-name">${escapeText(it.label)}</h2>
       <p class="muted sm">${escapeText(it.detail)}</p>
       <div class="center-panel-actions">
-        ${it.href ? `<button type="button" class="sm" data-open="${escapeText(it.id)}">${opens}</button>` : ""}
+        ${it.draft ? `<button type="button" class="sm" data-start-work="${escapeText(it.work)}">Start</button>` : ""}
+        ${it.href ? `<button type="button" class="${it.draft ? "ghost " : ""}sm" data-open="${escapeText(it.id)}">${opens}</button>` : ""}
         ${showWork ? `<button type="button" class="ghost sm" data-open-work="${escapeText(it.work)}">Open work</button>` : ""}
       </div>`;
     panel.hidden = false;

@@ -2,6 +2,7 @@ import { DyncElement, html, escapeText } from "../lib/element.js";
 import { api, ApiError } from "../lib/api.js";
 import {
   gateClassLabel,
+  isDraftWork,
   nodeCounts,
   nodeNeedsRetry,
   nodeStatusLabel,
@@ -26,6 +27,13 @@ function nodeTitle(work, id) {
  * @param {{ paths?: boolean }} [opts] list each gate's changed paths
  */
 export function workAlertsHtml(work, opts = {}) {
+  if (isDraftWork(work)) {
+    return `<div class="work-alerts"><div class="work-alert" data-kind="draft">
+        <span class="work-alert-tag">Ready to start</span>
+        <div class="work-alert-text">Nothing runs yet. Check the graph, then press Start.</div>
+        <button type="button" class="sm" data-start-work="${escapeText(work.id)}">Start</button>
+      </div></div>`;
+  }
   const gates = (work.gates || [])
     .map((g) => {
       const paths = g.paths || [];
@@ -80,6 +88,26 @@ export async function acceptGate(work, nodeId) {
   }
 }
 
+/**
+ * Start a drafted work. The button is held while its first sessions are set up, so a second
+ * press cannot ask twice.
+ * @returns {Promise<boolean>} true when it started
+ */
+export async function startDraft(workId, button) {
+  if (button) button.disabled = true;
+  try {
+    const work = await api.post(`/works/${encodeURIComponent(workId)}/start`);
+    const failed = (work?.nodes || []).filter((n) => n.status === "failed").length;
+    showToast(failed ? `Work started, but ${failed} node${failed === 1 ? "" : "s"} could not` : "Work started");
+    return true;
+  } catch (e) {
+    showToast(e instanceof ApiError ? e.message : "Could not start the work");
+    return false;
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 /** Freeze a working node because you say it is done. */
 export async function freezeNode(work, nodeId) {
   const node = (work.nodes || []).find((n) => n.id === nodeId);
@@ -120,8 +148,9 @@ export async function retryNode(work, nodeId) {
 export async function dropWork(work) {
   const ok = await askConfirm({
     title: "Drop this work?",
-    message:
-      "Unfinished nodes are dropped and their goals stop. Frozen nodes and their sessions stay as they are.",
+    message: isDraftWork(work)
+      ? "Nothing has run. The drafted graph moves to History."
+      : "Unfinished nodes are dropped and their goals stop. Frozen nodes and their sessions stay as they are.",
     confirmLabel: "Drop work",
     danger: true,
   });
@@ -179,6 +208,11 @@ export class DyncWorkGroup extends DyncElement {
     this.on(this, "click", (ev) => {
       const w = this.#work;
       if (!w) return;
+      const start = ev.target.closest("[data-start-work]");
+      if (start) {
+        startDraft(w.id, start);
+        return;
+      }
       const accept = ev.target.closest("[data-accept]");
       if (accept) {
         acceptGate(w, accept.dataset.accept);

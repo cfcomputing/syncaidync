@@ -148,6 +148,7 @@ word for it.
 | Gate class: needs green checks and a look | `cleanup` | Cleanup undo |
 | Gate class: expensive or irreversible | `no_undo` | No undo |
 | Where a work stands | `drafting`, `running`, `gated`, `done`, `dropped` | Drafting / Running / Gated / Done / Dropped |
+| Start a drafted work | `start_draft` | Start |
 | Where a node stands | `waiting`, `ready`, `working`, `frozen`, `failed`, `dropped` | Waiting / Ready / Working / Frozen / Failed / Dropped |
 | A lesson compiled from finished work into a lasting rule | `upgrade` | Upgrade |
 | Suggest upgrades from a work's outcomes | — | Compile lessons |

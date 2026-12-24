@@ -5,7 +5,7 @@ use std::sync::Arc;
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use serde::Deserialize;
-use syncaidync_core::{AgentId, Node, Takeaway, WorkSettings, WorkWorkspace};
+use syncaidync_core::{AgentId, Node, NodeEdit, Takeaway, WorkSettings, WorkWorkspace};
 
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::json::{empty, json_response, read_json};
@@ -177,6 +177,28 @@ pub async fn add_node(
     let work = works(state)?
         .add_node(id, body.node, registry(state)?)
         .await?;
+    json_response(StatusCode::OK, &work)
+}
+
+pub async fn edit_node(
+    state: &AppState,
+    id: &str,
+    node: &str,
+    req: Request<Incoming>,
+) -> ApiResult<Response<Body>> {
+    let body: NodeEdit = read_json(req).await?;
+    if body == NodeEdit::default() {
+        return Err(ApiError::bad_request("Send at least one field to change."));
+    }
+    let work = works(state)?
+        .edit_node(id, node, &body, registry(state)?)
+        .await?;
+    json_response(StatusCode::OK, &work)
+}
+
+/// Start a drafted work.
+pub async fn start_draft(state: &AppState, id: &str) -> ApiResult<Response<Body>> {
+    let work = works(state)?.start_draft(id, registry(state)?).await?;
     json_response(StatusCode::OK, &work)
 }
 

@@ -154,6 +154,11 @@ The "New work" dialog asks for:
 5. **Start** creates the work and starts every node whose dependencies are already frozen (or
    that has none).
 
+When you ask the lead instead, a graph with more than one node is saved as a **drafted** work:
+nothing runs until you press Start. Its work view edits the graph (each field saves as you leave
+it), and you can tell the lead what to change or to start it. A drafted work counts in Your move.
+A graph with one node starts right away.
+
 Fit is clamped by SyncAiDync, not left to the model alone:
 
 - `fix` prefers Claude, else Cursor, else the first installed agent.

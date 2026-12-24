@@ -189,6 +189,13 @@ fn gate_label(class: GateClass) -> &'static str {
     }
 }
 
+fn started_text(title: &str, nodes: usize) -> String {
+    format!(
+        "Work “{title}” started with {nodes} node{}.",
+        if nodes == 1 { "" } else { "s" }
+    )
+}
+
 /// Turn one stored change to a work into journal events, by comparing it with how it was.
 /// `before` is None for a work that was just started.
 pub fn work_events(before: Option<&Work>, after: &Work) -> Vec<WorkEvent> {
@@ -204,14 +211,27 @@ pub fn work_events(before: Option<&Work>, after: &Work) -> Vec<WorkEvent> {
         let n = after.nodes.len();
         out.push(WorkEvent {
             follow_up: false,
-            text: format!(
-                "Work “{title}” started with {n} node{}.",
-                if n == 1 { "" } else { "s" }
-            ),
+            text: if after.status == WorkStatus::Drafting {
+                format!("Work “{title}” is drafted with {n} nodes. It waits for your Start.")
+            } else {
+                started_text(title, n)
+            },
             refs: refs(None, None),
         });
         return out;
     };
+
+    if before.status == WorkStatus::Drafting && after.status != WorkStatus::Dropped {
+        // Editing a draft is not news; starting it is.
+        if after.status == WorkStatus::Drafting {
+            return out;
+        }
+        out.push(WorkEvent {
+            follow_up: false,
+            text: started_text(title, after.nodes.len()),
+            refs: refs(None, None),
+        });
+    }
 
     for node in &after.nodes {
         let name = &node.title;
@@ -511,5 +531,36 @@ mod tests {
         let s: LeadSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(s, LeadSettings::default());
         assert!(s.follow_up);
+    }
+
+    #[test]
+    fn a_drafted_work_is_news_when_drafted_and_when_started() {
+        let two = || {
+            vec![
+                node("n1", NodeStatus::Waiting),
+                node("n2", NodeStatus::Waiting),
+            ]
+        };
+        let draft = work(two(), WorkStatus::Drafting);
+        let ev = work_events(None, &draft);
+        assert_eq!(ev.len(), 1);
+        assert!(ev[0].text.ends_with("It waits for your Start."), "{ev:?}");
+
+        let mut edited = draft.clone();
+        edited.nodes.push(node("n3", NodeStatus::Waiting));
+        assert!(work_events(Some(&draft), &edited).is_empty());
+
+        let mut running = draft.clone();
+        running.status = WorkStatus::Running;
+        running.nodes[0].status = NodeStatus::Working;
+        let ev = work_events(Some(&draft), &running);
+        let t = texts(&ev);
+        assert_eq!(t.len(), 2, "{t:?}");
+        assert!(t[0].contains("started with 2 nodes"), "{t:?}");
+
+        let mut dropped = draft.clone();
+        crate::work::drop_work(&mut dropped, 5);
+        let ev = work_events(Some(&draft), &dropped);
+        assert!(texts(&ev).iter().any(|t| t.contains("was dropped")));
     }
 }

@@ -7,11 +7,11 @@ use std::sync::{Arc, OnceLock, Weak};
 use serde::{Deserialize, Serialize};
 use syncaidync_core::{
     accept_cleanup_gates, accept_gate, add_node, adopt_session, apply_fit, build_postmortem_prompt,
-    build_work_draft_prompt, drop_node, drop_work, freeze_node, mark_node_failed, mark_working,
-    new_work, parse_takeaways_reply, parse_work_draft, resume_node, retry_node, set_node_deps,
-    summarize_work, syncaidync_section, takeaway_destination, wants_auto_merge, AgentId, DestCtx,
-    Node, NodeStatus, Takeaway, Work, WorkSettings, WorkStatus, WorkWorkspace, WorkspaceKind,
-    MAX_LESSONS,
+    build_work_draft_prompt, draft_work, drop_node, drop_work, edit_node, freeze_node,
+    mark_node_failed, mark_working, new_work, parse_takeaways_reply, parse_work_draft, resume_node,
+    retry_node, set_node_deps, start_draft, summarize_work, syncaidync_section,
+    takeaway_destination, wants_auto_merge, AgentId, DestCtx, Node, NodeEdit, NodeStatus, Takeaway,
+    Work, WorkSettings, WorkStatus, WorkWorkspace, WorkspaceKind, MAX_LESSONS,
 };
 use tokio::sync::Mutex;
 
@@ -319,6 +319,69 @@ impl Works {
         }
         self.store_publish(work.clone()).await;
         Ok(work)
+    }
+
+    /// Save a drafted graph as a work that waits for Start.
+    pub async fn save_draft(
+        &self,
+        title: String,
+        prompt: String,
+        workspace: WorkWorkspace,
+        mut nodes: Vec<Node>,
+    ) -> Result<Work, ApiError> {
+        for n in &mut nodes {
+            ensure_goal_has_check(&mut n.goal);
+        }
+        let _op = self.op.lock().await;
+        let work = draft_work(uuid_v4(), title, prompt, workspace, nodes, now_ms())
+            .map_err(ApiError::unprocessable)?;
+        self.store_publish(work.clone()).await;
+        Ok(work)
+    }
+
+    /// Start a drafted work. When not one node could start it stays a draft, so nothing you
+    /// edited is lost.
+    pub async fn start_draft(
+        self: &Arc<Self>,
+        id: &str,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        start_draft(&mut work, now_ms()).map_err(ApiError::unprocessable)?;
+        let failures = self.spawn_ready(&mut work, &reg).await;
+        if !work.nodes.iter().any(|n| n.session.is_some()) {
+            if let Some(e) = failures.into_iter().next() {
+                return Err(e);
+            }
+        }
+        self.store_publish(work.clone()).await;
+        Ok(work)
+    }
+
+    /// Change a node that has not started, or failed.
+    pub async fn edit_node(
+        self: &Arc<Self>,
+        id: &str,
+        node_id: &str,
+        edit: &NodeEdit,
+        reg: Arc<Registry>,
+    ) -> Result<Work, ApiError> {
+        let installed = installed_agents();
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        edit_node(&mut work, node_id, edit, &installed, now_ms())
+            .map_err(ApiError::unprocessable)?;
+        if let Some(n) = work.nodes.iter_mut().find(|n| n.id == node_id) {
+            ensure_goal_has_check(&mut n.goal);
+        }
+        self.spawn_and_publish(work, &reg).await
     }
 
     /// Start a session for every ready node. A node that cannot start is marked failed (Retry
@@ -1031,6 +1094,10 @@ fn ensure_goal_has_check(goal: &mut syncaidync_core::NewGoal) {
                 short
             }
         };
+        // Checks dropped by an edit leave gaps, so the next number may be taken.
+        while goal.checks.iter().any(|c| c.id == format!("c{next_id}")) {
+            next_id += 1;
+        }
         goal.checks.push(syncaidync_core::goal::Check {
             id: format!("c{next_id}"),
             criterion: k.id,

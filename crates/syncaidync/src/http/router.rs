@@ -182,6 +182,10 @@ async fn dispatch_api(
         (Method::POST, ["works", id, "freeze"]) => api::works::freeze(&state, id, req).await,
         (Method::POST, ["sessions", id, "adopt"]) => api::works::adopt(&state, id).await,
         (Method::POST, ["works", id, "drop"]) => api::works::drop_work(&state, id).await,
+        (Method::POST, ["works", id, "start"]) => api::works::start_draft(&state, id).await,
+        (Method::PATCH, ["works", id, "nodes", node]) => {
+            api::works::edit_node(&state, id, node, req).await
+        }
         (Method::POST, ["works", id, "nodes"]) => api::works::add_node(&state, id, req).await,
         (Method::POST, ["works", id, "nodes", "drop"]) => {
             api::works::drop_node(&state, id, req).await

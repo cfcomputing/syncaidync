@@ -25,7 +25,7 @@ pub const JOURNAL_BUDGET: usize = 24_000;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LeadAction {
-    /// Draft a graph for a new task and start it.
+    /// Draft a graph for a new task. One node starts right away; more wait for your Start.
     StartWork {
         prompt: String,
         #[serde(default)]
@@ -33,7 +33,7 @@ pub enum LeadAction {
         #[serde(default)]
         workspace: Option<WorkWorkspace>,
     },
-    /// Add a node to a work that is still running.
+    /// Add a node to a work that is drafted or still running.
     AddNode {
         work: String,
         title: String,
@@ -47,6 +47,27 @@ pub enum LeadAction {
         #[serde(default)]
         agent: Option<AgentId>,
     },
+    /// Change a node of a drafted work. Fields left out stay as they are.
+    EditNode {
+        work: String,
+        node: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        kind: Option<NodeKind>,
+        #[serde(default)]
+        goal: Option<String>,
+        #[serde(default)]
+        done_when: Option<Vec<String>>,
+        #[serde(default)]
+        depends_on: Option<Vec<String>>,
+        #[serde(default)]
+        agent: Option<AgentId>,
+    },
+    /// Take a node out of a drafted work.
+    DropNode { work: String, node: String },
+    /// Start a drafted work, because the person said so.
+    StartDraft { work: String },
     /// Type a reply into a session that is ready for one or is asking a question.
     Send { session: String, text: String },
     /// Keep working on a session whose goal is met.
@@ -70,6 +91,9 @@ impl LeadAction {
         match self {
             LeadAction::StartWork { .. } => "start_work",
             LeadAction::AddNode { .. } => "add_node",
+            LeadAction::EditNode { .. } => "edit_node",
+            LeadAction::DropNode { .. } => "drop_node",
+            LeadAction::StartDraft { .. } => "start_draft",
             LeadAction::Send { .. } => "send",
             LeadAction::More { .. } => "more",
             LeadAction::Retry { .. } => "retry",
@@ -97,6 +121,16 @@ pub struct NodeBrief {
     pub session: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub gate: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
+    /// The goal, agent and done-when lines are shown only for a drafted work, which the lead
+    /// can still change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub done_when: Vec<String>,
 }
 
 /// A work as the lead sees it.
@@ -306,7 +340,15 @@ pub fn build_turn_prompt(
          Rules:\n\
          - Prefer adding a node to a running work over starting a new one when the message is \
          about that work.\n\
-         - Start a new work for a new task. Give it a clear prompt; SyncAiDync drafts its graph.\n\
+         - Start a new work for a new task. Give it a clear prompt; SyncAiDync drafts its graph. \
+         One node starts right away. More than one is saved as a draft (status drafting) and \
+         nothing runs until the person presses Start or tells you to start it, so say it is \
+         ready to review, not that it is running.\n\
+         - While a work is drafting and the person asks for changes, change that draft with \
+         edit_node, add_node and drop_node; do not start another work. New nodes get the next \
+         free id in order (after n4 comes n5), and a later action in the same turn may use it. \
+         To split a node, edit it down to its first part, add the rest, and rewire what waited \
+         on it. Use start_draft only when the person clearly says to start.\n\
          - Use send only for a session whose state is ready or blocked with a question, and \
          say exactly what the agent should do next.\n\
          - Use more only for a session whose goal is met, to ask for further work.\n\
@@ -331,6 +373,10 @@ pub fn build_turn_prompt(
          {\"type\":\"start_work\",\"prompt\":\"…\",\"title\":\"…\",\"workspace\":{\"kind\":\"scratch\"}}\n\
          {\"type\":\"add_node\",\"work\":\"<work id>\",\"title\":\"…\",\"kind\":\"fix|audit|docs|review|other\",\
          \"goal\":\"…\",\"done_when\":[\"…\"],\"depends_on\":[\"<node id>\"],\"agent\":\"claude|codex|pi|cursor\"}\n\
+         {\"type\":\"edit_node\",\"work\":\"<work id>\",\"node\":\"<node id>\"} plus only what \
+         changes, of title, kind, goal, done_when, depends_on, agent\n\
+         {\"type\":\"drop_node\",\"work\":\"<work id>\",\"node\":\"<node id>\"}\n\
+         {\"type\":\"start_draft\",\"work\":\"<work id>\"}\n\
          {\"type\":\"send\",\"session\":\"<session id>\",\"text\":\"…\"}\n\
          {\"type\":\"more\",\"session\":\"<session id>\",\"text\":\"…\"}\n\
          {\"type\":\"retry\",\"work\":\"<work id>\",\"node\":\"<node id>\"}\n\
@@ -482,6 +528,44 @@ fn nonempty(label: &str, text: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Drafted works are yours: the lead changes or starts one only in a turn you began, never in
+/// a turn it takes by itself.
+pub fn check_draft_rights(
+    action: &LeadAction,
+    state: &LeadState,
+    from_person: bool,
+) -> Result<(), String> {
+    let touches_draft = match action {
+        LeadAction::EditNode { .. }
+        | LeadAction::DropNode { .. }
+        | LeadAction::StartDraft { .. } => true,
+        LeadAction::AddNode { work, .. } => state
+            .work(work)
+            .is_some_and(|w| w.status == WorkStatus::Drafting),
+        _ => false,
+    };
+    if touches_draft && !from_person {
+        return Err("A drafted work changes only when you ask.".into());
+    }
+    Ok(())
+}
+
+fn drafted<'a>(state: &'a LeadState, work: &str) -> Result<&'a WorkBrief, String> {
+    let w = state.work(work).ok_or("No work with that id.")?;
+    if w.status != WorkStatus::Drafting {
+        return Err(format!("Work “{}” has already started.", w.title));
+    }
+    Ok(w)
+}
+
+fn drafted_node(state: &LeadState, work: &str, node: &str) -> Result<(), String> {
+    let w = drafted(state, work)?;
+    if !w.nodes.iter().any(|n| n.id == node) {
+        return Err(format!("Work “{}” has no node {node}.", w.title));
+    }
+    Ok(())
+}
+
 /// Check one action against the board as it is now. `started` counts start_work actions
 /// already accepted in this turn.
 pub fn validate_action(
@@ -510,7 +594,11 @@ pub fn validate_action(
             ..
         } => {
             let w = state.work(work).ok_or("No work with that id.")?;
-            if !matches!(w.status, WorkStatus::Running | WorkStatus::Gated) || w.merged {
+            if !matches!(
+                w.status,
+                WorkStatus::Drafting | WorkStatus::Running | WorkStatus::Gated
+            ) || w.merged
+            {
                 return Err(format!("Work “{}” is not running.", w.title));
             }
             nonempty("The node's title", title, MAX_NODE_TITLE)?;
@@ -533,6 +621,11 @@ pub fn validate_action(
             }
             Ok(())
         }
+        // What the fields may hold is checked by the edit itself.
+        LeadAction::EditNode { work, node, .. } | LeadAction::DropNode { work, node } => {
+            drafted_node(state, work, node)
+        }
+        LeadAction::StartDraft { work } => drafted(state, work).map(|_| ()),
         LeadAction::Send { session, text } => {
             let s = state.session(session).ok_or("No session with that id.")?;
             if !s.live {
@@ -642,7 +735,7 @@ pub fn node_from_action(
 pub fn action_summary(action: &LeadAction, outcome: Result<&str, &str>) -> String {
     let what = match action {
         LeadAction::StartWork { title, prompt, .. } => format!(
-            "Start a work: {}",
+            "New work: {}",
             title
                 .as_deref()
                 .unwrap_or(prompt)
@@ -651,6 +744,9 @@ pub fn action_summary(action: &LeadAction, outcome: Result<&str, &str>) -> Strin
                 .collect::<String>()
         ),
         LeadAction::AddNode { title, .. } => format!("Add node “{}”", title.trim()),
+        LeadAction::EditNode { node, .. } => format!("Change node {node}"),
+        LeadAction::DropNode { node, .. } => format!("Remove node {node}"),
+        LeadAction::StartDraft { .. } => "Start the drafted work".to_string(),
         LeadAction::Send { text, .. } => format!(
             "Reply to a session: {}",
             text.chars().take(160).collect::<String>()
@@ -804,6 +900,10 @@ mod tests {
                         status: NodeStatus::Frozen,
                         session: Some("s1".into()),
                         gate: false,
+                        depends_on: vec![],
+                        goal: None,
+                        agent: None,
+                        done_when: vec![],
                     },
                     NodeBrief {
                         id: "n2".into(),
@@ -811,6 +911,10 @@ mod tests {
                         status: NodeStatus::Failed,
                         session: Some("s2".into()),
                         gate: false,
+                        depends_on: vec![],
+                        goal: None,
+                        agent: None,
+                        done_when: vec![],
                     },
                 ],
             }],
@@ -1268,5 +1372,49 @@ mod tests {
             action_summary(&a, Err("Node has not failed.")),
             "Retry node n2 — not done: Node has not failed."
         );
+    }
+
+    #[test]
+    fn a_drafted_work_changes_only_in_a_turn_the_person_began() {
+        let mut st = state();
+        let edit = LeadAction::EditNode {
+            work: "w1".into(),
+            node: "n1".into(),
+            title: Some("New".into()),
+            kind: None,
+            goal: None,
+            done_when: None,
+            depends_on: None,
+            agent: None,
+        };
+        let start = LeadAction::StartDraft { work: "w1".into() };
+        // The work is running: neither applies.
+        assert!(validate_action(&edit, &st, 0).is_err());
+        assert!(validate_action(&start, &st, 0).is_err());
+
+        st.works[0].status = WorkStatus::Drafting;
+        let add = LeadAction::AddNode {
+            work: "w1".into(),
+            title: "More".into(),
+            kind: None,
+            goal: "g".into(),
+            done_when: vec![],
+            depends_on: vec!["n1".into()],
+            agent: None,
+        };
+        for a in [&edit, &start, &add] {
+            assert!(validate_action(a, &st, 0).is_ok(), "{a:?}");
+            assert!(check_draft_rights(a, &st, true).is_ok(), "{a:?}");
+            assert!(check_draft_rights(a, &st, false).is_err(), "{a:?}");
+        }
+        let gone = LeadAction::DropNode {
+            work: "w1".into(),
+            node: "n9".into(),
+        };
+        assert!(validate_action(&gone, &st, 0).is_err());
+
+        // Adding to a running work stays something the lead may do by itself.
+        st.works[0].status = WorkStatus::Running;
+        assert!(check_draft_rights(&add, &st, false).is_ok());
     }
 }

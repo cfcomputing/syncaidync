@@ -23,6 +23,8 @@ import {
   sameAbout,
   thinkingFor,
 } from "../lib/driver.js";
+import { isDraftWork } from "../lib/work.js";
+import { startDraft } from "./dync-work-group.js";
 import { askConfirm } from "../lib/prompt.js";
 import { absoluteTime, relativeTime } from "../lib/time.js";
 import {
@@ -81,7 +83,12 @@ function rowHtml(row, { chips: withChips = true } = {}) {
   return `<div class="dr-row dr-event"><span class="dr-tag">·</span><span class="dr-text">${text}${chips}</span></div>`;
 }
 
-const WORK_WORDS = { drafting: "drafting", running: "running", gated: "at a gate", done: "done", dropped: "dropped" };
+const WORK_WORDS = { drafting: "waits for your Start", running: "running", gated: "at a gate", done: "done", dropped: "dropped" };
+
+/** Changes whenever a work's row would read differently. */
+function worksKey(works) {
+  return [...works.values()].map((w) => `${w.id}:${w.status}:${w.updated_at}`).join(",");
+}
 
 /** A line inside a folded task. */
 function taskLineHtml(e) {
@@ -99,13 +106,14 @@ function taskHtml(task, open) {
   const waiting = nodes.filter((n) => n.session && nodeWaitLabel(store.sessions.get(n.session))).length;
   const shown = open ? task.entries.slice(-40) : task.entries.slice(-2);
   const more = task.entries.length - shown.length;
+  const draft = isDraftWork(w);
   const meta = [
-    `${frozen}/${nodes.length} steps`,
+    draft ? `${nodes.length} steps` : `${frozen}/${nodes.length} steps`,
     WORK_WORDS[w.status] || w.status,
     waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : "",
     task.entries.length || !w.updated_at ? "" : `moved ${relativeTime(w.updated_at)}`,
   ].filter(Boolean);
-  return `<div class="dr-task" data-status="${escapeText(w.status || "")}"${open ? " data-open" : ""}${waiting ? " data-waiting" : ""}>
+  return `<div class="dr-task" data-status="${escapeText(w.status || "")}"${open ? " data-open" : ""}${waiting || draft ? " data-waiting" : ""}>
     <div class="dr-task-head">
       <button type="button" class="dr-task-toggle" data-task-toggle="${escapeText(w.id)}" aria-expanded="${open ? "true" : "false"}"
         title="${open ? "Fold" : "Unfold"} this task">
@@ -114,7 +122,8 @@ function taskHtml(task, open) {
         <span class="dr-task-title">${escapeText(w.title || "Work")}</span>
         <span class="dr-task-meta">${escapeText(meta.join(" · "))}${!open && more > 0 ? ` · +${more}` : ""}</span>
       </button>
-      <a class="dr-chip" href="#/w/${encodeURIComponent(w.id)}" data-go title="Open the work">open</a>
+      <a class="dr-chip" href="#/w/${encodeURIComponent(w.id)}" data-go title="${draft ? "Look over and change the graph" : "Open the work"}">${draft ? "review" : "open"}</a>
+      ${draft ? `<button type="button" class="dr-chip dr-start" data-start-work="${escapeText(w.id)}" title="Start this work's agents">start</button>` : ""}
     </div>
     ${shown.length ? `<div class="dr-task-lines">${shown.map(taskLineHtml).join("")}</div>` : ""}
   </div>`;
@@ -250,6 +259,8 @@ export class DyncDriver extends DyncElement {
       if (ev.target.closest("[data-follow]")) return void this.#toggleFollow();
       const view = ev.target.closest("[data-view]");
       if (view) return void this.#setView(view.dataset.view);
+      const start = ev.target.closest("[data-start-work]");
+      if (start) return void startDraft(start.dataset.startWork, start);
       const toggle = ev.target.closest("[data-task-toggle]");
       if (toggle) {
         const id = toggle.dataset.taskToggle;
@@ -746,7 +757,7 @@ export class DyncDriver extends DyncElement {
     const follow = store.leadSettings ? store.leadSettings.follow_up !== false : null;
     const leadWs = JSON.stringify(store.leadSettings?.workspace || null);
     const thread = store.leadThread ? `${store.leadThread.turns}:${store.leadThread.started_at}` : "";
-    const key = `${store.journalRev}|${store.leadThinking}|${store.works.size}|${store.sessions.size}|${follow}|${thread}`;
+    const key = `${store.journalRev}|${store.leadThinking}|${worksKey(store.works)}|${store.sessions.size}|${follow}|${thread}`;
     if (leadWs !== this.#paintedWs) {
       this.#paintedWs = leadWs;
       this.#fillWhere();

@@ -41,7 +41,7 @@ export function topologyEditable(status) {
 }
 
 export function workTopologyEditable(status) {
-  return status === "running" || status === "gated" || status === "done";
+  return status === "drafting" || status === "running" || status === "gated" || status === "done";
 }
 
 /** Nodes that can start: waiting with every dependency frozen (or no deps). */
@@ -75,6 +75,33 @@ export function gatedWorks(works) {
   return list
     .filter((w) => pendingGates(w).length > 0 && w.status !== "dropped")
     .sort((a, b) => gateWaitingSince(a) - gateWaitingSince(b));
+}
+
+/** A drafted work: its graph is saved and nothing runs until you press Start. */
+export function isDraftWork(work) {
+  return work?.status === "drafting";
+}
+
+/** Drafted works waiting for your Start, the oldest first. */
+export function draftWorks(works) {
+  return asList(works)
+    .filter(isDraftWork)
+    .sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0));
+}
+
+/**
+ * The change to send for one edited field of a node, or null for a field that is not one.
+ * @param {string} name
+ * @param {string} value
+ * @param {string[]} [checked] ids ticked under "Depends on"
+ */
+export function editFromField(name, value, checked = []) {
+  if (name === "done_when") {
+    return { done_when: String(value).split("\n").map((l) => l.trim()).filter(Boolean) };
+  }
+  if (name === "depends_on") return { depends_on: checked };
+  if (["title", "kind", "agent", "goal", "brief"].includes(name)) return { [name]: value };
+  return null;
 }
 
 /** The strictest pending gate class on a work, for its Your-move label. */
@@ -141,8 +168,15 @@ export function queueWithGates(sessions, works) {
     blocked: false,
     work: w,
   }));
-  return [...sessionItems, ...workItems].sort((a, b) => {
-    const rank = (x) => (x.kind === "session" && x.blocked ? 0 : x.kind === "session" ? 1 : 2);
+  const draftItems = draftWorks(works).map((w) => ({
+    kind: "draft",
+    id: w.id,
+    at: w.created_at ?? 0,
+    blocked: false,
+    work: w,
+  }));
+  return [...sessionItems, ...workItems, ...draftItems].sort((a, b) => {
+    const rank = (x) => (x.kind === "session" ? (x.blocked ? 0 : 1) : x.kind === "work" ? 2 : 3);
     const r = rank(a) - rank(b);
     if (r !== 0) return r;
     return a.at - b.at;

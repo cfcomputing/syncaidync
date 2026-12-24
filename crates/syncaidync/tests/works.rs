@@ -1428,3 +1428,184 @@ async fn when_a_work_is_done_the_lead_brings_back_the_result() {
     assert!(prompt.contains("- n1 “Make done.txt”: "), "{prompt}");
     assert!(prompt.contains("lead with the outcome"), "{prompt}");
 }
+
+/// What the fake agent answers next, to the lead's turn and to a planning run alike.
+fn answer_with(ctx: &Ctx, answer: Value) {
+    fs::write(
+        ctx.ts.home.join("fake/oneshot.json"),
+        json!({ "result": answer.to_string() }).to_string(),
+    )
+    .unwrap();
+}
+
+async fn ask_lead(ctx: &Ctx, text: &str) -> Vec<String> {
+    let (status, body) = ctx
+        .call("POST", "/lead/ask", Some(json!({ "text": text })))
+        .await;
+    assert_eq!(status, 202, "{body}");
+    let turn = body["turn"].as_str().unwrap().to_string();
+    let mine = |lead: &Value, kind: &str| -> Vec<String> {
+        lead["journal"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["turn"] == turn.as_str() && e["kind"] == kind)
+            .map(|e| e["text"].as_str().unwrap().to_string())
+            .collect()
+    };
+    for _ in 0..400 {
+        let (_, lead) = ctx.call("GET", "/lead", None).await;
+        if lead["thinking"] == false && !mine(&lead, "reply").is_empty() {
+            return mine(&lead, "action");
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the lead never finished its turn");
+}
+
+#[tokio::test]
+async fn the_lead_drafts_a_graph_that_waits_for_start() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let ask = json!({ "type": "start_work", "prompt": "Make done.txt twice" });
+    answer_with(
+        &ctx,
+        json!({
+            "reply": "Here is a plan.", "actions": [ask],
+            "title": "Twice", "nodes": [node_with("n1", &[]), node_with("n2", &["n1"])]
+        }),
+    );
+    let did = ask_lead(&ctx, "make it twice").await;
+    assert!(did[0].contains("it waits for your Start"), "{did:?}");
+
+    let (_, list) = ctx.call("GET", "/works", None).await;
+    let work = list["works"][0].clone();
+    let id = work["id"].as_str().unwrap().to_string();
+    assert_eq!(work["status"], "drafting", "{work}");
+    assert!(
+        ctx.reg().list().await.is_empty(),
+        "no agent runs before Start"
+    );
+
+    // Tweak it by hand.
+    let n2 = format!("/works/{id}/nodes/n2");
+    let (status, w) = ctx
+        .call(
+            "PATCH",
+            &n2,
+            Some(json!({ "title": "Second", "done_when": ["it is there", "and readable"] })),
+        )
+        .await;
+    assert_eq!(status, 200, "{w}");
+    assert_eq!(w["nodes"][1]["title"], "Second");
+    let goal = &w["nodes"][1]["goal"];
+    assert_eq!(goal["criteria"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        goal["checks"].as_array().unwrap().len(),
+        2,
+        "every done-when line has a check: {goal}"
+    );
+    for (body, want) in [
+        (json!({}), 400),
+        (json!({ "status": "frozen" }), 400),
+        (json!({ "agent": "shell" }), 422),
+        (json!({ "depends_on": ["n9"] }), 422),
+    ] {
+        let (status, b) = ctx.call("PATCH", &n2, Some(body.clone())).await;
+        assert_eq!(status, want, "{body}: {b}");
+    }
+
+    // Tweak it through the lead: a later action may use a node an earlier one added.
+    answer_with(
+        &ctx,
+        json!({ "reply": "Split.", "actions": [
+            { "type": "edit_node", "work": id, "node": "n2", "goal": "First half" },
+            { "type": "add_node", "work": id, "title": "Second half", "goal": "Rest", "depends_on": ["n2"] },
+            { "type": "add_node", "work": id, "title": "Look", "goal": "Look at it", "depends_on": ["n3"] },
+            { "type": "drop_node", "work": id, "node": "n9" }
+        ]}),
+    );
+    let did = ask_lead(&ctx, "split the second one").await;
+    assert_eq!(
+        did,
+        [
+            "Change node n2 — changed",
+            "Add node “Second half” — added",
+            "Add node “Look” — added",
+            "Remove node n9 — not done: Work “Twice” has no node n9.",
+        ]
+    );
+    let w = ctx.work(&id).await;
+    assert_eq!(w["status"], "drafting");
+    assert_eq!(w["nodes"][3]["id"], "n4");
+    assert_eq!(w["nodes"][3]["depends_on"], json!(["n3"]));
+    assert!(ctx.reg().list().await.is_empty());
+
+    // It survives a restart as a draft.
+    ctx.ts.server.state.flush_stores().await;
+    let saved: Value =
+        serde_json::from_slice(&fs::read(ctx.ts.home.join("works.json")).unwrap()).unwrap();
+    assert_eq!(saved["works"][0]["status"], "drafting");
+
+    // Start runs only what can run now, once.
+    let start = format!("/works/{id}/start");
+    let (status, w) = ctx.call("POST", &start, None).await;
+    assert_eq!(status, 200, "{w}");
+    assert_eq!(w["status"], "running");
+    assert_eq!(node_status(&w, "n1"), "working");
+    assert_eq!(node_status(&w, "n2"), "waiting");
+    assert_eq!(ctx.reg().list().await.len(), 1);
+    let (status, _) = ctx.call("POST", &start, None).await;
+    assert_eq!(status, 422);
+}
+
+#[tokio::test]
+async fn one_node_starts_right_away_and_you_can_tell_the_lead_to_start_a_draft() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let ask = json!({ "type": "start_work", "prompt": "Make done.txt" });
+    answer_with(
+        &ctx,
+        json!({ "reply": "On it.", "actions": [ask], "title": "Once", "nodes": [one_node()] }),
+    );
+    let did = ask_lead(&ctx, "make it").await;
+    assert!(did[0].contains("started “Once” with 1 node"), "{did:?}");
+    assert_eq!(ctx.reg().list().await.len(), 1);
+
+    // A folder that is not there: Start fails, and the draft is still there to fix or retry.
+    let missing = ctx.ts.home.join("later");
+    answer_with(
+        &ctx,
+        json!({
+            "reply": "A plan.",
+            "actions": [{ "type": "start_work", "prompt": "Make it twice",
+                "workspace": { "kind": "folder", "path": missing.to_string_lossy() } }],
+            "title": "Twice", "nodes": [node_with("n1", &[]), node_with("n2", &["n1"])]
+        }),
+    );
+    fs::create_dir_all(&missing).unwrap();
+    ask_lead(&ctx, "make it twice").await;
+    fs::remove_dir_all(&missing).unwrap();
+    let (_, list) = ctx.call("GET", "/works", None).await;
+    let id = list["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["title"] == "Twice")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, body) = ctx.call("POST", &format!("/works/{id}/start"), None).await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(ctx.work(&id).await["status"], "drafting");
+
+    fs::create_dir_all(&missing).unwrap();
+    answer_with(
+        &ctx,
+        json!({ "reply": "Started.", "actions": [{ "type": "start_draft", "work": id }] }),
+    );
+    let did = ask_lead(&ctx, "go").await;
+    assert_eq!(did, ["Start the drafted work — “Twice” is running"]);
+    assert_eq!(ctx.work(&id).await["status"], "running");
+}

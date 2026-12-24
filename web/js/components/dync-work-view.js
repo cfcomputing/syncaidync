@@ -4,6 +4,7 @@ import { store } from "../lib/store.js";
 import { stateLabel } from "../lib/labels.js";
 import {
   gateClassLabel,
+  isDraftWork,
   isPastWork,
   pastKind,
   pastLabel,
@@ -20,13 +21,16 @@ import {
 import { askConfirm } from "../lib/prompt.js";
 import { showToast } from "../lib/toast.js";
 import * as route from "../lib/route.js";
-import { acceptGate, dropWork, freezeNode, removeWork, retryNode, workAlertsHtml } from "./dync-work-group.js";
+import { acceptGate, dropWork, freezeNode, removeWork, retryNode, startDraft, workAlertsHtml } from "./dync-work-group.js";
+import { openAsk } from "./dync-ask.js";
+import "./dync-node-editor.js";
 import { absoluteTime } from "../lib/time.js";
 import * as prefs from "../lib/prefs.js";
 import { manualCheckNote, manualChecksLeft, nodeWaitLabel } from "../lib/nodewait.js";
 import "./dync-terminal.js";
 
 const KINDS = ["fix", "audit", "docs", "review", "other"];
+const MAX_NODES = 8;
 const NODE_W = 208;
 const NODE_H = 88;
 const ARROWS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
@@ -144,6 +148,7 @@ export class DyncWorkView extends DyncElement {
     body.hidden = false;
     const workChanged = work !== this.#work;
     this.#work = work;
+    this.querySelector(".work-view").toggleAttribute("data-draft", isDraftWork(work));
     if (workChanged) {
       const live = this.#shownNodes(work);
       if (!live.some((n) => n.id === this.#selectedId)) {
@@ -244,7 +249,7 @@ export class DyncWorkView extends DyncElement {
     const n = this.#selected();
     const s = n?.session ? store.sessions.get(n.session) || null : null;
     const open = this.#termPrefs.open;
-    const key = `${n?.id}|${n?.status}|${s?.id}|${s?.state}|${s?.live}|${open}`;
+    const key = `${n?.id}|${n?.title}|${n?.status}|${s?.id}|${s?.state}|${s?.live}|${open}`;
     if (key === this.#termKey) return;
     this.#termKey = key;
     pane.classList.toggle("is-closed", !open);
@@ -321,6 +326,12 @@ export class DyncWorkView extends DyncElement {
   #onClick(ev) {
     const action = ev.target.closest("[data-action]")?.dataset.action;
     const w = this.#work;
+    const start = ev.target.closest("[data-start-work]");
+    if (start && w) return void this.#start(start);
+    if (action === "ask" && w) {
+      const about = this.#selectedId ? { work: w.id, node: this.#selectedId } : { work: w.id };
+      return void openAsk({ about });
+    }
     if (action === "back") {
       route.go({ name: "board" });
       return;
@@ -332,6 +343,7 @@ export class DyncWorkView extends DyncElement {
       this.#paintEdit();
       return;
     }
+    if (action === "draft-add") return void this.#addDraftNode();
     if (action === "lessons") return void this.#lessons();
     if (action === "save-lessons") return void this.#saveLessons();
     if (action === "merge") return void this.#merge();
@@ -381,14 +393,17 @@ export class DyncWorkView extends DyncElement {
         <h1 title="${escapeText(w.title || "Work")}">${escapeText(w.title || "Work")}</h1>
         <span class="work-badge" data-status="${escapeText(w.status)}">${escapeText(workStatusLabel(w.status))}</span>
         ${w.merged_at ? `<span class="work-badge" data-status="merged">Merged</span>` : ""}
-        <span class="muted sm">${past ? (w.nodes || []).filter((n) => n.status === "frozen").length : counts.frozen} of ${past ? (w.nodes || []).length : counts.total} frozen</span>
+        ${isDraftWork(w) ? `<span class="muted sm">Nothing runs until you press Start</span>` : ""}
+        <span class="muted sm"${isDraftWork(w) ? " hidden" : ""}>${past ? (w.nodes || []).filter((n) => n.status === "frozen").length : counts.frozen} of ${past ? (w.nodes || []).length : counts.total} frozen</span>
         ${ended}
       </div>
       <div class="work-view-actions">
-        ${canEdit ? `<button type="button" class="ghost sm" data-action="edit" aria-pressed="${this.#editOpen}">${this.#editOpen ? "Done editing" : "Edit graph"}</button>` : ""}
-        <button type="button" class="ghost sm" data-action="lessons">Compile lessons</button>
+        ${isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="ask" title="Tell the lead what to change in this graph">Ask for changes</button>` : ""}
+        ${canEdit && !isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="edit" aria-pressed="${this.#editOpen}">${this.#editOpen ? "Done editing" : "Edit graph"}</button>` : ""}
+        ${isDraftWork(w) ? "" : `<button type="button" class="ghost sm" data-action="lessons">Compile lessons</button>`}
         ${done && !w.merged_at && w.workspace?.kind !== "scratch" ? `<button type="button" class="sm" data-action="merge">Merge into base…</button>` : ""}
         ${past ? `<button type="button" class="ghost sm" data-action="remove">Remove from history</button>` : `<button type="button" class="ghost sm" data-action="drop">Drop work</button>`}
+        ${isDraftWork(w) ? `<button type="button" class="sm primary" data-start-work="${escapeText(w.id)}">Start</button>` : ""}
       </div>`;
   }
 
@@ -445,7 +460,7 @@ export class DyncWorkView extends DyncElement {
           <span class="wg-node-title">${escapeText(n.title || n.id)}</span>
           <span class="wg-node-foot">
             <span class="work-dot" data-status="${escapeText(gate ? "gate" : wait ? "you" : st)}"></span>
-            ${escapeText(gate ? "Waiting at a gate" : wait || nodeStatusLabel(st))}
+            ${escapeText(gate ? "Waiting at a gate" : isDraftWork(w) ? ((n.depends_on || []).length ? "After the ones above" : w.workspace?.kind === "folder" ? "Takes its turn" : "Starts right away") : wait || nodeStatusLabel(st))}
           </span>
         </button>`;
       })
@@ -465,6 +480,11 @@ export class DyncWorkView extends DyncElement {
     const host = this.querySelector("[data-alerts]");
     if (!host || !this.#work) return;
     const w = this.#work;
+    if (isDraftWork(w)) {
+      // The bar has Start; here, what it will do.
+      host.innerHTML = "";
+      return;
+    }
     if (!isPastWork(w)) {
       host.innerHTML = workAlertsHtml(w, { paths: true });
       return;
@@ -480,6 +500,24 @@ export class DyncWorkView extends DyncElement {
     const w = this.#work;
     if (!host || !w) return;
     const n = this.#selected();
+    if (isDraftWork(w)) {
+      let editor = host.querySelector("dync-node-editor");
+      if (!editor) {
+        host.innerHTML = `<section class="work-detail">
+          <header class="node-editor-head"><h2>Node</h2><span class="work-detail-actions">
+            <button type="button" class="ghost sm" data-action="draft-add">Add node</button>
+            <button type="button" class="ghost sm" data-drop-node>Remove node</button>
+          </span></header>
+          <dync-node-editor></dync-node-editor></section>`;
+        editor = host.querySelector("dync-node-editor");
+      }
+      const remove = host.querySelector("[data-drop-node]");
+      remove.dataset.dropNode = n?.id || "";
+      remove.disabled = !n || (w.nodes || []).length < 2;
+      host.querySelector('[data-action="draft-add"]').disabled = (w.nodes || []).length >= MAX_NODES;
+      editor.show(w, n?.id);
+      return;
+    }
     if (!n) {
       host.innerHTML = `<p class="muted sm">Pick a node on the graph to see its goal and session.</p>`;
       return;
@@ -546,7 +584,7 @@ export class DyncWorkView extends DyncElement {
     const host = this.querySelector("[data-edit]");
     const w = this.#work;
     if (!host) return;
-    if (!w || !this.#editOpen || isPastWork(w) || !workTopologyEditable(w.status)) {
+    if (!w || !this.#editOpen || isDraftWork(w) || isPastWork(w) || !workTopologyEditable(w.status)) {
       host.innerHTML = "";
       return;
     }
@@ -623,6 +661,59 @@ export class DyncWorkView extends DyncElement {
       await api.post(`/works/${this.#workId}/nodes/drop`, { node });
     } catch (e) {
       showToast(e instanceof ApiError ? e.message : "Could not remove the node");
+    }
+  }
+
+  /** Save what is still being typed, then start. */
+  async #start(button) {
+    button.disabled = true;
+    const editor = this.querySelector("dync-node-editor");
+    if (editor && !(await editor.settled())) {
+      button.disabled = false;
+      return;
+    }
+    await startDraft(this.#workId, button);
+  }
+
+  async #addDraftNode() {
+    const w = this.#work;
+    const used = new Set((w?.nodes || []).map((n) => n.id));
+    let i = used.size + 1;
+    while (used.has(`n${i}`)) i += 1;
+    const id = `n${i}`;
+    // The new node follows the selected one, with the same agent.
+    const from = this.#selected();
+    const agent = from?.fit?.agent || (store.meta?.agents || []).find((a) => a.installed && a.id !== "shell")?.id;
+    try {
+      await this.querySelector("dync-node-editor")?.settled();
+      const next = await api.post(`/works/${this.#workId}/nodes`, {
+        node: {
+          id,
+          title: "New node",
+          kind: "other",
+          brief: "",
+          depends_on: from ? [from.id] : [],
+          fit: { agent: agent || "claude", model: null },
+          goal: {
+            // Left blank on purpose: Start asks for it.
+            text: "",
+            criteria: [{ id: "k1", text: "" }],
+            checks: [],
+            limits: { rounds: 3, cost_usd: null, minutes: null },
+            baseline_on: false,
+            reviewer: { on: false, agent: null, model: null },
+          },
+          status: "waiting",
+        },
+      });
+      store.works.set(next.id, next);
+      this.#selectedId = id;
+      this.#sync();
+      this.#paintGraph();
+      this.#paintDetail();
+      this.querySelector('dync-node-editor [name="title"]')?.select();
+    } catch (e) {
+      showToast(e instanceof ApiError ? e.message : "Could not add the node");
     }
   }
 

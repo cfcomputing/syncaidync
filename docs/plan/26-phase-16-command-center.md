@@ -62,5 +62,5 @@ belongs to the lead.
 2. ~~Does the lead stay a server-run turn per message, or become a long-running agent
    session?~~ **Answered 2026-12-16: turns stay server-run but continue one conversation
    (WO-38a); a live lead session is left for later, if it still feels needed.**
-3. Does the center replace the board as the home screen, or stay beside it? (WO-37 puts it
-   beside the board.)
+3. ~~Does the center replace the board as the home screen, or stay beside it?~~ **Answered
+   2026-12-24: it becomes home, and the board is retired in steps ([phase 17](27-phase-17-lead-first.md)).**

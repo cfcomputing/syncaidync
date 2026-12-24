@@ -68,7 +68,8 @@ test("the layout puts the lead at the core, works on a ring, nodes outward along
   const { items, links } = layoutCenter({ works, sessions, thinking: true });
   const by = Object.fromEntries(items.map((i) => [i.id, i]));
   assert.equal(by.core.glow, "working");
-  assert.ok(!by["w:draft"], "drafting works are not on the map yet");
+  assert.equal(by["w:draft"].glow, "you", "a drafted work waits for your Start");
+  assert.equal(by["w:draft"].draft, true);
   // First work at the top of the ring.
   assert.ok(Math.abs(by["w:a"].x) < 1e-6 && Math.abs(by["w:a"].y + RING.works) < 1e-6);
   // Its nodes lie beyond it, the dependent one further out.
@@ -90,7 +91,7 @@ test("the layout puts the lead at the core, works on a ring, nodes outward along
   assert.ok(links.some((l) => l.from === "n:a:n1" && l.to === "n:a:n2" && l.kind === "dep"));
   assert.ok(links.some((l) => l.from === "core" && l.to === "w:b" && l.kind === "arm"));
   const counts = centerCounts(items);
-  assert.deepEqual(counts, { works: 2, you: 1, working: 1, failed: 0, past: 1 });
+  assert.deepEqual(counts, { works: 3, you: 2, working: 1, failed: 0, past: 1 });
   assert.deepEqual(workCluster(items, "a").map((i) => i.id).sort(), ["n:a:n1", "n:a:n2", "w:a"]);
 });
 

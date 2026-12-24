@@ -10,7 +10,7 @@ import { openImport } from "./dync-import.js";
 import { openSettings } from "./dync-settings.js";
 import { store } from "../lib/store.js";
 import { queueCounts, queueSessions } from "../lib/queue.js";
-import { gateClassLabel, queueWithGates, strictestGate } from "../lib/work.js";
+import { draftWorks, gateClassLabel, gatedWorks, queueWithGates, strictestGate } from "../lib/work.js";
 import { openMenuBelow, closeMenu } from "../lib/menu.js";
 import { stateLabel } from "../lib/labels.js";
 import * as route from "../lib/route.js";
@@ -215,6 +215,9 @@ export class DyncTopbar extends DyncElement {
       return;
     }
     const items = merged.map((item) => {
+      if (item.kind === "draft") {
+        return { id: `work:${item.id}`, label: `${item.work.title || "Work"} · Ready to start` };
+      }
       if (item.kind === "work") {
         const n = item.work.gates?.length || 0;
         const cls = strictestGate(item.work);
@@ -288,11 +291,12 @@ export class DyncTopbar extends DyncElement {
     const pill = this.querySelector('[data-slot="queue"]');
     if (!pill) return;
     const counts = queueCounts(store.sessions);
-    const gatedWorks = queueWithGates([], store.works);
-    const gates = gatedWorks.length;
-    const gateCount = gatedWorks.reduce((n, item) => n + (item.work.gates?.length || 0), 0);
+    const gated = gatedWorks(store.works);
+    const gates = gated.length;
+    const gateCount = gated.reduce((n, w) => n + (w.gates?.length || 0), 0);
+    const drafts = draftWorks(store.works).length;
     const asks = questionsCount();
-    const total = counts.total + gates + asks;
+    const total = counts.total + gates + drafts + asks;
     const label = pill.querySelector("[data-queue-label]");
     if (total === 0) {
       if (pill.getAttribute("aria-expanded") === "true") closeMenu();
@@ -311,6 +315,7 @@ export class DyncTopbar extends DyncElement {
     if (counts.blocked) parts.push(`${counts.blocked} blocked`);
     if (counts.ready) parts.push(`${counts.ready} ready`);
     if (gateCount) parts.push(`${gateCount} gate${gateCount === 1 ? "" : "s"}`);
+    if (drafts) parts.push(`${drafts} work${drafts === 1 ? "" : "s"} to start`);
     if (asks) parts.push(`${asks} question${asks === 1 ? "" : "s"} from the lead`);
     pill.title = parts.join(", ") || "Your move";
   }

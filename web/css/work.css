@@ -684,6 +684,40 @@ button.wg-node[data-gate] {
   }
 }
 
+/* —— A drafted work: the same view, with the node's fields to edit and no terminal —— */
+
+.work-view[data-draft] .work-term { display: none; }
+.work-alert[data-kind="draft"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.work-alert[data-kind="draft"] .work-alert-tag { color: var(--accent-ink); }
+
+.node-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.7rem;
+}
+.node-editor-head h2 { margin: 0; font-size: 1rem; }
+.node-editor-head .work-detail-actions { margin-top: 0; }
+
+dync-node-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+dync-node-editor > label,
+dync-node-editor .work-draft-pair > label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+dync-node-editor .work-draft-deps { flex-direction: column; }
+dync-node-editor .work-dep input { flex: none; width: auto; margin: 0; }
+dync-node-editor textarea { min-height: 0; resize: vertical; }
+dync-node-editor label > span small { font-weight: 400; }
+
 /* —— New work dialog —— */
 
 .new-work-dialog {

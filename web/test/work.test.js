@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   criteriaFromLines,
+  draftWorks,
+  editFromField,
   gateClassLabel,
   gateWaitingSince,
   nodeCounts,
@@ -29,6 +31,7 @@ test("labels", () => {
   assert.equal(topologyEditable("ready"), true);
   assert.equal(topologyEditable("frozen"), false);
   assert.equal(workTopologyEditable("running"), true);
+  assert.equal(workTopologyEditable("drafting"), true);
   assert.equal(workTopologyEditable("dropped"), false);
 });
 
@@ -181,4 +184,23 @@ test("done, merged, and dropped works go to history, newest first", () => {
   assert.equal(workEndedAt(works.get("c")), 30);
   assert.deepEqual(pastWorks(works).map((w) => w.id), ["d", "c", "b"]);
   assert.deepEqual(pastWorks([]), []);
+});
+
+test("drafted works queue after gates, oldest first", () => {
+  const works = [
+    { id: "new", status: "drafting", created_at: 9 },
+    { id: "old", status: "drafting", created_at: 2 },
+    { id: "g", status: "gated", gates: [{ node: "n1", class: "cleanup", at: 50 }] },
+    { id: "r", status: "running" },
+  ];
+  assert.deepEqual(draftWorks(works).map((w) => w.id), ["old", "new"]);
+  const q = queueWithGates([], works);
+  assert.deepEqual(q.map((i) => `${i.kind}:${i.id}`), ["work:g", "draft:old", "draft:new"]);
+});
+
+test("one edited field becomes one change", () => {
+  assert.deepEqual(editFromField("title", "New"), { title: "New" });
+  assert.deepEqual(editFromField("done_when", " a \n\n b"), { done_when: ["a", "b"] });
+  assert.deepEqual(editFromField("depends_on", "n1", ["n1", "n3"]), { depends_on: ["n1", "n3"] });
+  assert.equal(editFromField("status", "frozen"), null);
 });

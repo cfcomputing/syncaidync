@@ -2,7 +2,7 @@
 // end, finished works on a dim outer ring, and plain sessions orbiting close to the core.
 // Pure functions only (no DOM), so layout and state can be tested with node --test.
 
-import { isPastWork, nodeStatusLabel, pastLabel, workEndedAt, workStatusLabel } from "./work.js";
+import { isDraftWork, isPastWork, nodeStatusLabel, pastLabel, workEndedAt, workStatusLabel } from "./work.js";
 import { nodeWaitLabel } from "./nodewait.js";
 import { needsYou } from "./queue.js";
 import { stateLabel } from "./labels.js";
@@ -49,7 +49,7 @@ const GLOW_RANK = { you: 4, failed: 3, working: 2, idle: 1, done: 0 };
 export function workGlow(work, sessions) {
   if (!work) return "idle";
   if (isPastWork(work)) return "done";
-  if ((work.gates || []).length) return "you";
+  if (isDraftWork(work) || (work.gates || []).length) return "you";
   const glows = (work.nodes || [])
     .filter((n) => n.status !== "dropped")
     .map((n) => nodeGlow(n, n.session ? sessions?.get?.(n.session) : null));
@@ -89,7 +89,7 @@ function angles(count, offset = 0) {
  * @typedef {{
  *   id: string, kind: "core"|"work"|"node"|"session"|"past",
  *   x: number, y: number, r: number, glow: Glow, label: string, detail: string,
- *   href: string|null, work?: string, angle?: number,
+ *   href: string|null, work?: string, draft?: boolean, angle?: number,
  *   about?: { work?: string, node?: string, session?: string },
  * }} Item
  * @typedef {{ from: string, to: string, kind: "arm"|"dep"|"orbit"|"past" }} Link
@@ -104,7 +104,7 @@ export function layoutCenter({ works, sessions, thinking = false }) {
   const all = [...(works?.values?.() || works || [])];
   const sess = sessions instanceof Map ? sessions : new Map();
   const live = all
-    .filter((w) => !isPastWork(w) && w.status !== "drafting")
+    .filter((w) => !isPastWork(w))
     .sort((a, b) => (a.created_at || 0) - (b.created_at || 0) || String(a.id).localeCompare(String(b.id)));
   const past = all
     .filter(isPastWork)
@@ -145,10 +145,13 @@ export function layoutCenter({ works, sessions, thinking = false }) {
       r: 26,
       glow,
       label: w.title || "Work",
-      detail: `${workStatusLabel(w.status)} · ${frozen}/${nodes.length} frozen`,
+      detail: isDraftWork(w)
+        ? `Waits for your Start · ${nodes.length} node${nodes.length === 1 ? "" : "s"}`
+        : `${workStatusLabel(w.status)} · ${frozen}/${nodes.length} frozen`,
       href: `#/w/${encodeURIComponent(w.id)}`,
       work: w.id,
       about: { work: w.id },
+      draft: isDraftWork(w),
       angle: a,
     });
     links.push({ from: "core", to: wid, kind: "arm" });
@@ -233,6 +236,7 @@ export function centerCounts(items) {
   for (const it of items || []) {
     if (it.kind === "work") out.works += 1;
     if (it.kind === "past") out.past += 1;
+    if (it.kind === "work" && it.draft) out.you += 1;
     if (it.kind === "node" || it.kind === "session") {
       if (it.glow === "you") out.you += 1;
       if (it.glow === "working") out.working += 1;
