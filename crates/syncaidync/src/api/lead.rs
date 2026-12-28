@@ -38,8 +38,11 @@ pub async fn get(state: &AppState) -> ApiResult<Response<Body>> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AskBody {
+    /// May be left out when `workspace` answers a question about where to work.
+    #[serde(default)]
     text: String,
-    /// Where new works run this turn, picked in Ask. Left out, the lead decides.
+    /// The folder picker's choice: where new works run unless a folder is named. With `answers`
+    /// naming a question about where to work, it is the answer.
     #[serde(default)]
     workspace: Option<WorkWorkspace>,
     /// What the driver points at: a session, a node or a work. Its ids go to the lead with the

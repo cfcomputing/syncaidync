@@ -97,6 +97,11 @@ export function openQuestions(entries) {
   return inOrder(entries).filter((e) => e.question && !e.closed);
 }
 
+/** The open questions that ask which folder to work in, oldest first. */
+export function folderQuestions(entries) {
+  return openQuestions(entries).filter((e) => e.folder_for);
+}
+
 /** True when an action entry records something the lead tried that did not happen. */
 export function actionRefused(entry) {
   return entry?.kind === "action" && String(entry.text || "").includes(" — not done: ");

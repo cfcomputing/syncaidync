@@ -178,7 +178,7 @@ pub async fn serve(
     let works = crate::works::Works::load(&config.home, hub.clone());
     registry.set_works(&works);
     works.set_registry(&registry);
-    let lead = crate::lead::Lead::load(&config.home, hub.clone());
+    let lead = crate::lead::Lead::load(&config.home, hub.clone(), config.roots.clone());
     works.set_lead(&lead);
     works.reconcile_sessions(&registry).await;
     // After the startup check: failures found there came from SyncAiDync being down, so the

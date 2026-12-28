@@ -21,6 +21,7 @@ import {
 import { askConfirm } from "../lib/prompt.js";
 import { showToast } from "../lib/toast.js";
 import * as route from "../lib/route.js";
+import { placeName, placeText } from "../lib/askwhere.js";
 import { acceptGate, dropWork, freezeNode, removeWork, retryNode, startDraft, workAlertsHtml } from "./dync-work-group.js";
 import { openAsk } from "./dync-ask.js";
 import "./dync-node-editor.js";
@@ -420,6 +421,7 @@ export class DyncWorkView extends DyncElement {
         <h1 title="${escapeText(w.title || "Work")}">${escapeText(w.title || "Work")}</h1>
         <span class="work-badge" data-status="${escapeText(w.status)}">${escapeText(workStatusLabel(w.status))}</span>
         ${w.merged_at ? `<span class="work-badge" data-status="merged">Merged</span>` : ""}
+        <span class="muted sm work-place" title="Runs in ${escapeText(placeText(w.workspace))}">in ${escapeText(placeName(w.workspace))}</span>
         ${isDraftWork(w) ? `<span class="muted sm">Nothing runs until you press Start</span>` : ""}
         <span class="muted sm"${isDraftWork(w) ? " hidden" : ""}>${past ? (w.nodes || []).filter((n) => n.status === "frozen").length : counts.frozen} of ${past ? (w.nodes || []).length : counts.total} frozen</span>
         ${ended}

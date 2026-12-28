@@ -96,6 +96,23 @@ button.ask-option, .ask-option-text { flex-direction: column; gap: 0.15rem; }
 .ask-nodes, .ask-paths { margin: 0; padding-left: 1.4rem; font-size: 0.9rem; }
 .ask-nodes li, .ask-paths li { margin: 0.2rem 0; }
 .ask-actions { display: flex; gap: 0.5rem; }
+
+/* The folder picker that answers a question about where to work, in the conversation or on a
+   card. It keeps the colours of a dialog on the driver's dark ground. */
+dync-folder-ask { display: block; }
+dync-folder-ask[aria-busy] { opacity: 0.6; }
+.folder-ask { display: flex; flex-direction: column; gap: 0.7rem; color: var(--text); font-family: var(--font); }
+.folder-ask-for { margin: 0; overflow: hidden; font-size: 0.85rem; text-overflow: ellipsis; white-space: nowrap; }
+.folder-ask-for span { color: var(--text-muted); }
+.folder-ask-actions { display: flex; gap: 0.5rem; }
+.folder-ask .folder-picker-list { height: 8.5rem; }
+.driver-log dync-folder-ask {
+  margin: 0.4rem 0 0.6rem;
+  padding: 0.75rem;
+  border: var(--border-width) solid color-mix(in srgb, var(--term-warn) 45%, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
 .ask-card-foot {
   display: flex;
   flex-wrap: wrap;

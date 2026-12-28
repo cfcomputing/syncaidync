@@ -62,6 +62,18 @@ export function describeWorkspace(ws) {
   return "Scratch folder";
 }
 
+/** The folder's name in one word, for tight spots: "app", "notes", "scratch". */
+export function placeName(ws) {
+  return baseName(ws?.kind === "worktree" ? ws.repo : ws?.kind === "folder" ? ws.path : "") || "scratch";
+}
+
+/** Where a work runs, with the whole path. */
+export function placeText(ws) {
+  if (ws?.kind === "worktree") return `a new worktree of ${ws.repo}${ws.base ? ` from ${ws.base}` : ""}`;
+  if (ws?.kind === "folder") return String(ws.path || "");
+  return "a new scratch folder";
+}
+
 /**
  * Options for the picker: the lead's default first, then a scratch folder, recent repositories
  * as new worktrees, and the remembered choice if it is not among them.
@@ -108,8 +120,7 @@ export function whereHint(choice, leadDefault, home) {
   const c = normalizeChoice(choice);
   const scratchAt = home ? `${shortPath(String(home).replace(/\/+$/, ""))}/scratch/` : "the scratch folder";
   const ws = c.mode === "auto" ? leadDefault || { kind: "scratch" } : workspaceFor(c);
-  const lead = c.mode === "auto" ? "Unless you name a place, new works run in " : "New works run in ";
-  if (ws.kind === "worktree") return `${lead}a new worktree of ${ws.repo}${ws.base ? ` from ${ws.base}` : ""}`;
-  if (ws.kind === "folder") return `${lead}${ws.path}`;
-  return `${lead}a new folder under ${scratchAt}`;
+  // A default, whoever set it: a folder named in the message goes first.
+  const lead = "Unless you name another folder, new works run in ";
+  return lead + (ws.kind === "worktree" || ws.kind === "folder" ? placeText(ws) : `a new folder under ${scratchAt}`);
 }

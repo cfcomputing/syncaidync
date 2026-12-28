@@ -502,6 +502,13 @@ button.wg-node[data-gate] {
   gap: 0.55rem;
   min-width: 0;
 }
+.work-place {
+  min-width: 3rem;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .work-view-heading h1 {
   min-width: 0;
   margin: 0;

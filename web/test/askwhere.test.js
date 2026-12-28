@@ -5,6 +5,8 @@ import {
   choiceValue,
   describeWorkspace,
   normalizeChoice,
+  placeName,
+  placeText,
   whereHint,
   whereOptions,
   shortPath,
@@ -62,17 +64,31 @@ test("options name the lead's default and list recent repositories once", () => 
 test("the hint says where work lands, with the scratch folder's real place", () => {
   assert.equal(
     whereHint({ mode: "auto" }, { kind: "scratch" }, "/Users/me/.syncaidync"),
-    "Unless you name a place, new works run in a new folder under ~/.syncaidync/scratch/",
+    "Unless you name another folder, new works run in a new folder under ~/.syncaidync/scratch/",
   );
   assert.equal(
     whereHint({ mode: "worktree", path: "/code/app" }, { kind: "scratch" }, "/h"),
-    "New works run in a new worktree of /code/app",
+    "Unless you name another folder, new works run in a new worktree of /code/app",
   );
-  assert.equal(whereHint({ mode: "folder", path: "/notes" }, null, ""), "New works run in /notes");
+  assert.equal(whereHint({ mode: "folder", path: "/notes" }, null, ""), "Unless you name another folder, new works run in /notes");
   assert.equal(
     whereHint({ mode: "scratch" }, null, "/opt/dync"),
-    "New works run in a new folder under /opt/dync/scratch/",
+    "Unless you name another folder, new works run in a new folder under /opt/dync/scratch/",
   );
+});
+
+test("a work says where it runs, short and in full", () => {
+  const cases = [
+    [{ kind: "worktree", repo: "/code/app", base: "main" }, "app", "a new worktree of /code/app from main"],
+    [{ kind: "worktree", repo: "/code/app/" , base: null }, "app", "a new worktree of /code/app/"],
+    [{ kind: "folder", path: "/my notes" }, "my notes", "/my notes"],
+    [{ kind: "scratch" }, "scratch", "a new scratch folder"],
+    [undefined, "scratch", "a new scratch folder"],
+  ];
+  for (const [ws, short, full] of cases) {
+    assert.equal(placeName(ws), short);
+    assert.equal(placeText(ws), full);
+  }
 });
 
 test("paths under a home folder read as ~/", () => {
@@ -94,5 +110,5 @@ test("a new worktree keeps a picked base branch, and sends null without one", ()
     whereOptions(repos, null, c).find((o) => o.value === "worktree:/code/app").label;
   assert.equal(label([{ path: "/code/app", name: "app" }]), "New worktree · app from release");
   assert.equal(label([]), "New worktree · app from release");
-  assert.equal(whereHint(c, null, ""), "New works run in a new worktree of /code/app from release");
+  assert.equal(whereHint(c, null, ""), "Unless you name another folder, new works run in a new worktree of /code/app from release");
 });

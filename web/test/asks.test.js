@@ -60,3 +60,9 @@ test("a gate the lead looks at is not yours until it lets go", () => {
   assert.equal(gates(new Map([["gate:w:n1", 3]])), 1, "an earlier gate on the same node");
   assert.equal(gates(new Map()), 1);
 });
+
+test("a question about the folder is answered with the picker", () => {
+  const q = (id, more) => ({ id, at: 1, kind: "action", text: "Where?", question: true, ...more });
+  const asks = openAsks({ journal: [q("a", { folder_for: "fix it" }), q("b")] });
+  assert.deepEqual(asks.map((a) => [a.entry, a.kind, a.folder]), [["a", "lead", true], ["b", "lead", false]]);
+});
