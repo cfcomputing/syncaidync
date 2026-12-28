@@ -263,6 +263,9 @@ export class DyncFolderPicker extends DyncElement {
     const folder = this.#field("folder");
     const seq = ++this.#load;
     folder.value = path;
+    // A repository typed while this loads is newer than what comes back.
+    const repoBefore = this.#field("repo").value;
+    const repoSame = () => this.#field("repo").value === repoBefore;
     status.textContent = "Loading…";
     this.dispatchEvent(new CustomEvent("folder-browse", { bubbles: true }));
     let data;
@@ -278,11 +281,11 @@ export class DyncFolderPicker extends DyncElement {
       const problem = folderProblem(err instanceof ApiError ? err.message : "", this.#action);
       if (this.#kind === "worktree" && path) {
         const repo = this.#field("repo");
-        this.#folderNewer = path !== repo.value.trim();
+        if (repoSame()) this.#folderNewer = path !== repo.value.trim();
         // A repository outside the folders that can be browsed still works when it is typed.
         const isRepo = await this.#loadBranches(path);
         if (seq !== this.#load) return;
-        if (isRepo) {
+        if (isRepo && repoSame()) {
           repo.value = path;
           this.#folderNewer = false;
           status.textContent = `Git repository, outside the folders you can browse. ${this.getAttribute("repo-note") || ""}`;
@@ -308,7 +311,7 @@ export class DyncFolderPicker extends DyncElement {
     if (this.#kind === "worktree") {
       const isRepo = at ? await this.#loadBranches(at) : false;
       if (seq !== this.#load) return;
-      if (isRepo) this.#field("repo").value = at;
+      if (isRepo && repoSame()) this.#field("repo").value = at;
       status.textContent = folderStatus({ ...about, isRepo, repoNote: this.getAttribute("repo-note") || "" });
       return;
     }

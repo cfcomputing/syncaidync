@@ -863,8 +863,15 @@ impl Lead {
                                 });
                                 let planned = match place {
                                     Ok(ws) => {
-                                        self.plan_work(action, turn, &settings, ws, &reg, &works)
-                                            .await
+                                        self.plan_work(
+                                            action,
+                                            (turn, asked.question.as_deref()),
+                                            &settings,
+                                            ws,
+                                            &reg,
+                                            &works,
+                                        )
+                                        .await
                                     }
                                     Err(why) => Err(why),
                                 };
@@ -956,11 +963,12 @@ impl Lead {
     }
 
     /// Draw a new work's graph apart from the turn, so the lead can answer you and the agents
-    /// meanwhile. What came of it is written down as part of the turn that asked for it.
+    /// meanwhile. What came of it is written down as part of the turn that asked for it. When it
+    /// fails, the folder `question` the turn answered opens again.
     async fn plan_work(
         &self,
         action: &LeadAction,
-        turn: &str,
+        (turn, question): (&str, Option<&str>),
         settings: &LeadSettings,
         ws: WorkWorkspace,
         reg: &Arc<Registry>,
@@ -991,6 +999,7 @@ impl Lead {
         }
         let (agent, model) = (settings.agent, settings.model.clone());
         let (action, turn, prompt) = (action.clone(), turn.to_string(), prompt.clone());
+        let question = question.map(str::to_string);
         let (reg, works) = (reg.clone(), works.clone());
         // Boxed for the same reason as `turn_task`.
         let draw: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
@@ -1010,6 +1019,9 @@ impl Lead {
                 let _ = me
                     .add(EntryKind::Action, &line, refs, false, Some(turn))
                     .await;
+                if let (Err(_), Some(id)) = (&outcome, &question) {
+                    me.reopen_question(id).await;
+                }
                 let mut g = me.inner.lock().await;
                 g.planning.retain(|p| p.id != id);
                 me.hub.publish("lead_planning", &g.planning);

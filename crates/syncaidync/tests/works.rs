@@ -2155,6 +2155,16 @@ async fn a_question_about_the_folder_carries_on_with_the_request_once_answered()
     ask_turn(&ctx, pick.clone()).await;
     assert!(open(&ctx.call("GET", "/lead", None).await.1));
 
+    // So does a graph that could not be drawn.
+    answer_with(
+        &ctx,
+        json!({ "reply": "On it.", "actions": [{ "type": "start_work", "prompt": "Fix the footer" }] }),
+    );
+    let did = ask_turn(&ctx, pick.clone()).await;
+    let last = did.last().unwrap()["text"].as_str().unwrap();
+    assert!(last.contains("not done"), "{last}");
+    assert!(open(&ctx.call("GET", "/lead", None).await.1));
+
     // The pick alone carries on with the request, over whatever the lead names again.
     lead_starts(&ctx, Some(json!({ "kind": "folder", "path": app })));
     let did = ask_turn(&ctx, pick.clone()).await;

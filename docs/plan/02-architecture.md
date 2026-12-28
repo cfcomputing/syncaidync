@@ -691,7 +691,8 @@ card can show the folder picker, after a reload or a restart too. In such a turn
 that names no workspace does not run. Answer with `POST /lead/ask { answers, workspace }`; `text`
 may be left out. The workspace is checked first: a bad one is a 400 and the question stays open.
 The turn's input is then the original request plus the pick, which every `start_work` of the turn
-uses. If that turn fails, the question opens again. Words typed in the conversation answer it too;
+uses. If that turn fails, or a graph it
+asked for cannot be drawn, the question opens again. Words typed in the conversation answer it too;
 the picker sent with them stays a default.
 
 **Paths.** Before a graph is drawn the workspace must pass the checks that starting a node
