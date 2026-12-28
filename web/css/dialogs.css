@@ -150,7 +150,8 @@ button.choice:disabled {
 .new-session-dialog [data-model-custom-wrap][hidden] {
   display: none;
 }
-.new-session-dialog [data-worktree-fields] {
+.new-session-dialog [data-worktree-fields],
+.new-session-dialog dync-folder-picker {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -163,8 +164,9 @@ button.choice:disabled {
   flex-direction: column;
   gap: 0.55rem;
 }
-.new-session-dialog .folder-fields[hidden] {
-  display: none;
+.pick-where-dialog {
+  width: 100%;
+  max-width: min(44rem, calc(100vw - 2rem));
 }
 .folder-path-row {
   display: grid;
@@ -213,6 +215,9 @@ button.folder-row:hover:not(:disabled) {
   filter: none;
   box-shadow: none;
 }
+button.folder-row:focus-visible {
+  outline-offset: -2px;
+}
 .folder-twist {
   width: 0.9rem;
   flex: none;
@@ -226,6 +231,7 @@ button.folder-row:hover:not(:disabled) {
   white-space: nowrap;
 }
 .folder-picker [data-folder-status] {
+  overflow-wrap: anywhere;
   margin: 0;
   padding: 0.4rem 0.65rem 0.55rem;
   border-top: 1px solid var(--border);
@@ -244,7 +250,7 @@ button.folder-row:hover:not(:disabled) {
   list-style: none;
   max-height: 220px;
   overflow: auto;
-  background: var(--glass-strong);
+  background: var(--surface);
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-lg), var(--edge-light);

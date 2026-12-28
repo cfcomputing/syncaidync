@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Browse for where works run**: **Browse repositories and folders…** in the conversation's
+  **where** menu opens the folder picker from New session and New work, in place of a bare path
+  field. Filter your repositories, browse folders, or type a path, and pick a base branch for new
+  worktrees; left empty, they start from what is checked out, as before. A path that is missing or
+  cannot be read says so before it is used.
+- The folder picker works by keyboard everywhere: arrow keys, Home, End and letters move, Enter or
+  Right opens a folder, and Left goes up.
+
 ## 0.1.7
 
 - **The lead manages more by itself**: it stays free to answer while a new graph is drawn. It reads

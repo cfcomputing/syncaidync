@@ -81,3 +81,18 @@ test("paths under a home folder read as ~/", () => {
   assert.equal(shortPath("/Users/me2x/a"), "~/a");
   assert.equal(shortPath("/opt/Users/me/a"), "/opt/Users/me/a");
 });
+
+test("a new worktree keeps a picked base branch, and sends null without one", () => {
+  const c = { mode: "worktree", path: "/code/app", base: " release " };
+  assert.deepEqual(normalizeChoice(c), { mode: "worktree", path: "/code/app", base: "release" });
+  assert.deepEqual(normalizeChoice({ ...c, base: "  " }), { mode: "worktree", path: "/code/app" });
+  assert.deepEqual(normalizeChoice({ mode: "folder", path: "/x", base: "main" }), { mode: "folder", path: "/x" });
+  assert.deepEqual(workspaceFor(c), { kind: "worktree", repo: "/code/app", base: "release" });
+  assert.equal(workspaceFor({ mode: "worktree", path: "/code/app" }).base, null);
+  assert.equal(choiceValue(c), "worktree:/code/app");
+  const label = (repos) =>
+    whereOptions(repos, null, c).find((o) => o.value === "worktree:/code/app").label;
+  assert.equal(label([{ path: "/code/app", name: "app" }]), "New worktree · app from release");
+  assert.equal(label([]), "New worktree · app from release");
+  assert.equal(whereHint(c, null, ""), "New works run in a new worktree of /code/app from release");
+});

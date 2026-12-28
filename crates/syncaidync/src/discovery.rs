@@ -342,6 +342,47 @@ mod tests {
     }
 
     #[test]
+    fn folder_browse_says_when_a_path_is_missing_or_a_file_and_hides_links_out() {
+        let base = std::env::temp_dir().join(format!(
+            "syncaidync-folders-bad-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let root = base.join("root");
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        std::fs::create_dir_all(base.join("outside")).unwrap();
+        std::fs::write(root.join("file"), "x").unwrap();
+        std::os::unix::fs::symlink(base.join("outside"), root.join("link")).unwrap();
+        let list = |p: PathBuf| list_folders(std::slice::from_ref(&root), p.to_str());
+
+        let names: Vec<String> = list(root.clone())
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["empty"]);
+        assert!(list(root.join("empty")).unwrap().entries.is_empty());
+        assert_eq!(
+            list(root.join("gone")).unwrap_err(),
+            "That folder does not exist."
+        );
+        assert_eq!(
+            list(root.join("file")).unwrap_err(),
+            "That path is not a folder."
+        );
+        for out in [root.join("link"), root.join("../outside")] {
+            assert_eq!(
+                list(out).unwrap_err(),
+                "That folder is outside the allowed roots."
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn folder_browse_lists_roots_and_children() {
         let root = std::env::temp_dir().join(format!(
             "syncaidync-folders-{}",

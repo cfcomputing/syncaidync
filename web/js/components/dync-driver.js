@@ -25,6 +25,7 @@ import {
 } from "../lib/driver.js";
 import { isDraftWork } from "../lib/work.js";
 import { startDraft } from "./dync-work-group.js";
+import { pickWhere } from "./dync-pick-where.js";
 import { askConfirm } from "../lib/prompt.js";
 import { absoluteTime, relativeTime } from "../lib/time.js";
 import {
@@ -181,15 +182,6 @@ export class DyncDriver extends DyncElement {
         <div class="driver-log" data-log role="log" aria-label="Conversation with the lead" tabindex="0"></div>
         <div class="driver-history" data-history hidden aria-label="History"></div>
         <form class="driver-prompt" data-form>
-          <div class="driver-other" data-where-other hidden>
-            <select name="where_kind" aria-label="Kind of workspace">
-              <option value="worktree">New worktree</option>
-              <option value="folder">Existing folder</option>
-            </select>
-            <input name="where_path" autocomplete="off" spellcheck="false" placeholder="~/code/app"
-              aria-label="Repository or folder path" />
-            <button type="button" class="ghost sm" data-where-use>Use</button>
-          </div>
           <p class="driver-error" data-error role="alert" hidden></p>
           <label class="driver-line">
             <span class="driver-caret" aria-hidden="true">›</span>
@@ -226,27 +218,12 @@ export class DyncDriver extends DyncElement {
     this.on(text, "keydown", (ev) => this.#onKey(ev));
     this.on(form.elements.where, "change", () => {
       const value = form.elements.where.value;
-      if (value === "other") return void this.#showOther(true);
+      if (value === "other") return void this.#browseWhere();
       this.#setWhere(choiceFromValue(value));
-    });
-    this.on(form.elements.where_path, "keydown", (ev) => {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        if (this.#useOther()) text.focus();
-      }
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        this.#showOther(false);
-        text.focus();
-      }
     });
     this.on(this, "click", (ev) => {
       if (ev.target.closest("[data-go]")) {
         this.dispatchEvent(new CustomEvent("driver-go", { bubbles: true }));
-        return;
-      }
-      if (ev.target.closest("[data-where-use]")) {
-        if (this.#useOther()) text.focus();
         return;
       }
       if (ev.target.closest("[data-follow]")) return void this.#toggleFollow();
@@ -412,11 +389,6 @@ export class DyncDriver extends DyncElement {
     this.#notice = "";
     const button = form.querySelector("[data-send]");
     const error = this.querySelector("[data-error]");
-    if (!this.querySelector("[data-where-other]").hidden && !this.#useOther()) {
-      error.textContent = "Type a path for the work, or pick another place.";
-      error.hidden = false;
-      return;
-    }
     button.disabled = true;
     error.hidden = true;
     try {
@@ -526,45 +498,25 @@ export class DyncDriver extends DyncElement {
       ),
       ...loose.slice(2).map(option),
     ].join("");
-    const other = this.querySelector("[data-where-other]");
-    select.value = other.hidden ? choiceValue(this.#where) : "other";
+    select.value = choiceValue(this.#where);
     const hint = this.querySelector("[data-where-hint]");
-    hint.textContent = other.hidden
-      ? whereHint(this.#where, leadDefault, store.meta?.home || "")
-      : "Type the path of a repository or folder, then Use.";
+    hint.textContent = whereHint(this.#where, leadDefault, store.meta?.home || "");
     hint.title = hint.textContent;
   }
 
   #setWhere(choice) {
     this.#where = normalizeChoice(choice);
     prefs.set("ask-where", this.#where);
-    this.#showOther(false);
-  }
-
-  #showOther(on) {
-    const other = this.querySelector("[data-where-other]");
-    other.hidden = !on;
     this.#fillWhere();
-    if (!on) return;
-    const form = this.querySelector("[data-form]");
-    const w = this.#where;
-    if (w.mode === "worktree" || w.mode === "folder") {
-      form.elements.where_kind.value = w.mode;
-      form.elements.where_path.value = w.path;
-    }
-    form.elements.where_path.focus();
   }
 
-  /** Take the typed path. Returns false when there is none. */
-  #useOther() {
-    const form = this.querySelector("[data-form]");
-    const path = form.elements.where_path.value.trim();
-    if (!path) {
-      form.elements.where_path.focus();
-      return false;
-    }
-    this.#setWhere({ mode: form.elements.where_kind.value, path });
-    return true;
+  /** Browse for a repository or a folder. Cancelling keeps the choice as it was. */
+  async #browseWhere() {
+    const repos = this.#reposLoaded ? Promise.resolve(this.#repos) : this.#loadRepos().then(() => this.#repos);
+    const choice = await pickWhere({ choice: this.#where, repos });
+    if (choice) this.#setWhere(choice);
+    else this.#fillWhere();
+    this.querySelector("textarea")?.focus();
   }
 
   async #toggleFollow() {
