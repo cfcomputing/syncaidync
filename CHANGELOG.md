@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8
 
 - **Browse for where works run**: **Browse repositories and folders…** in the conversation's
   **where** menu opens the folder picker from New session and New work, in place of a bare path
