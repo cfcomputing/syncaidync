@@ -26,22 +26,16 @@ import { acceptGate, dropWork, freezeNode, removeWork, retryNode, startDraft, wo
 import { openAsk } from "./dync-ask.js";
 import "./dync-node-editor.js";
 import { absoluteTime } from "../lib/time.js";
-import * as prefs from "../lib/prefs.js";
+import { graphZoom } from "../lib/home.js";
 import { manualCheckNote, manualChecksLeft, nodeWaitLabel } from "../lib/nodewait.js";
-import "./dync-terminal.js";
 
 const KINDS = ["fix", "audit", "docs", "review", "other"];
 const MAX_NODES = 8;
 const NODE_W = 208;
 const NODE_H = 88;
 const ARROWS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
-const TERM_DEFAULT = { open: true, frac: 0.42 };
 
-/**
- * Full work surface: the graph on the left, gates and node detail on the right.
- * With `embedded` (in the command center) the graph has the room: the side opens when you pick a
- * node, and `work-pick` says which, or null once it closes.
- */
+/** The graph owns selection. The command center shows its session on work-pick. */
 export class DyncWorkView extends DyncElement {
   static get observedAttributes() {
     return ["work-id"];
@@ -55,9 +49,7 @@ export class DyncWorkView extends DyncElement {
   #editOpen = false;
   /** Node positions from the last graph paint, for arrow-key moves. */
   #positions = {};
-  /** The terminal pane under the graph: shown or not, and its share of the height. */
-  #termPrefs = { ...TERM_DEFAULT };
-  #termKey = "";
+  #zoom = null;
   /** What each node waits on you for, as last painted on the graph. */
   #waitKey = "";
 
@@ -67,28 +59,17 @@ export class DyncWorkView extends DyncElement {
       html`<div class="work-view">
         <header class="work-view-bar" data-bar></header>
         <div class="work-view-body" data-body>
-          <div class="work-view-center" data-center>
+          <div class="work-view-center">
             <div class="work-view-main" data-main></div>
-            <section class="work-term" data-term aria-label="Selected node's terminal">
-              <div class="work-term-grip" data-term-grip role="separator" aria-orientation="horizontal"
-                aria-label="Resize the terminal" tabindex="0"></div>
-              <header class="work-term-head">
-                <span class="work-dot" data-term-dot aria-hidden="true"></span>
-                <span class="work-term-title" data-term-title></span>
-                <span class="muted sm" data-term-state></span>
-                <span class="work-term-actions">
-                  <button type="button" class="ghost sm" data-term-open hidden>Open session</button>
-                  <button type="button" class="ghost sm" data-term-toggle aria-expanded="true">Hide terminal</button>
-                </span>
-              </header>
-              <div class="work-term-body" data-term-body>
-                <dync-terminal mode="edit" data-term-el></dync-terminal>
-                <p class="work-term-empty muted" data-term-empty hidden></p>
-              </div>
-            </section>
+            <div class="graph-tools" role="group" aria-label="Graph zoom">
+              <button type="button" class="ghost sm" data-zoom="out" aria-label="Zoom out">−</button>
+              <button type="button" class="ghost sm" data-zoom="fit">Show all</button>
+              <button type="button" class="ghost sm" data-zoom="in" aria-label="Zoom in">+</button>
+              <button type="button" class="ghost sm" data-action="details" aria-expanded="false">Details</button>
+            </div>
           </div>
           <aside class="work-view-side">
-            <button type="button" class="ghost sm work-side-close" data-action="unpick" title="Close (Esc)">Close</button>
+            <button type="button" class="ghost sm work-side-close" data-action="close-details" title="Close details">Close details</button>
             <div data-alerts></div>
             <div data-detail></div>
             <div data-edit></div>
@@ -113,8 +94,9 @@ export class DyncWorkView extends DyncElement {
       const box = ev.target.closest?.("[data-manual-check]");
       if (box) this.#tickCheck(box);
     });
-    this.#termPrefs = prefs.get("work-terminal", TERM_DEFAULT) || { ...TERM_DEFAULT };
-    this.#bindTerminalPane();
+    const resize = new ResizeObserver(() => this.#frameGraph());
+    resize.observe(this.querySelector("[data-main]"));
+    this.cleanup(() => resize.disconnect());
     this.cleanup(store.subscribe(() => this.#sync()));
     this.#sync();
   }
@@ -125,6 +107,8 @@ export class DyncWorkView extends DyncElement {
     this.#work = null;
     this.#selectedId = null;
     this.removeAttribute("picked");
+    this.#zoom = null;
+    this.#details(false);
     this.#editOpen = false;
     const lessons = this.querySelector("[data-lessons]");
     if (lessons) {
@@ -165,6 +149,7 @@ export class DyncWorkView extends DyncElement {
     if (workChanged) {
       const live = this.#shownNodes(work);
       if (!live.some((n) => n.id === this.#selectedId)) {
+        if (this.hasAttribute("picked")) this.clearSelection();
         // Open on the node that needs you, else the first one.
         const gate = (work.gates || [])[0]?.node;
         this.#selectedId = gate || live.find(nodeNeedsRetry)?.id || live[0]?.id || null;
@@ -187,7 +172,6 @@ export class DyncWorkView extends DyncElement {
       this.#session = session;
       this.#paintDetail();
     }
-    this.#paintTerminal();
   }
 
   async #tickCheck(box) {
@@ -213,79 +197,31 @@ export class DyncWorkView extends DyncElement {
       .join("|");
   }
 
-  #bindTerminalPane() {
-    const pane = this.querySelector("[data-term]");
-    this.on(this.querySelector("[data-term-toggle]"), "click", () => {
-      this.#termPrefs = { ...this.#termPrefs, open: !this.#termPrefs.open };
-      prefs.set("work-terminal", this.#termPrefs);
-      this.#termKey = "";
-      this.#paintTerminal();
-    });
-    this.on(this.querySelector("[data-term-open]"), "click", () => {
-      const sid = this.#selected()?.session;
-      if (sid) route.go({ name: "session", id: sid });
-    });
-    const grip = this.querySelector("[data-term-grip]");
-    const setFrac = (frac) => {
-      this.#termPrefs = { ...this.#termPrefs, frac: Math.min(0.8, Math.max(0.2, frac)) };
-      pane.style.setProperty("--term-frac", String(this.#termPrefs.frac));
-    };
-    this.on(grip, "pointerdown", (ev) => {
-      if (!this.#termPrefs.open) return;
-      ev.preventDefault();
-      grip.setPointerCapture(ev.pointerId);
-      const center = this.querySelector("[data-center]").getBoundingClientRect();
-      const move = (e) => setFrac((center.bottom - e.clientY) / center.height);
-      const up = () => {
-        grip.removeEventListener("pointermove", move);
-        grip.removeEventListener("pointerup", up);
-        grip.removeEventListener("pointercancel", up);
-        prefs.set("work-terminal", this.#termPrefs);
-      };
-      grip.addEventListener("pointermove", move);
-      grip.addEventListener("pointerup", up);
-      grip.addEventListener("pointercancel", up);
-    });
-    this.on(grip, "keydown", (ev) => {
-      if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
-      ev.preventDefault();
-      setFrac(this.#termPrefs.frac + (ev.key === "ArrowUp" ? 0.05 : -0.05));
-      prefs.set("work-terminal", this.#termPrefs);
-    });
-    pane.style.setProperty("--term-frac", String(this.#termPrefs.frac));
+  #frameGraph() {
+    const main = this.querySelector("[data-main]");
+    const canvas = main?.querySelector(".wg-canvas");
+    if (!canvas || !main.clientWidth || !main.clientHeight) return;
+    const picked = this.hasAttribute("picked");
+    const scale = this.#zoom ?? graphZoom(main.clientWidth, main.clientHeight,
+      canvas.offsetWidth, canvas.offsetHeight, picked);
+    const previous = Number(canvas.style.zoom);
+    canvas.style.zoom = String(scale);
+    const card = picked && canvas.querySelector(".is-selected");
+    const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+    if (previous && previous !== scale && behavior === "smooth") {
+      canvas.animate([{ scale: previous / scale }, { scale: 1 }], { duration: 200, easing: "ease-out" });
+    }
+    if (card) card.scrollIntoView({ block: "center", inline: "center", behavior });
+    else main.scrollTo({ left: (main.scrollWidth - main.clientWidth) / 2, top: 0, behavior });
   }
 
-  /** The selected node's session, live, under the graph. */
-  #paintTerminal() {
-    const pane = this.querySelector("[data-term]");
-    if (!pane || this.hasAttribute("embedded")) return;
-    const n = this.#selected();
-    const s = n?.session ? store.sessions.get(n.session) || null : null;
-    const open = this.#termPrefs.open;
-    const key = `${n?.id}|${n?.title}|${n?.status}|${s?.id}|${s?.state}|${s?.live}|${open}`;
-    if (key === this.#termKey) return;
-    this.#termKey = key;
-    pane.classList.toggle("is-closed", !open);
-    const toggle = this.querySelector("[data-term-toggle]");
-    toggle.textContent = open ? "Hide terminal" : "Show terminal";
-    toggle.setAttribute("aria-expanded", open ? "true" : "false");
-    this.querySelector("[data-term-title]").textContent = n ? n.title || n.id : "No node selected";
-    this.querySelector("[data-term-dot]").dataset.status = n?.status || "waiting";
-    this.querySelector("[data-term-state]").textContent = s ? stateLabel(s) : "";
-    this.querySelector("[data-term-open]").hidden = !s;
-    const term = this.querySelector("[data-term-el]");
-    const empty = this.querySelector("[data-term-empty]");
-    term.hidden = !s || !open;
-    empty.hidden = !!s || !open;
-    if (!s) {
-      empty.textContent = !n
-        ? "Pick a node to see its terminal."
-        : n.status === "waiting" || n.status === "ready"
-          ? "This node has not started yet. Its terminal shows here once it does."
-          : "This node has no session.";
-      return;
-    }
-    if (open && term.getAttribute("session") !== s.id) term.setAttribute("session", s.id);
+  #details(open) {
+    this.toggleAttribute("details", open);
+    this.querySelector('[data-action="details"]')?.setAttribute("aria-expanded", String(open));
+  }
+
+  clearSelection() {
+    this.#pick(null);
   }
 
   #select(id) {
@@ -301,7 +237,6 @@ export class DyncWorkView extends DyncElement {
       else el.removeAttribute("aria-current");
     }
     this.#paintDetail();
-    this.#paintTerminal();
   }
 
   /** Arrows move along the graph, Home/End jump to its ends, Alt+Enter opens the session. */
@@ -330,27 +265,43 @@ export class DyncWorkView extends DyncElement {
     }
     ev.preventDefault();
     if (!to || to === from) return;
-    this.#select(to);
+    if (this.hasAttribute("picked")) this.#pick(to);
+    else this.#select(to);
     const next = this.querySelector(`[data-main] [data-node-id="${CSS.escape(to)}"]`);
-    next?.focus();
-    next?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    next?.focus({ preventScroll: true });
+    if (!this.hasAttribute("picked")) next?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   #onClick(ev) {
     const action = ev.target.closest("[data-action]")?.dataset.action;
     const w = this.#work;
+    const zoom = ev.target.closest("[data-zoom]")?.dataset.zoom;
+    if (zoom === "fit") return void this.clearSelection();
+    if (zoom) {
+      const current = Number(this.querySelector(".wg-canvas")?.style.zoom) || 1;
+      this.#zoom = Math.min(2, Math.max(0.1, current * (zoom === "in" ? 1.2 : 1 / 1.2)));
+      return void this.#frameGraph();
+    }
+    if (action === "details" && !this.hasAttribute("details")) return void this.#details(true);
     const start = ev.target.closest("[data-start-work]");
     if (start && w) return void this.#start(start);
     if (action === "ask" && w) {
-      const about = this.#selectedId ? { work: w.id, node: this.#selectedId } : { work: w.id };
+      const about = this.hasAttribute("picked") ? { work: w.id, node: this.#selectedId } : { work: w.id };
       return void openAsk({ about });
     }
     if (action === "back") return void route.goBack();
-    if (action === "unpick") return void this.#pick(null);
+    if (action === "close-details" || action === "details") {
+      this.#details(false);
+      if (this.#editOpen) {
+        this.#editOpen = false;
+        this.#paintBar();
+      }
+      return;
+    }
     if (!w) return;
     if (action === "edit") {
       this.#editOpen = !this.#editOpen;
-      if (this.#editOpen && this.#selectedId) this.#pick(this.#selectedId);
+      this.#details(this.#editOpen);
       this.#paintBar();
       this.#paintEdit();
       return;
@@ -386,16 +337,24 @@ export class DyncWorkView extends DyncElement {
     }
     const pick = ev.target.closest("[data-node-id]");
     if (pick) this.#pick(pick.dataset.nodeId);
+    else if (ev.target.closest("[data-main]")) this.clearSelection();
   }
 
   /** A node you chose, as opposed to the one the view opened on. */
   #pick(id) {
     if (id) this.#select(id);
-    if (!this.hasAttribute("embedded")) return;
     this.toggleAttribute("picked", !!id);
+    if (!id && this.#editOpen) {
+      this.#editOpen = false;
+      this.#paintBar();
+    }
+    this.#zoom = null;
+    this.#details(!!id && (this.#editOpen || isDraftWork(this.#work) ||
+      !!this.querySelector(".work-your-checks")));
     if (!id) this.querySelector("[data-main] .is-selected")?.focus({ preventScroll: true });
     const detail = id ? { work: this.#workId, node: id } : null;
     this.dispatchEvent(new CustomEvent("work-pick", { bubbles: true, detail }));
+    this.#frameGraph();
   }
 
   #leave() {
@@ -403,6 +362,7 @@ export class DyncWorkView extends DyncElement {
   }
 
   #paintBar() {
+    this.querySelector("[data-edit]").hidden = !this.#editOpen;
     const bar = this.querySelector("[data-bar]");
     const w = this.#work;
     if (!bar || !w) return;
@@ -429,7 +389,7 @@ export class DyncWorkView extends DyncElement {
       <div class="work-view-actions">
         ${isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="ask" title="Tell the lead what to change in this graph">Ask for changes</button>` : ""}
         ${canEdit && !isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="edit" aria-pressed="${this.#editOpen}">${this.#editOpen ? "Done editing" : "Edit graph"}</button>` : ""}
-        ${embedded && !isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="full" title="The graph with the selected node's terminal">Open work</button>` : ""}
+        ${embedded && !isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="full" title="Open this work on its own">Open work</button>` : ""}
         ${embedded || isDraftWork(w) ? "" : `<button type="button" class="ghost sm" data-action="lessons">Compile lessons</button>`}
         ${done && !w.merged_at && w.workspace?.kind !== "scratch" ? `<button type="button" class="sm" data-action="merge">Merge into base…</button>` : ""}
         ${past ? `<button type="button" class="ghost sm" data-action="remove">Remove from history</button>` : `<button type="button" class="ghost sm" data-action="drop">Drop work</button>`}
@@ -501,6 +461,7 @@ export class DyncWorkView extends DyncElement {
         <svg class="wg-svg" width="${layout.width}" height="${layout.height}" aria-hidden="true">${edges}</svg>
         ${cards}
       </div>`;
+    this.#frameGraph();
     if (hadFocus && tabId) {
       main.querySelector(`[data-node-id="${CSS.escape(tabId)}"]`)?.focus({ preventScroll: true });
     }
@@ -798,7 +759,7 @@ export class DyncWorkView extends DyncElement {
         },
       });
       for (const el of host.querySelectorAll("[name='add-title'], [name='add-goal']")) el.value = "";
-      this.#selectedId = id;
+      if (this.#work?.nodes.some((n) => n.id === id)) this.#pick(id);
       showToast(`Added ${title}`);
     } catch (e) {
       showToast(e instanceof ApiError ? e.message : "Could not add the node");
@@ -815,6 +776,7 @@ export class DyncWorkView extends DyncElement {
       showToast("Install an agent CLI to compile lessons");
       return;
     }
+    this.#details(true);
     panel.hidden = false;
     panel.innerHTML = `<h3>Upgrades</h3><p class="muted sm">Compiling lessons from this work…</p>`;
     try {

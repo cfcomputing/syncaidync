@@ -98,8 +98,9 @@ leave a note for the agent. The terminal stays within reach while you review.
 
 ## Tour
 
-- **Command center** is home: talk to the lead on the left, and see and change the graph of what
-  it is doing on the right. What needs you sits above the graph.
+- **Command center** opens on the graph. Pick a node to see its terminal output and ask the
+  lead about it. Each node keeps its own unsent draft while you switch between nodes.
+  **Show all** returns to the overview. **Ask** opens the lead conversation on its own.
 - **Board** switches between rows, a grid, and free placement. Open a session for the full
   workspace or use its terminal from the card.
 - **Your move** puts sessions that need you in one place. Snooze a session to hide it from

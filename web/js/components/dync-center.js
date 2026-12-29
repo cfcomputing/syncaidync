@@ -128,7 +128,7 @@ export class DyncCenter extends DyncElement {
     const worksBefore = this.#layout.items.filter((it) => it.kind === "work").length;
     this.#layout = layoutCenter({ works: store.works, sessions: store.sessions, thinking: store.leadThinking });
     this.#byId = new Map(this.#layout.items.map((it) => [it.id, it]));
-    if (this.#selected && !this.#byId.has(this.#selected)) this.#selected = null;
+    if (this.#selected && !this.#byId.has(this.#selected)) this.#select(null);
     if (this.#focusWork && !this.#byId.has(`w:${this.#focusWork}`)) this.#focusWork = null;
     if (!this.#fitted && this.#size.w) this.#fitAll(true);
     // A work just appeared: bring it into view, unless you are looking at something.
@@ -150,7 +150,8 @@ export class DyncCenter extends DyncElement {
     canvas.height = Math.max(1, Math.round(box.height * dpr));
     canvas.style.width = `${box.width}px`;
     canvas.style.height = `${box.height}px`;
-    if (!this.#fitted) this.#fitAll(true);
+    if (this.#focusWork) this.#fitWork(this.#focusWork);
+    else if (!this.#selected || !this.#fitted) this.#fitAll(true);
     this.#lastInput = performance.now();
   }
 
@@ -246,7 +247,7 @@ export class DyncCenter extends DyncElement {
     if (!drag || drag.moved) return;
     const it = this.#itemAt(ev);
     if (!it) {
-      this.#select(null);
+      this.#backOut(true);
       return;
     }
     if (it.kind === "core") {
@@ -255,6 +256,7 @@ export class DyncCenter extends DyncElement {
       return;
     }
     this.#select(it.id, true);
+    if (it.kind === "node") openAsk();
   }
 
   #onKey(ev) {
@@ -293,6 +295,11 @@ export class DyncCenter extends DyncElement {
     }
   }
 
+  clearSelection() {
+    this.#backOut(true);
+    this.querySelector("canvas").focus({ preventScroll: true });
+  }
+
   /** Esc: from a node to its work, from a work to everything. */
   #backOut(all = false) {
     const sel = this.#selected ? this.#byId.get(this.#selected) : null;
@@ -300,9 +307,8 @@ export class DyncCenter extends DyncElement {
       this.#select(`w:${sel.work}`, true);
       return;
     }
-    this.#selected = null;
     this.#focusWork = null;
-    this.#paintPanel();
+    this.#select(null);
     this.#fitAll();
   }
 
@@ -310,7 +316,8 @@ export class DyncCenter extends DyncElement {
     this.#selected = id;
     const it = id ? this.#byId.get(id) : null;
     // The driver points at what is selected; its messages still go through the lead.
-    this.closest("dync-home")?.querySelector("dync-driver")?.pointAt(it?.about || null);
+    this.dispatchEvent(new CustomEvent("work-pick", { bubbles: true, detail: it?.about || null }));
+    this.#setHover(null);
     if (move && it) {
       if ((it.kind === "work" || it.kind === "node") && it.work) {
         if (this.#focusWork !== it.work || it.kind === "work") this.#fitWork(it.work);
@@ -380,6 +387,7 @@ export class DyncCenter extends DyncElement {
     }
     const opens = it.draft ? "Review graph" : it.href?.startsWith("#/s/") ? "Open session" : "Open work";
     const showWork = it.kind === "node" && it.work && !it.href?.startsWith("#/w/");
+    panel.classList.toggle("center-node-actions", it.kind === "node");
     panel.innerHTML = `
       <p class="center-kind" data-glow="${escapeText(it.glow)}">${escapeText(KIND_WORDS[it.kind] || "")}</p>
       <h2 class="center-name">${escapeText(it.label)}</h2>
@@ -594,7 +602,10 @@ export class DyncCenter extends DyncElement {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    for (const it of sorted) {
+    // Reserve label space for the selected item before placing its neighbors.
+    const labels = [];
+    const priority = (it) => it.id === this.#selected ? 2 : it.id === this.#hover ? 1 : 0;
+    for (const it of sorted.sort((a, b) => priority(b) - priority(a))) {
       if (it.kind === "core") continue;
       const always = it.id === this.#selected || it.id === this.#hover || (focus && it.work === focus);
       if (!always && z < (LABEL_ZOOM[it.kind] ?? 1)) continue;
@@ -606,9 +617,17 @@ export class DyncCenter extends DyncElement {
       const text = it.label.length > 34 ? `${it.label.slice(0, 33)}…` : it.label;
       ctx.globalAlpha = it.kind === "past" ? 0.6 : 0.92;
       // Clear room under the selection ring, and back the text so lines never cut through it.
-      const y = p.y + it.r * z + (it.id === this.#selected ? 14 : 6);
+      let y = p.y + it.r * z + (it.id === this.#selected ? 14 : 6);
       const tw = ctx.measureText(text).width;
       const th = big ? 15 : 13;
+      const left = p.x - tw / 2 - 6;
+      const right = p.x + tw / 2 + 6;
+      const overlaps = () => labels.some((l) => left < l.right && right > l.left && Math.abs(y - l.y) < th + 6);
+      if (overlaps()) {
+        y = p.y - it.r * z - th - 8;
+        if (overlaps()) continue;
+      }
+      labels.push({ left, right, y });
       const fade = ctx.globalAlpha;
       ctx.globalAlpha = 0.78 * fade;
       ctx.fillStyle = c.bg;

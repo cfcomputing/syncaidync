@@ -5,7 +5,6 @@ import * as route from "../lib/route.js";
 import "./dync-topbar.js";
 import "./dync-board.js";
 import "./dync-workspace.js";
-import "./dync-work-view.js";
 import "./dync-journal.js";
 import "./dync-home.js";
 import "./dync-pulls.js";
@@ -99,16 +98,16 @@ export class DyncApp extends DyncElement {
       return;
     }
     if (r.name === "work" && r.id) {
-      const existing = main.querySelector("dync-work-view");
+      const existing = main.querySelector("dync-home[work-id]");
       if (existing && existing.getAttribute("work-id") === r.id) return;
       main.innerHTML = "";
-      const el = document.createElement("dync-work-view");
+      const el = document.createElement("dync-home");
       el.setAttribute("work-id", r.id);
       main.appendChild(el);
       return;
     }
     if (r.name === "center") {
-      if (!main.querySelector("dync-home")) {
+      if (!main.querySelector("dync-home:not([work-id])")) {
         main.innerHTML = "";
         main.appendChild(document.createElement("dync-home"));
       }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chooseShown, homeTabs, liveWorks } from "../js/lib/home.js";
+import { chooseShown, homeTabs, liveWorks, nodePanel, graphZoom } from "../js/lib/home.js";
 
 const w = (id, extra = {}) => ({ id, title: id, status: "running", created_at: 1, updated_at: 1, nodes: [], ...extra });
 
@@ -21,6 +21,7 @@ test("a work that just appeared is shown, unless you are typing in the graph", (
   const known = new Set(["a"]);
   assert.equal(chooseShown({ works, current: "a", known }), "new");
   assert.equal(chooseShown({ works, current: "all", known }), "new");
+  assert.equal(chooseShown({ works, current: "all", known, busy: true }), "all");
   assert.equal(chooseShown({ works, current: "a", known, busy: true }), "a");
   assert.equal(chooseShown({ works, current: "a", known: null }), "a", "nothing is new on the first look");
 });
@@ -40,4 +41,31 @@ test("tabs list works on their way, newest first, and the one you watched finish
   assert.deepEqual(tabs.map((t) => [t.id, t.detail]), [["z", "finished"], ["d", "to start"], ["a", "1/2"]]);
   assert.equal(tabs[1].glow, "you");
   assert.equal(homeTabs(works, new Map(), "a").length, 2);
+});
+
+test("a node keeps its lead target while its terminal starts, changes or disappears", () => {
+  const node = { id: "n", title: "Review", status: "waiting" };
+  const works = new Map([["w", w("w", { nodes: [node] })]]);
+  const sessions = new Map([["s", { id: "s" }], ["next", { id: "next" }]]);
+  const about = { work: "w", node: "n" };
+  const panel = () => nodePanel({ ...about, session: "s" }, works, sessions);
+  assert.equal(nodePanel(null, works, sessions), null);
+  assert.deepEqual(panel(), { title: "Review", status: "waiting", session: null, about });
+  node.session = "s";
+  assert.equal(panel().session, "s");
+  node.session = "next";
+  assert.deepEqual(panel(), { title: "Review", status: "waiting", session: "next", about });
+  sessions.delete("next");
+  assert.equal(panel().session, null);
+  node.status = "dropped";
+  assert.equal(panel(), null);
+  works.clear();
+  assert.equal(panel(), null);
+});
+
+test("graph zoom fits an overview and keeps the picked card readable", () => {
+  assert.equal(graphZoom(600, 400, 800, 500, false), 0.75);
+  assert.equal(graphZoom(600, 400, 800, 500, true), 1);
+  assert.equal(graphZoom(800, 600, 300, 200, true), 1.2);
+  assert.equal(graphZoom(200, 300, 1000, 900, false), 0.2);
 });

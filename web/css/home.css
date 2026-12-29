@@ -106,31 +106,69 @@
 .home-empty h2, .home-empty p { margin: 0; }
 .home-empty p { max-width: 26rem; color: var(--text-muted); }
 
-/* The work view in here: the graph has the room, details open when you pick a node. */
-.work-side-close { display: none; }
-dync-work-view[embedded] .work-term { display: none; }
-dync-work-view[embedded] .work-view-body { grid-template-columns: minmax(0, 1fr); }
-dync-work-view[embedded]:not([picked]) .work-view-side { display: none; }
-/* Closed, it still shows what the work itself needs: a gate, a merge, how it ended. */
-dync-work-view[embedded]:not([picked]) .work-view-body:has([data-alerts] > *) { grid-template-rows: auto minmax(0, 1fr); }
-dync-work-view[embedded]:not([picked]) .work-view-side:has([data-alerts] > *) {
+/* A single panel follows the selection on both the map and the work graph. */
+dync-home:not([talking]) .home { grid-template-columns: minmax(0, 1fr); }
+dync-home:not([talking]) :is(.home-talk, .home-split),
+dync-home[work-id] .home-tabs { display: none; }
+.home-talk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 0.5rem;
+}
+.home-panel-head { display: flex; align-items: center; gap: 0.5rem; }
+.home-panel-head strong {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.home-preview {
+  height: 44%;
+  min-height: 0;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--term-bg);
+}
+.home-preview dync-terminal { display: block; height: 100%; overflow: hidden; }
+.home-talk dync-driver { flex: 1; }
+dync-home[node-active] :is(.driver-status, .driver-tools, .driver-memory, .driver-target, .dr-task, .dr-day:has(+ .dr-task)) { display: none; }
+.home-talk textarea { min-width: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .home-talk { animation: talk-in 180ms ease-out; }
+  @keyframes talk-in { from { opacity: 0; transform: translateX(-0.65rem); } }
+}
+
+.home-view { container: graph / inline-size; }
+.home-view .work-view-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+dync-work-view:not([details]) .work-view-side { display: none; }
+dync-work-view:not([details]) .work-view-body:has([data-alerts] > *) {
+  grid-template-rows: minmax(0, auto) minmax(0, 1fr);
+}
+dync-work-view:not([details]) .work-view-side:has([data-alerts] > *) {
   display: block;
   grid-row: 1;
+  max-height: 10rem;
   padding: 0.6rem 1rem;
   border-left: 0;
   border-bottom: var(--border-width) solid var(--border);
 }
-dync-work-view[embedded]:not([picked]) .work-view-side > :not([data-alerts]) { display: none; }
-dync-work-view[embedded] .wg-canvas { margin: auto; }
-dync-work-view[embedded][picked] .work-view-body { grid-template-columns: minmax(0, 1fr) minmax(17rem, 21rem); }
-dync-work-view[embedded][picked] .work-view-side { display: flex; }
-dync-work-view[embedded] .work-side-close { display: inline-flex; flex: none; align-self: flex-end; margin-bottom: -0.6rem; }
-dync-work-view[embedded]:not([picked]) button.wg-node.is-selected:not(:focus-visible) { box-shadow: var(--edge-light); }
-
-@media (max-width: 960px) {
-  .home { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(15rem, 45%); gap: 0.6rem; }
+dync-work-view:not([details]) .work-view-side > :not([data-alerts]) { display: none; }
+dync-work-view[details] .work-view-body { grid-template-columns: minmax(0, 1fr) minmax(17rem, 21rem); }
+.work-side-close { flex: none; align-self: flex-end; margin-bottom: -0.6rem; }
+@container graph (max-width: 620px) {
+  dync-work-view[details] .work-view-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 48%);
+  }
+}
+@media (max-width: 780px) {
+  dync-home[talking] .home { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 45%); gap: 0.6rem; }
   .home-split { display: none; }
   .home-stage { grid-row: 1; }
   .home-talk { grid-row: 2; }
-  dync-work-view[embedded][picked] .work-view-body { grid-template-columns: minmax(0, 1fr); }
+  .home-talk:has(.home-preview:not([hidden])) { display: grid; grid-template-columns: 40% minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .home-panel-head { grid-column: 1 / -1; }
+  .home-preview { height: 100%; }
 }

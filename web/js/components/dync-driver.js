@@ -1,5 +1,6 @@
 import { DyncElement, html, escapeText } from "../lib/element.js";
 import { api, ApiError } from "../lib/api.js";
+import { showToast } from "../lib/toast.js";
 import { store } from "../lib/store.js";
 import {
   actionRefused,
@@ -153,6 +154,7 @@ export class DyncDriver extends DyncElement {
   #draft = "";
   /** What the driver points at: a session, a node or a work. Null means the lead at large. */
   #about = null;
+  #drafts = new Map();
   /** A line from SyncAiDync itself under the log, such as /help; cleared by the next send. */
   #notice = "";
   #timer = 0;
@@ -273,8 +275,7 @@ export class DyncDriver extends DyncElement {
         return;
       }
       if (ev.target.closest("[data-untarget]")) {
-        this.pointAt(null);
-        text.focus();
+        this.#clearTarget();
         return;
       }
       if (ev.target.closest("[data-answer]")) text.focus();
@@ -293,6 +294,7 @@ export class DyncDriver extends DyncElement {
   focusPrompt(opts = {}) {
     const box = this.querySelector("textarea");
     if (!box) return;
+    this.#fit();
     if ("about" in opts) this.pointAt(opts.about);
     if (opts.text && !box.value.trim()) {
       box.value = opts.text;
@@ -312,16 +314,35 @@ export class DyncDriver extends DyncElement {
   pointAt(about) {
     const next = normalizeAbout(about);
     if (sameAbout(next, this.#about)) return;
+    const box = this.querySelector("textarea");
+    const key = JSON.stringify(this.#about);
+    if (box.value) this.#drafts.set(key, box.value);
+    else this.#drafts.delete(key);
     this.#about = next;
+    box.value = this.#drafts.get(JSON.stringify(next)) || "";
+    this.#recall = -1;
+    this.querySelector("[data-error]").hidden = true;
     this.#paintTarget();
+    this.#fit();
+  }
+
+  #clearTarget() {
+    this.pointAt(null);
+    this.dispatchEvent(new CustomEvent("driver-clear", { bubbles: true }));
+    if (this.offsetWidth) this.querySelector("textarea").focus();
   }
 
   #paintTarget() {
     const box = this.querySelector("[data-target]");
     if (!box) return;
     const label = this.#about ? aboutLabel(this.#about, store.works, store.sessions) : null;
-    if (this.#about && !label) this.#about = null;
+    if (this.#about && !label) return void this.pointAt(null);
     box.hidden = !label;
+    this.querySelector("textarea").placeholder = label
+      ? "Ask the lead…"
+      : openQuestions([...store.journal.values()]).length
+        ? "Answer the lead…"
+        : "Tell the lead what you want done";
     const name = label ? (label.within ? `${label.name} · ${label.within}` : label.name) : "";
     this.querySelector("[data-target-name]").textContent = label ? `→ ${label.name}` : "";
     box.title = name;
@@ -343,7 +364,7 @@ export class DyncDriver extends DyncElement {
     if (ev.key === "Escape" && this.#about && !box.value) {
       ev.preventDefault();
       ev.stopPropagation();
-      this.pointAt(null);
+      this.#clearTarget();
       return;
     }
     const atStart = box.selectionStart === 0 && box.selectionEnd === 0;
@@ -385,7 +406,9 @@ export class DyncDriver extends DyncElement {
   async #send() {
     const form = this.querySelector("[data-form]");
     const box = form.elements.text;
-    const text = box.value.trim();
+    const target = this.#about;
+    const draft = box.value;
+    const text = draft.trim();
     if (!text) return;
     const command = driverCommand(text);
     if (command) {
@@ -405,12 +428,19 @@ export class DyncDriver extends DyncElement {
       if (workspace) body.workspace = workspace;
       if (this.#about) body.about = this.#about;
       await api.post("/lead/ask", body);
+      const key = JSON.stringify(target);
+      if (this.#drafts.get(key) === draft) this.#drafts.delete(key);
+      if (!sameAbout(target, this.#about) || box.value !== draft) return;
       box.value = "";
       this.#recall = -1;
       this.#draft = "";
       this.#fit();
       this.#toBottom();
     } catch (e) {
+      if (!sameAbout(target, this.#about)) {
+        showToast("The lead didn’t receive your message. Your draft is still there.");
+        return;
+      }
       error.textContent =
         e instanceof ApiError && e.status === 404
           ? "This SyncAiDync server is older than the page and has no lead. Restart it from the new build."
@@ -420,7 +450,7 @@ export class DyncDriver extends DyncElement {
       error.hidden = false;
     } finally {
       button.disabled = !box.value.trim();
-      box.focus();
+      if (sameAbout(target, this.#about)) box.focus();
     }
   }
 
@@ -654,9 +684,6 @@ export class DyncDriver extends DyncElement {
       memory.textContent = `${convo.turns} ${convo.turns === 1 ? "turn" : "turns"}`;
       memory.title = `The lead remembers this conversation, started ${relativeTime(convo.started_at)}.`;
     }
-    this.querySelector("textarea").placeholder = asks
-      ? "Answer the lead…"
-      : "Tell the lead what you want done";
 
     const stick = (force && stickToEnd) || this.#nearBottom();
     const keepTop = log.scrollTop;

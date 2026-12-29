@@ -72,9 +72,9 @@ if (typeof customElements !== "undefined" && !customElements.get("dync-ask")) {
  * @param {{ text?: string, about?: object | null }} [opts]
  */
 export function openAsk(opts) {
-  const talk = document.querySelector("dync-home dync-driver");
-  if (talk?.isConnected && talk.offsetParent !== null) {
-    talk.focusPrompt(opts);
+  const home = document.querySelector("dync-home");
+  if (home) {
+    home.ask(opts);
     return;
   }
   let el = document.querySelector("dync-ask");

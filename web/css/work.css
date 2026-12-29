@@ -416,7 +416,7 @@ button.wg-node:hover:not(:disabled) {
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 6%, var(--glass-strong));
 }
-button.wg-node.is-selected {
+dync-work-view[picked] button.wg-node.is-selected {
   border-color: var(--accent);
   box-shadow: var(--ring), var(--edge-light);
 }
@@ -693,7 +693,7 @@ button.wg-node[data-gate] {
 
 /* —— A drafted work: the same view, with the node's fields to edit and no terminal —— */
 
-.work-view[data-draft] .work-term { display: none; }
+
 .work-alert[data-kind="draft"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .work-alert[data-kind="draft"] .work-alert-tag { color: var(--accent-ink); }
 
@@ -925,81 +925,21 @@ button.ng-title:hover { color: var(--accent-ink); text-decoration: underline; }
 .ng-entry-text { flex: 1; min-width: 0; }
 .ng-entries time { font-size: 0.74rem; white-space: nowrap; }
 
-/* —— Work view: the selected node's terminal under the graph —— */
 .work-view-center {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
 }
-.work-view-center > .work-view-main {
-  flex: 1 1 auto;
-  min-height: 6rem;
-}
-.work-term {
-  --term-frac: 0.42;
-  position: relative;
+.work-view-center > .work-view-main { padding: 0; }
+.graph-tools {
   display: flex;
-  flex-direction: column;
-  flex: 0 0 calc(var(--term-frac) * 100%);
-  min-height: 0;
-  border-top: var(--border-width) solid var(--border);
-  background: var(--glass-strong);
-}
-.work-term.is-closed { flex: none; }
-.work-term-grip {
-  position: absolute;
-  top: -4px;
-  left: 0;
-  right: 0;
-  height: 8px;
-  cursor: row-resize;
-  z-index: 2;
-}
-.work-term.is-closed .work-term-grip { display: none; }
-.work-term-grip:hover,
-.work-term-grip:focus-visible {
-  outline: none;
-  background: linear-gradient(transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
-}
-.work-term-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-  padding: 0.4rem 0.75rem;
-}
-.work-term-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.86rem;
-  font-weight: 650;
-}
-.work-term-actions {
-  display: inline-flex;
+  justify-content: center;
   gap: 0.35rem;
-  margin-left: auto;
+  padding: 0.5rem;
 }
-.work-term-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  padding: 0 0.6rem 0.6rem;
-}
-.work-term.is-closed .work-term-body { display: none; }
-.work-term-body > dync-terminal {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.work-term-body > [hidden] { display: none; }
-.work-term-empty {
-  margin: auto;
-  font-size: 0.88rem;
-}
-
+.graph-tools [data-zoom]:not([data-zoom="fit"]) { min-width: 2rem; }
+dync-work-view:not([picked]) [data-action="details"] { display: none; }
 /* —— A node waiting on you (checks to tick, a question, a pause) —— */
 .work-dot[data-status="you"] { background: var(--warn); }
 .wg-node[data-needs-you] {

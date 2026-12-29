@@ -140,3 +140,13 @@ dync-center {
   background: var(--glass-strong);
   z-index: 3;
 }
+
+/* The selected node already has a heading in the conversation panel. */
+.center-panel.center-node-actions {
+  top: auto;
+  bottom: 1rem;
+  width: auto;
+  padding: 0.35rem;
+}
+.center-node-actions > :not(.center-panel-actions) { display: none; }
+.center-node-actions .center-panel-actions { margin: 0; }

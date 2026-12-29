@@ -24,7 +24,7 @@ export function liveWorks(works) {
 export function chooseShown({ works, sessions, asks = [], current = "", known = null, busy = false }) {
   const live = liveWorks(works);
   const has = (id) => list(works).some((w) => w.id === id && w.status !== "dropped");
-  if (busy && has(current)) return current;
+  if (busy && (current === "all" || has(current))) return current;
   const fresh = known ? live.find((w) => !known.has(w.id)) : null;
   if (fresh) return fresh.id;
   if (current === "all" || (current && has(current))) return current;
@@ -49,4 +49,25 @@ export function homeTabs(works, sessions, shown) {
       detail: isDraftWork(w) ? "to start" : isPastWork(w) ? "finished" : `${frozen}/${nodes.length}`,
     };
   });
+}
+
+/** Resolve the active node again on each update. A retry can replace its session. */
+export function nodePanel(about, works, sessions) {
+  if (!about?.node) return null;
+  const work = works.get(about.work);
+  const node = work?.nodes?.find((n) => n.id === about.node);
+  if (!node || (node.status === "dropped" && !isPastWork(work))) return null;
+  const session = sessions.get(node.session);
+  return {
+    title: node.title || node.id,
+    status: node.status,
+    session: session && !session.archived ? session.id : null,
+    about: { work: work.id, node: node.id },
+  };
+}
+
+/** Fit the graph at rest. Picking a node brings small cards back to reading size. */
+export function graphZoom(width, height, graphWidth, graphHeight, picked) {
+  const fit = Math.min(width / graphWidth, height / graphHeight);
+  return picked ? Math.min(1.2, Math.max(1, fit)) : Math.min(1, fit);
 }

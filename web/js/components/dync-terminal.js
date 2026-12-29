@@ -113,7 +113,7 @@ export class DyncTerminal extends DyncElement {
   }
 
   get mode() {
-    return this.getAttribute("mode") === "edit" ? "edit" : "view";
+    return !this.hasAttribute("readonly") && this.getAttribute("mode") === "edit" ? "edit" : "view";
   }
 
   get #viewOnly() {
@@ -174,7 +174,8 @@ export class DyncTerminal extends DyncElement {
     this.#term = new Terminal({
       allowTransparency: false,
       convertEol: false,
-      cursorBlink: true,
+      disableStdin: this.hasAttribute("readonly"),
+      cursorBlink: !this.hasAttribute("readonly"),
       fontFamily: cssVar("--font-mono", "ui-monospace, monospace"),
       fontSize: 14,
       lineHeight: 1.25,
@@ -210,6 +211,7 @@ export class DyncTerminal extends DyncElement {
     });
 
     this.on(this, "click", () => {
+      if (this.hasAttribute("readonly")) return;
       if (this.mode === "view") {
         this.dispatchEvent(
           new CustomEvent("dync-terminal-focus", {
@@ -252,7 +254,7 @@ export class DyncTerminal extends DyncElement {
     const el = this.#stopped;
     if (!el) return;
     const s = store.sessions.get(this.sessionId);
-    const stopped = !!s && !s.live && s.state === "ended";
+    const stopped = !this.hasAttribute("readonly") && !!s && !s.live && s.state === "ended";
     this.classList.toggle("is-stopped", stopped);
     el.hidden = !stopped;
     if (!stopped) {
