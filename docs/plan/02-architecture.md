@@ -685,10 +685,27 @@ its card shows it as the lead's advice.
 A question from the lead is open until its entry is `closed`: you answered it (`answers` names
 it, or it was the only open one), dismissed it, or the session it is about moved on.
 
+**Folder questions.** `ask_user` with `folder: true` asks where to work. Its entry carries
+`folder_for`, the request it came from (at most 8000 characters), so the conversation and the ask
+card can show the folder picker, after a reload or a restart too. In such a turn a `start_work`
+that names no workspace does not run. Answer with `POST /lead/ask { answers, workspace }`; `text`
+may be left out. The workspace is checked first: a bad one is a 400 and the question stays open.
+The turn's input is then the original request plus the pick, which every `start_work` of the turn
+uses. If that turn fails, or a graph it
+asked for cannot be drawn, the question opens again. Words typed in the conversation answer it too;
+the picker sent with them stays a default.
+
+**Paths.** Before a graph is drawn the workspace must pass the checks that starting a node
+applies: a full path (`/` or `~/`) to a folder that exists and, for a worktree, a git repository
+in which the base resolves. A bare name in place of the path is looked up among the repositories
+`GET /repos` finds; exactly one must match. When a `start_work` fails these checks, its `action`
+entry says why and a folder question for the request follows (at most one a turn).
+
 `POST /lead/ask` writes a `message` entry with a new turn id and returns 202 at once. An optional
-`workspace` (the Where picker in Ask: worktree, folder or scratch) sets where every
-`start_work` of that turn runs, over the lead's choice and the default; follow-up turns never
-carry one. An optional `about { work?, node?, session? }` says what the driver points at; ids
+`workspace` (the Where picker in Ask: worktree, folder or scratch) is the default for that
+turn; follow-up turns never carry one. A `start_work` runs in, first match wins: the folder you
+picked to answer a folder question; the workspace the lead names, because the message or the
+journal does; the picker's; the default from Settings. An optional `about { work?, node?, session? }` says what the driver points at; ids
 must be on the board (a node needs its work; a session alone gets its work and node filled in),
 each at most 64 characters. They are stored as the message's `refs`, and the prompt gains an
 ABOUT line naming them with titles before the message. Messages always go to the lead, never
@@ -700,7 +717,7 @@ run of the lead's agent with this prompt:
    The turn's own message is not repeated here.
 3. State (JSON): works that are not dropped (newest 20) with each node's id, title, status,
    session, the class of its gate and how often the lead retried it, and while the work runs its
-   goal, agent, why its goal paused and its finish report; titles of graphs being drawn; sessions that are not archived (most recently changed
+   goal, agent, why its goal paused and its finish report, and where each work runs (`runs_in`); titles of graphs being drawn; sessions that are not archived (most recently changed
    40) with state, live, blocked kind, whether a goal is met, and work/node; installed agents.
 4. ABOUT, when the driver points at something: its titles and ids.
 5. The message.
@@ -735,7 +752,7 @@ the board:
 | `accept { work, node }` | cleanup gate with known paths; the goal is met and every command check passed (at least one), read again on the server | Accept the gate |
 | `retry { work, node }` | node failed; at most 2 times by itself since your last retry | Retry |
 | `adopt { session }` | session has no work | Make it a work (§7.13) |
-| `ask_user { question }` | non-empty | Nothing; recorded |
+| `ask_user { question, folder? }` | non-empty | Nothing; recorded. `folder: true` asks where to work |
 | `note { text, pinned? }` | 1–4000 chars | A `note` entry |
 
 A drafted work changes or starts only in a turn a `message` began; in a turn the lead takes by
@@ -899,7 +916,7 @@ All goal routes on a session without a goal → 404.
 | `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
 | `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |
 | `GET /lead` | | `{ version, settings, journal: [Entry], thinking, holding, planning, thread: { turns, started_at } \| null }` (journal oldest first) |
-| `POST /lead/ask` | `{ text, workspace?, about?, answers? }` | 202 `{ turn }` (§7.12); 400 when a picked workspace has no path or `about` names something not on the board |
+| `POST /lead/ask` | `{ text, workspace?, about?, answers? }` | 202 `{ turn }` (§7.12); 409 when `answers` is settled; 400 when a picked workspace has no path, when one that answers a folder question cannot be used, or when `about` names something not on the board |
 | `POST /lead/journal` | `{ text, pinned?, refs? }` | 201 Entry (`note`) |
 | `PATCH /lead/journal/{id}` | `{ text?, pinned? }` (at least one) | Entry |
 | `DELETE /lead/journal/{id}` | | 204 |

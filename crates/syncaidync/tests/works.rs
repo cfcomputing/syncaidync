@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{request, start_server, TestServer};
+use common::{request, start_server, start_server_with_roots, TestServer};
 use serde_json::{json, Value};
 use syncaidync::registry::Registry;
 use syncaidync_core::AgentId;
@@ -40,6 +40,9 @@ fn fake_claude(dir: &Path) -> PathBuf {
                case \"$input $*\" in *'is done. It was asked to'*)\n\
                  printf '%s\\n' \"$input $*\" > \"{dir}/result-prompt.txt\";;\n\
                esac\n\
+               case \"$input $*\" in *'WORKSPACE:'*)\n\
+                 printf '%s\\n' \"$input $*\" > \"{dir}/lead-prompt.txt\";;\n\
+               esac\n\
                case \"$input $*\" in *'You are planning a multi-step'*)\n\
                  while [ -e \"{dir}/hold-plan\" ]; do sleep 0.05; done;;\n\
                esac\n\
@@ -60,7 +63,10 @@ struct Ctx {
 
 impl Ctx {
     async fn new() -> Self {
-        let ts = start_server().await;
+        Self::on(start_server().await)
+    }
+
+    fn on(ts: TestServer) -> Self {
         let dir = ts.home.join("fake");
         fs::create_dir_all(&dir).unwrap();
         let script = fake_claude(&dir);
@@ -1964,4 +1970,246 @@ async fn the_lead_hears_an_approval_first_and_may_only_refuse_it() {
     }
     assert!(text.contains("\u{1b}"), "the prompt was refused");
     assert!(text.contains("Keep it local."));
+}
+
+/// Send an ask and wait for its turn to end. Returns the entries the turn wrote.
+async fn ask_turn(ctx: &Ctx, body: Value) -> Vec<Value> {
+    let (status, reply) = ctx.call("POST", "/lead/ask", Some(body)).await;
+    assert_eq!(status, 202, "{reply}");
+    for _ in 0..400 {
+        let (_, lead) = ctx.call("GET", "/lead", None).await;
+        let mine: Vec<Value> = lead["journal"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["turn"] == reply["turn"])
+            .cloned()
+            .collect();
+        if lead["thinking"] == false
+            && lead["planning"] == json!([])
+            && mine.iter().any(|e| e["kind"] == "reply")
+        {
+            return mine;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the lead never finished its turn");
+}
+
+/// The lead starts one work, in `workspace` when it names one.
+fn lead_starts(ctx: &Ctx, workspace: Option<Value>) {
+    let mut start = json!({ "type": "start_work", "prompt": "Make done.txt", "title": "Once" });
+    if let Some(ws) = workspace {
+        start["workspace"] = ws;
+    }
+    answer_with(
+        ctx,
+        json!({ "reply": "On it.", "actions": [start], "title": "Once", "nodes": [one_node()] }),
+    );
+}
+
+async fn works_of(ctx: &Ctx) -> Vec<Value> {
+    let (_, list) = ctx.call("GET", "/works", None).await;
+    list["works"].as_array().unwrap().clone()
+}
+
+fn lead_prompt(ctx: &Ctx) -> String {
+    fs::read_to_string(ctx.ts.home.join("fake/lead-prompt.txt")).unwrap()
+}
+
+/// Two repositories and a plain folder under a root the server looks in.
+async fn ctx_with_places() -> (Ctx, String, String, String) {
+    let root = std::env::temp_dir().join(format!(
+        "syncaidync-places-{}",
+        syncaidync::ids::random_hex(6)
+    ));
+    for name in ["app", "site"] {
+        init_repo(&root.join(name));
+    }
+    fs::create_dir_all(root.join("notes")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let ctx = Ctx::on(start_server_with_roots(vec![root.clone()]).await);
+    let at = |name: &str| root.join(name).to_string_lossy().into_owned();
+    (ctx, at("app"), at("site"), at("notes"))
+}
+
+#[tokio::test]
+async fn the_folder_picker_is_a_default_and_a_named_folder_goes_first() {
+    let _lock = ENV_LOCK.lock().await;
+    let (ctx, app, site, notes) = ctx_with_places().await;
+    let picker = json!({ "kind": "worktree", "repo": app });
+
+    // Nothing named: the picker's repository.
+    lead_starts(&ctx, None);
+    let did = ask_turn(&ctx, json!({ "text": "fix it", "workspace": picker })).await;
+    let line = did.last().unwrap()["text"].as_str().unwrap();
+    assert!(
+        line.ends_with(&format!("in a new worktree of {app}")),
+        "{line}"
+    );
+    assert!(lead_prompt(&ctx).contains("folder picker is set to this"));
+    assert_eq!(works_of(&ctx).await[0]["workspace"]["repo"], app.as_str());
+
+    // A folder named by path, and a repository named without one.
+    for (named, want) in [
+        (json!({ "kind": "folder", "path": notes }), &notes),
+        (json!({ "kind": "worktree", "repo": "Site" }), &site),
+    ] {
+        lead_starts(&ctx, Some(named));
+        let did = ask_turn(&ctx, json!({ "text": "fix it there", "workspace": picker })).await;
+        let line = did.last().unwrap()["text"].as_str().unwrap();
+        assert!(
+            line.contains("started") && line.ends_with(want.as_str()),
+            "{line}"
+        );
+        let ws = works_of(&ctx).await[0]["workspace"].clone();
+        let at = ws["repo"].as_str().or(ws["path"].as_str()).unwrap();
+        assert_eq!(at, want, "{ws}");
+    }
+    // The lead is told where each work runs.
+    assert!(lead_prompt(&ctx).contains(&format!("the existing folder {notes}")));
+}
+
+#[tokio::test]
+async fn a_question_about_the_folder_carries_on_with_the_request_once_answered() {
+    let _lock = ENV_LOCK.lock().await;
+    let (ctx, app, site, _) = ctx_with_places().await;
+
+    // Unclear: it asks, and what it tried to start without a folder does not run.
+    answer_with(
+        &ctx,
+        json!({ "reply": "Which one?", "actions": [
+            { "type": "start_work", "prompt": "Fix the footer", "title": "Footer" },
+            { "type": "ask_user", "question": "Which repository has the footer?", "folder": true }
+        ], "title": "Footer", "nodes": [one_node()] }),
+    );
+    let picker = json!({ "kind": "worktree", "repo": app });
+    let did = ask_turn(
+        &ctx,
+        json!({ "text": "Fix the footer", "workspace": picker }),
+    )
+    .await;
+    let texts: Vec<&str> = did.iter().map(|e| e["text"].as_str().unwrap()).collect();
+    assert_eq!(
+        texts[2..],
+        [
+            "New work: Footer — not done: it waits for the folder you pick.",
+            "Which repository has the footer?"
+        ]
+    );
+    assert!(works_of(&ctx).await.is_empty());
+    let q = did[3].clone();
+    assert_eq!(q["question"], true);
+    assert_eq!(q["folder_for"], "Fix the footer");
+    let id = q["id"].as_str().unwrap();
+
+    // It is kept on disk, so it is still there after a reload or a restart.
+    ctx.ts.server.state.flush_stores().await;
+    let saved = fs::read_to_string(ctx.ts.home.join("lead.json")).unwrap();
+    assert!(saved.contains("folder_for"));
+
+    // A folder that cannot be used is refused, and the question stays open.
+    let answer = |ws: Value| json!({ "answers": id, "workspace": ws });
+    for (ws, why) in [
+        (
+            json!({ "kind": "folder", "path": "/no/such/folder" }),
+            "does not exist",
+        ),
+        (json!({ "kind": "folder", "path": "  " }), "Pick a folder"),
+        (
+            json!({ "kind": "folder", "path": "some/place" }),
+            "full path",
+        ),
+        (
+            json!({ "kind": "worktree", "repo": format!("{site}/../notes") }),
+            "not a git repository",
+        ),
+        (
+            json!({ "kind": "worktree", "repo": site, "base": "gone" }),
+            "base branch 'gone'",
+        ),
+        (
+            json!({ "kind": "worktree", "repo": "nowhere" }),
+            "No repository named",
+        ),
+    ] {
+        let (status, body) = ctx
+            .call("POST", "/lead/ask", Some(answer(ws.clone())))
+            .await;
+        assert_eq!(status, 400, "{ws}: {body}");
+        assert!(body.to_string().contains(why), "{ws}: {body}");
+    }
+    let open = |lead: &Value| {
+        let all = lead["journal"].as_array().unwrap();
+        all.iter().any(|e| e["id"] == id && e["closed"] != true)
+    };
+    assert!(open(&ctx.call("GET", "/lead", None).await.1));
+
+    // A turn that fails gives the question back.
+    fs::write(
+        ctx.ts.home.join("fake/oneshot.json"),
+        json!({ "result": "no idea" }).to_string(),
+    )
+    .unwrap();
+    let pick = answer(json!({ "kind": "worktree", "repo": site }));
+    ask_turn(&ctx, pick.clone()).await;
+    assert!(open(&ctx.call("GET", "/lead", None).await.1));
+
+    // So does a graph that could not be drawn.
+    answer_with(
+        &ctx,
+        json!({ "reply": "On it.", "actions": [{ "type": "start_work", "prompt": "Fix the footer" }] }),
+    );
+    let did = ask_turn(&ctx, pick.clone()).await;
+    let last = did.last().unwrap()["text"].as_str().unwrap();
+    assert!(last.contains("not done"), "{last}");
+    assert!(open(&ctx.call("GET", "/lead", None).await.1));
+
+    // The pick alone carries on with the request, over whatever the lead names again.
+    lead_starts(&ctx, Some(json!({ "kind": "folder", "path": app })));
+    let did = ask_turn(&ctx, pick.clone()).await;
+    assert_eq!(did[0]["kind"], "message");
+    assert_eq!(did[0]["text"], format!("Work in a new worktree of {site}."));
+    let prompt = lead_prompt(&ctx);
+    assert!(prompt.contains("<<<\nFix the footer\n>>>"), "{prompt}");
+    assert!(
+        prompt.contains("The person answered where to work"),
+        "{prompt}"
+    );
+    assert_eq!(works_of(&ctx).await[0]["workspace"]["repo"], site.as_str());
+
+    // Once is enough.
+    let (status, _) = ctx.call("POST", "/lead/ask", Some(pick)).await;
+    assert_eq!(status, 409);
+    assert_eq!(works_of(&ctx).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_wrong_folder_is_refused_and_asked_about_and_words_answer_it_too() {
+    let _lock = ENV_LOCK.lock().await;
+    let (ctx, app, site, _) = ctx_with_places().await;
+    let gone = json!({ "kind": "folder", "path": "/no/such/folder" });
+    lead_starts(&ctx, Some(gone));
+    let did = ask_turn(&ctx, json!({ "text": "fix it in /no/such/folder" })).await;
+    assert_eq!(
+        did[2]["text"],
+        "New work: Once — not done: That folder does not exist."
+    );
+    assert_eq!(
+        did[3]["text"],
+        "I could not start “Once” in the existing folder /no/such/folder: That folder does not \
+         exist. Where should it run?"
+    );
+    assert_eq!(did[3]["folder_for"], "fix it in /no/such/folder");
+    assert!(works_of(&ctx).await.is_empty(), "nothing runs");
+
+    // Typed in the conversation: the picker beside it stays a default.
+    lead_starts(&ctx, Some(json!({ "kind": "worktree", "repo": "site" })));
+    let picker = json!({ "kind": "worktree", "repo": app });
+    let did = ask_turn(&ctx, json!({ "text": "in site", "workspace": picker })).await;
+    let prompt = lead_prompt(&ctx);
+    assert!(prompt.contains("<<<\nfix it in /no/such/folder\n>>>"));
+    assert!(prompt.contains("\nin site\n"), "{prompt}");
+    assert!(did.iter().all(|e| e.get("question").is_none()), "{did:?}");
+    assert_eq!(works_of(&ctx).await[0]["workspace"]["repo"], site.as_str());
 }

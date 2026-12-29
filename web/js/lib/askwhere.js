@@ -6,7 +6,7 @@ export const MAX_REPOS = 8;
 
 /**
  * A choice kept between visits.
- * @typedef {{ mode: "auto" } | { mode: "scratch" } | { mode: "worktree", path: string } | { mode: "folder", path: string }} WhereChoice
+ * @typedef {{ mode: "auto" } | { mode: "scratch" } | { mode: "worktree", path: string, base?: string } | { mode: "folder", path: string }} WhereChoice
  */
 
 /** @returns {WhereChoice} */
@@ -14,12 +14,14 @@ export function normalizeChoice(v) {
   if (!v || typeof v !== "object") return { mode: "auto" };
   if (v.mode === "scratch") return { mode: "scratch" };
   if ((v.mode === "worktree" || v.mode === "folder") && typeof v.path === "string" && v.path.trim()) {
-    return { mode: v.mode, path: v.path.trim() };
+    const c = { mode: v.mode, path: v.path.trim() };
+    if (c.mode === "worktree" && typeof v.base === "string" && v.base.trim()) c.base = v.base.trim();
+    return c;
   }
   return { mode: "auto" };
 }
 
-/** The value of a choice in the picker's select. */
+/** The value of a choice in the picker's select. The base branch is not part of it. */
 export function choiceValue(choice) {
   const c = normalizeChoice(choice);
   return c.mode === "worktree" || c.mode === "folder" ? `${c.mode}:${c.path}` : c.mode;
@@ -34,13 +36,14 @@ export function choiceFromValue(value) {
 }
 
 /**
- * The workspace sent with an ask, or null to let the lead decide.
- * @returns {null | { kind: "scratch" } | { kind: "worktree", repo: string, base: null } | { kind: "folder", path: string }}
+ * The workspace sent with an ask, or null to let the lead decide. A null base starts from what
+ * the repository has checked out.
+ * @returns {null | { kind: "scratch" } | { kind: "worktree", repo: string, base: string | null } | { kind: "folder", path: string }}
  */
 export function workspaceFor(choice) {
   const c = normalizeChoice(choice);
   if (c.mode === "scratch") return { kind: "scratch" };
-  if (c.mode === "worktree") return { kind: "worktree", repo: c.path, base: null };
+  if (c.mode === "worktree") return { kind: "worktree", repo: c.path, base: c.base || null };
   if (c.mode === "folder") return { kind: "folder", path: c.path };
   return null;
 }
@@ -59,6 +62,18 @@ export function describeWorkspace(ws) {
   return "Scratch folder";
 }
 
+/** The folder's name in one word, for tight spots: "app", "notes", "scratch". */
+export function placeName(ws) {
+  return baseName(ws?.kind === "worktree" ? ws.repo : ws?.kind === "folder" ? ws.path : "") || "scratch";
+}
+
+/** Where a work runs, with the whole path. */
+export function placeText(ws) {
+  if (ws?.kind === "worktree") return `a new worktree of ${ws.repo}${ws.base ? ` from ${ws.base}` : ""}`;
+  if (ws?.kind === "folder") return String(ws.path || "");
+  return "a new scratch folder";
+}
+
 /**
  * Options for the picker: the lead's default first, then a scratch folder, recent repositories
  * as new worktrees, and the remembered choice if it is not among them.
@@ -72,20 +87,21 @@ export function whereOptions(repos, leadDefault, current) {
     { value: "auto", label: `Lead decides (default: ${describeWorkspace(leadDefault)})` },
     { value: "scratch", label: "Scratch folder" },
   ];
+  const c = normalizeChoice(current);
+  const from = (path) => (c.base && c.path === path ? ` from ${c.base}` : "");
   const seen = new Set();
   for (const r of (repos || []).slice(0, MAX_REPOS)) {
     if (!r || typeof r.path !== "string" || seen.has(r.path)) continue;
     seen.add(r.path);
-    out.push({ value: `worktree:${r.path}`, label: `New worktree · ${r.name || baseName(r.path)}`, group: "Recent repositories" });
+    out.push({ value: `worktree:${r.path}`, label: `New worktree · ${r.name || baseName(r.path)}${from(r.path)}`, group: "Recent repositories" });
   }
-  const c = normalizeChoice(current);
   if (c.mode === "worktree" && !seen.has(c.path)) {
-    out.push({ value: choiceValue(c), label: `New worktree · ${baseName(c.path)}`, group: "Recent repositories" });
+    out.push({ value: choiceValue(c), label: `New worktree · ${baseName(c.path)}${from(c.path)}`, group: "Recent repositories" });
   }
   if (c.mode === "folder") {
     out.push({ value: choiceValue(c), label: `Existing folder · ${baseName(c.path)}`, group: "Recent repositories" });
   }
-  out.push({ value: "other", label: "Other repository or folder…" });
+  out.push({ value: "other", label: "Browse repositories and folders…" });
   return out;
 }
 
@@ -104,8 +120,7 @@ export function whereHint(choice, leadDefault, home) {
   const c = normalizeChoice(choice);
   const scratchAt = home ? `${shortPath(String(home).replace(/\/+$/, ""))}/scratch/` : "the scratch folder";
   const ws = c.mode === "auto" ? leadDefault || { kind: "scratch" } : workspaceFor(c);
-  const lead = c.mode === "auto" ? "Unless you name a place, new works run in " : "New works run in ";
-  if (ws.kind === "worktree") return `${lead}a new worktree of ${ws.repo}`;
-  if (ws.kind === "folder") return `${lead}${ws.path}`;
-  return `${lead}a new folder under ${scratchAt}`;
+  // A default, whoever set it: a folder named in the message goes first.
+  const lead = "Unless you name another folder, new works run in ";
+  return lead + (ws.kind === "worktree" || ws.kind === "folder" ? placeText(ws) : `a new folder under ${scratchAt}`);
 }

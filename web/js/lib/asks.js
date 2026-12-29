@@ -29,7 +29,8 @@ export function readySessions(sessions) {
  * in that order, the longest wait first.
  * @param {{ sessions?: any, works?: any, journal?: any, holding?: Map<string, number> }} store
  * @returns {{ key: string, kind: string, at: number, work?: string, node?: string,
- *   session?: string, entry?: string, title: string, line: string, says: string }[]}
+ *   session?: string, entry?: string, folder?: boolean, title: string, line: string,
+ *   says: string }[]} `folder`: it asks which folder to work in
  */
 export function openAsks({ sessions, works, journal, holding } = {}) {
   const workById = new Map(values(works).map((w) => [w.id, w]));
@@ -75,6 +76,7 @@ export function openAsks({ sessions, works, journal, holding } = {}) {
       node: q.refs?.node || undefined,
       session: q.refs?.session || undefined,
       entry: q.id,
+      folder: Boolean(q.folder_for),
       title: place(q.refs) || "The lead",
       line: q.text || "",
       says: "",

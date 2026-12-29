@@ -85,7 +85,7 @@ export class DyncHome extends DyncElement {
   /** Graphs on their way, before there is a work to show. */
   #paintPlanning() {
     const host = this.querySelector("[data-planning]");
-    const names = store.planning.map((p) => `“${p.title}”`).join(", ");
+    const names = store.planning.map((p) => `“${p.title}”${p.place ? ` in ${p.place}` : ""}`).join(", ");
     const text = names ? `The lead is drawing a graph for ${names}` : "";
     host.hidden = !text;
     if (host.textContent !== text) host.textContent = text;

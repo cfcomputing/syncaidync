@@ -34,7 +34,7 @@ const validators = {
       : null,
   "new-session": (v) => (v && typeof v === "object" ? v : null),
   "new-work": (v) => (v && typeof v === "object" ? v : null),
-  // Where new works from Ask run: { mode: "auto" | "scratch" | "worktree" | "folder", path? }.
+  // Where new works from Ask run: { mode: "auto" | "scratch" | "worktree" | "folder", path?, base? }.
   "ask-where": (v) => (v && typeof v === "object" && typeof v.mode === "string" ? v : null),
   // Width of the conversation in the command center after you resized it, in pixels.
   "home-talk": (v) => (Number.isFinite(v) && v > 0 ? v : null),

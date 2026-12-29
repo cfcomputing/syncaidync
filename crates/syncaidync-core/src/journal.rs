@@ -56,6 +56,10 @@ pub struct Entry {
     /// A question you answered or dismissed, or one that no longer matters.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed: bool,
+    /// Set on a question about which folder to work in: the request it came from. The answer
+    /// carries on with that request, after a reload or a restart too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_for: Option<String>,
 }
 
 /// The lead's ongoing conversation with its agent: each turn continues it, so the lead
@@ -501,6 +505,7 @@ mod tests {
         Entry {
             question: false,
             closed: false,
+            folder_for: None,
             id: id.into(),
             at: 1,
             kind,
@@ -599,6 +604,7 @@ mod tests {
                 turn: None,
                 question: *k == "q",
                 closed: false,
+                folder_for: None,
             })
             .collect();
         close_answered(&mut list);

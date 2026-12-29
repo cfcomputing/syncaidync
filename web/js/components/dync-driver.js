@@ -6,6 +6,7 @@ import {
   addDays,
   dayLabel,
   dayRows,
+  folderQuestions,
   nowView,
   openQuestions,
   promptHistory,
@@ -25,12 +26,16 @@ import {
 } from "../lib/driver.js";
 import { isDraftWork } from "../lib/work.js";
 import { startDraft } from "./dync-work-group.js";
+import { pickWhere } from "./dync-pick-where.js";
+import "./dync-folder-ask.js";
 import { askConfirm } from "../lib/prompt.js";
 import { absoluteTime, relativeTime } from "../lib/time.js";
 import {
   choiceFromValue,
   choiceValue,
   normalizeChoice,
+  placeName,
+  placeText,
   whereHint,
   whereOptions,
   workspaceFor,
@@ -71,7 +76,7 @@ function rowHtml(row, { chips: withChips = true } = {}) {
     return `<div class="dr-row dr-lead"${when}><span class="dr-tag">lead</span><span class="dr-text">${text}</span></div>`;
   }
   if (e.kind === "action" && e.question) {
-    return `<div class="dr-row dr-ask"${row.open ? " data-open" : ""}><span class="dr-tag">${row.open ? "asks ?" : "asked"}</span><span class="dr-text">${text}${chips}</span></div>`;
+    return `<div class="dr-row dr-ask" data-entry="${escapeText(e.id)}"${row.open ? " data-open" : ""}><span class="dr-tag">${row.open ? "asks ?" : "asked"}</span><span class="dr-text">${text}${chips}</span></div>`;
   }
   if (e.kind === "action") {
     const refused = actionRefused(e);
@@ -108,6 +113,7 @@ function taskHtml(task, open) {
   const more = task.entries.length - shown.length;
   const draft = isDraftWork(w);
   const meta = [
+    `in ${placeName(w.workspace)}`,
     draft ? `${nodes.length} steps` : `${frozen}/${nodes.length} steps`,
     WORK_WORDS[w.status] || w.status,
     waiting ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : "",
@@ -116,7 +122,7 @@ function taskHtml(task, open) {
   return `<div class="dr-task" data-status="${escapeText(w.status || "")}"${open ? " data-open" : ""}${waiting || draft ? " data-waiting" : ""}>
     <div class="dr-task-head">
       <button type="button" class="dr-task-toggle" data-task-toggle="${escapeText(w.id)}" aria-expanded="${open ? "true" : "false"}"
-        title="${open ? "Fold" : "Unfold"} this task">
+        title="${open ? "Fold" : "Unfold"} this task. It runs in ${escapeText(placeText(w.workspace))}">
         <span class="dr-task-caret" aria-hidden="true">▸</span>
         <span class="dr-task-dot" aria-hidden="true"></span>
         <span class="dr-task-title">${escapeText(w.title || "Work")}</span>
@@ -178,18 +184,12 @@ export class DyncDriver extends DyncElement {
             <a href="#/journal" class="ghost sm driver-link" data-go>Journal</a>
           </span>
         </header>
-        <div class="driver-log" data-log role="log" aria-label="Conversation with the lead" tabindex="0"></div>
+        <div class="driver-log" data-log role="log" aria-label="Conversation with the lead" tabindex="0">
+          <div data-rows></div>
+          <div data-folder-asks></div>
+        </div>
         <div class="driver-history" data-history hidden aria-label="History"></div>
         <form class="driver-prompt" data-form>
-          <div class="driver-other" data-where-other hidden>
-            <select name="where_kind" aria-label="Kind of workspace">
-              <option value="worktree">New worktree</option>
-              <option value="folder">Existing folder</option>
-            </select>
-            <input name="where_path" autocomplete="off" spellcheck="false" placeholder="~/code/app"
-              aria-label="Repository or folder path" />
-            <button type="button" class="ghost sm" data-where-use>Use</button>
-          </div>
           <p class="driver-error" data-error role="alert" hidden></p>
           <label class="driver-line">
             <span class="driver-caret" aria-hidden="true">›</span>
@@ -203,7 +203,7 @@ export class DyncDriver extends DyncElement {
             <button type="submit" class="sm driver-send" data-send disabled title="Send (Enter)">Send</button>
           </label>
           <div class="driver-status">
-            <label class="driver-where" title="Where new works from this message run">
+            <label class="driver-where" title="Where new works run unless you name another folder">
               <span>where</span>
               <select name="where" data-where></select>
             </label>
@@ -226,27 +226,12 @@ export class DyncDriver extends DyncElement {
     this.on(text, "keydown", (ev) => this.#onKey(ev));
     this.on(form.elements.where, "change", () => {
       const value = form.elements.where.value;
-      if (value === "other") return void this.#showOther(true);
+      if (value === "other") return void this.#browseWhere();
       this.#setWhere(choiceFromValue(value));
-    });
-    this.on(form.elements.where_path, "keydown", (ev) => {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        if (this.#useOther()) text.focus();
-      }
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        this.#showOther(false);
-        text.focus();
-      }
     });
     this.on(this, "click", (ev) => {
       if (ev.target.closest("[data-go]")) {
         this.dispatchEvent(new CustomEvent("driver-go", { bubbles: true }));
-        return;
-      }
-      if (ev.target.closest("[data-where-use]")) {
-        if (this.#useOther()) text.focus();
         return;
       }
       if (ev.target.closest("[data-follow]")) return void this.#toggleFollow();
@@ -412,11 +397,6 @@ export class DyncDriver extends DyncElement {
     this.#notice = "";
     const button = form.querySelector("[data-send]");
     const error = this.querySelector("[data-error]");
-    if (!this.querySelector("[data-where-other]").hidden && !this.#useOther()) {
-      error.textContent = "Type a path for the work, or pick another place.";
-      error.hidden = false;
-      return;
-    }
     button.disabled = true;
     error.hidden = true;
     try {
@@ -526,45 +506,25 @@ export class DyncDriver extends DyncElement {
       ),
       ...loose.slice(2).map(option),
     ].join("");
-    const other = this.querySelector("[data-where-other]");
-    select.value = other.hidden ? choiceValue(this.#where) : "other";
+    select.value = choiceValue(this.#where);
     const hint = this.querySelector("[data-where-hint]");
-    hint.textContent = other.hidden
-      ? whereHint(this.#where, leadDefault, store.meta?.home || "")
-      : "Type the path of a repository or folder, then Use.";
+    hint.textContent = whereHint(this.#where, leadDefault, store.meta?.home || "");
     hint.title = hint.textContent;
   }
 
   #setWhere(choice) {
     this.#where = normalizeChoice(choice);
     prefs.set("ask-where", this.#where);
-    this.#showOther(false);
-  }
-
-  #showOther(on) {
-    const other = this.querySelector("[data-where-other]");
-    other.hidden = !on;
     this.#fillWhere();
-    if (!on) return;
-    const form = this.querySelector("[data-form]");
-    const w = this.#where;
-    if (w.mode === "worktree" || w.mode === "folder") {
-      form.elements.where_kind.value = w.mode;
-      form.elements.where_path.value = w.path;
-    }
-    form.elements.where_path.focus();
   }
 
-  /** Take the typed path. Returns false when there is none. */
-  #useOther() {
-    const form = this.querySelector("[data-form]");
-    const path = form.elements.where_path.value.trim();
-    if (!path) {
-      form.elements.where_path.focus();
-      return false;
-    }
-    this.#setWhere({ mode: form.elements.where_kind.value, path });
-    return true;
+  /** Browse for a repository or a folder. Cancelling keeps the choice as it was. */
+  async #browseWhere() {
+    const repos = this.#reposLoaded ? Promise.resolve(this.#repos) : this.#loadRepos().then(() => this.#repos);
+    const choice = await pickWhere({ choice: this.#where, repos });
+    if (choice) this.#setWhere(choice);
+    else this.#fillWhere();
+    this.querySelector("textarea")?.focus();
   }
 
   async #toggleFollow() {
@@ -706,7 +666,8 @@ export class DyncDriver extends DyncElement {
       finished ? `${finished} finished ${finished === 1 ? "work" : "works"}` : "",
     ].filter(Boolean);
     this.#paintHistory();
-    log.innerHTML = [
+    // Apart from the rows, so what you are picking survives a repaint.
+    this.querySelector("[data-rows]").innerHTML = [
       past.length
         ? `<p class="dr-earlier"><button type="button" class="dr-earlier-btn" data-view="history">${escapeText(past.join(" and "))} in History</button></p>`
         : "",
@@ -719,8 +680,33 @@ export class DyncDriver extends DyncElement {
         : "",
       store.leadThinking ? `<div class="dr-row dr-lead dr-pending"><span class="dr-tag">lead</span><span class="dr-text"><span class="dr-cursor" aria-hidden="true"></span><span class="visually-hidden">thinking</span></span></div>` : "",
     ].join("");
+    const asked = this.#paintFolderAsks(entries);
     if (stick) this.#toBottom();
     else log.scrollTop = keepTop;
+    // The question first, when it and its picker do not both fit.
+    const row = asked && stick ? this.querySelector(`[data-rows] [data-entry="${CSS.escape(asked)}"]`) : null;
+    if (row) log.scrollTop += Math.min(0, row.getBoundingClientRect().top - log.getBoundingClientRect().top);
+  }
+
+  /** A folder picker for each open question about where to work. Returns the id of a new one. */
+  #paintFolderAsks(entries) {
+    const host = this.querySelector("[data-folder-asks]");
+    const open = new Set(folderQuestions(entries).map((e) => e.id));
+    let added = "";
+    for (const el of [...host.children]) {
+      const id = el.getAttribute("entry");
+      if (open.delete(id)) continue;
+      const focused = el.contains(document.activeElement);
+      el.remove();
+      if (focused) this.querySelector("textarea").focus();
+    }
+    for (const id of open) {
+      const el = document.createElement("dync-folder-ask");
+      el.setAttribute("entry", id);
+      host.appendChild(el);
+      added = id;
+    }
+    return added;
   }
 }
 

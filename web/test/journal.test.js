@@ -7,6 +7,7 @@ import {
   entryKindLabel,
   journalView,
   latestTurn,
+  folderQuestions,
   openQuestions,
   promptHistory,
 } from "../js/lib/journal.js";
@@ -95,6 +96,17 @@ test("questions stay open until each is closed", () => {
   entries[2].closed = true;
   entries.push(e("q3", 5, "action", { turn: "t2", question: true }));
   assert.deepEqual(openQuestions(entries).map((x) => x.id), ["q3"]);
+});
+
+test("open questions about the folder are the ones that carry a request", () => {
+  const q = (id, at, more) => ({ id, at, kind: "action", text: "?", question: true, ...more });
+  const entries = [
+    q("words", 1),
+    q("later", 3, { folder_for: "fix it" }),
+    q("first", 2, { folder_for: "add a page" }),
+    q("done", 4, { folder_for: "ship it", closed: true }),
+  ];
+  assert.deepEqual(folderQuestions(entries).map((e) => e.id), ["first", "later"]);
 });
 
 test("the latest turn gathers its message, reply and actions", () => {

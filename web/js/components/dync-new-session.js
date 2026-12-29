@@ -3,6 +3,7 @@ import { api, ApiError } from "../lib/api.js";
 import { store } from "../lib/store.js";
 import * as prefs from "../lib/prefs.js";
 import { openDialog, setBusy } from "../lib/dialog.js";
+import "./dync-folder-picker.js";
 import "./dync-goal-setup.js";
 
 const DEFAULTS = {
@@ -23,14 +24,8 @@ const CUSTOM_MODEL = "__custom__";
 
 export class DyncNewSession extends DyncElement {
   #dialog = null;
-  #repos = [];
   #branchTouched = false;
   #movedForGoal = false;
-  #comboIndex = -1;
-  #folderParent = null;
-  /** The repository whose branches the base-branch list holds. */
-  #branchesFor = "";
-  #folderLoad = 0;
 
   mount() {
     this.render(
@@ -65,35 +60,9 @@ export class DyncNewSession extends DyncElement {
             </div>
           </fieldset>
 
-          <div data-worktree-fields hidden>
-            <label class="combo">
-              <span>Repository</span>
-              <input name="repo" autocomplete="off" spellcheck="false" placeholder="Filter or paste a path" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dync-repo-list" />
-              <ul id="dync-repo-list" class="combo-list" role="listbox" hidden></ul>
-            </label>
-          </div>
-
-          <div data-folder-fields hidden class="folder-fields">
-            <label>
-              <span data-folder-label>Folder</span>
-              <div class="folder-path-row">
-                <button type="button" class="ghost sm" data-folder-up title="Up one level" aria-label="Up one level">↑</button>
-                <input name="folder" placeholder="Pick below or type a path" autocomplete="off" spellcheck="false" />
-                <button type="button" class="ghost sm" data-folder-go>Go</button>
-              </div>
-            </label>
-            <div class="folder-picker" data-folder-picker>
-              <div class="folder-picker-list" role="listbox" aria-label="Folders" data-folder-list></div>
-              <p class="muted sm" data-folder-status></p>
-            </div>
-          </div>
+          <dync-folder-picker action="Start" repo-note="Start makes a new worktree of it." hidden></dync-folder-picker>
 
           <div data-worktree-fields hidden>
-            <label>
-              <span>Base branch</span>
-              <input name="base" list="dync-base-branches" autocomplete="off" />
-              <datalist id="dync-base-branches"></datalist>
-            </label>
             <label>
               <span>Branch</span>
               <input name="branch" autocomplete="off" spellcheck="false" />
@@ -143,38 +112,9 @@ export class DyncNewSession extends DyncElement {
       const agentBtn = ev.target.closest("[data-agent]");
       if (agentBtn && !agentBtn.disabled) {
         this.#setAgent(agentBtn.getAttribute("data-agent"));
-        return;
-      }
-      const opt = ev.target.closest("[data-repo-path]");
-      if (opt) {
-        this.#pickRepo(opt.getAttribute("data-repo-path"));
-        return;
-      }
-      if (ev.target.closest("[data-folder-up]")) {
-        this.#folderUp();
-        return;
-      }
-      if (ev.target.closest("[data-folder-go]")) {
-        this.#browseFolder(form.folder.value.trim());
-        return;
-      }
-      const folder = ev.target.closest("[data-folder-path]");
-      if (folder) {
-        this.#enterFolder(folder.getAttribute("data-folder-path"));
       }
     });
 
-    this.on(form.repo, "input", () => this.#filterRepos());
-    this.on(form.repo, "keydown", (ev) => this.#repoKey(ev));
-    this.on(form.repo, "blur", () => {
-      setTimeout(() => this.#hideRepoList(), 150);
-    });
-    this.on(form.folder, "keydown", (ev) => {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        this.#browseFolder(form.folder.value.trim());
-      }
-    });
     this.on(form.branch, "input", () => {
       this.#branchTouched = true;
     });
@@ -214,10 +154,11 @@ export class DyncNewSession extends DyncElement {
         this.#paintAgents();
         this.#setAgent(agent);
       }
-      this.#repos = data?.repos || [];
-      this.#filterRepos();
+      const picker = this.querySelector("dync-folder-picker");
+      picker.repos = data?.repos;
+      picker.showRepos();
     } catch {
-      this.#repos = [];
+      /* the dialog works without them */
     }
   }
 
@@ -228,10 +169,7 @@ export class DyncNewSession extends DyncElement {
   #hydrate() {
     const s = this.#saved();
     const form = this.querySelector("[data-form]");
-    this.#branchesFor = "";
-    form.folder.value = s.folder || "";
-    form.repo.value = s.repo || "";
-    form.base.value = s.base || "";
+    this.querySelector("dync-folder-picker").fill({ repo: s.repo, folder: s.folder, base: s.base });
     form.branch.value = s.branch || "";
     form.title.value = s.title || "";
     form.prompt.value = s.prompt || "";
@@ -243,9 +181,6 @@ export class DyncNewSession extends DyncElement {
     this.#setKind(kind);
     this.#setAgent(s.agent || "shell");
     this.#setError("");
-    if (kind === "worktree" && s.repo) {
-      this.#loadBranches(s.repo, { keepBase: !!s.base });
-    }
   }
 
   #modelPrefs() {
@@ -385,20 +320,12 @@ export class DyncNewSession extends DyncElement {
     for (const btn of this.querySelectorAll("[data-kind]")) {
       btn.classList.toggle("on", btn.getAttribute("data-kind") === kind);
     }
-    const folderFields = this.querySelector("[data-folder-fields]");
-    if (folderFields) folderFields.hidden = kind !== "folder" && kind !== "worktree";
     for (const el of this.querySelectorAll("[data-worktree-fields]")) {
       el.hidden = kind !== "worktree";
     }
-    const label = this.querySelector("[data-folder-label]");
-    if (label) label.textContent = kind === "worktree" ? "Browse for a repository" : "Folder";
-    const form = this.querySelector("[data-form]");
-    if (kind === "folder") {
-      this.#browseFolder(form?.folder?.value?.trim() || "");
-    } else if (kind === "worktree") {
-      // The picker follows the repository, so browsing starts where the last one lives.
-      this.#browseFolder(form?.repo?.value?.trim() || form?.folder?.value?.trim() || "");
-    }
+    const picker = this.querySelector("dync-folder-picker");
+    picker.hidden = kind === "scratch";
+    if (kind !== "scratch") picker.setKind(kind);
   }
 
   #setAgent(id) {
@@ -421,188 +348,6 @@ export class DyncNewSession extends DyncElement {
     if (!el) return;
     el.hidden = !msg;
     el.textContent = msg || "";
-  }
-
-  #filterRepos() {
-    const form = this.querySelector("[data-form]");
-    const q = (form.repo.value || "").trim().toLowerCase();
-    const list = this.querySelector("#dync-repo-list");
-    const matches = this.#repos
-      .filter((r) => !q || r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q))
-      .slice(0, 40);
-    list.innerHTML = "";
-    this.#comboIndex = -1;
-    if (!matches.length || this.#selectedKind() !== "worktree") {
-      this.#hideRepoList();
-      return;
-    }
-    for (const r of matches) {
-      const li = document.createElement("li");
-      li.role = "option";
-      li.dataset.repoPath = r.path;
-      li.innerHTML = `<strong></strong><span></span>`;
-      li.querySelector("strong").textContent = r.name;
-      li.querySelector("span").textContent = r.path;
-      list.appendChild(li);
-    }
-    list.hidden = false;
-    form.repo.setAttribute("aria-expanded", "true");
-  }
-
-  #hideRepoList() {
-    const list = this.querySelector("#dync-repo-list");
-    const form = this.querySelector("[data-form]");
-    if (list) list.hidden = true;
-    form?.repo?.setAttribute("aria-expanded", "false");
-    this.#comboIndex = -1;
-  }
-
-  #repoKey(ev) {
-    const list = this.querySelector("#dync-repo-list");
-    if (list.hidden) return;
-    const items = [...list.querySelectorAll("[data-repo-path]")];
-    if (ev.key === "ArrowDown") {
-      ev.preventDefault();
-      this.#comboIndex = Math.min(this.#comboIndex + 1, items.length - 1);
-      this.#highlight(items);
-    } else if (ev.key === "ArrowUp") {
-      ev.preventDefault();
-      this.#comboIndex = Math.max(this.#comboIndex - 1, 0);
-      this.#highlight(items);
-    } else if (ev.key === "Enter" && this.#comboIndex >= 0 && items[this.#comboIndex]) {
-      ev.preventDefault();
-      this.#pickRepo(items[this.#comboIndex].getAttribute("data-repo-path"));
-    } else if (ev.key === "Escape") {
-      this.#hideRepoList();
-    }
-  }
-
-  #highlight(items) {
-    items.forEach((el, i) => el.classList.toggle("on", i === this.#comboIndex));
-    items[this.#comboIndex]?.scrollIntoView({ block: "nearest" });
-  }
-
-  async #pickRepo(path) {
-    const form = this.querySelector("[data-form]");
-    form.repo.value = path;
-    this.#hideRepoList();
-    await this.#browseFolder(path);
-  }
-
-  async #browseFolder(path) {
-    const list = this.querySelector("[data-folder-list]");
-    const status = this.querySelector("[data-folder-status]");
-    const up = this.querySelector("[data-folder-up]");
-    const form = this.querySelector("[data-form]");
-    if (!list) return;
-    const seq = ++this.#folderLoad;
-    list.innerHTML = "";
-    if (status) status.textContent = "Loading…";
-    try {
-      const q = path ? `?path=${encodeURIComponent(path)}` : "";
-      const data = await api.get(`/folders${q}`);
-      if (seq !== this.#folderLoad) return;
-      this.#folderParent = data.parent ?? null;
-      if (data.path) form.folder.value = data.path;
-      list.innerHTML = "";
-      for (const entry of data.entries || []) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "folder-row";
-        btn.role = "option";
-        btn.dataset.folderPath = entry.path;
-        btn.innerHTML = `<span class="folder-twist" aria-hidden="true">▸</span><span class="folder-name"></span>`;
-        btn.querySelector(".folder-name").textContent = entry.name;
-        list.appendChild(btn);
-      }
-      if (this.#selectedKind() === "worktree") {
-        await this.#useBrowsedRepo(data.path || "", seq, status);
-      } else if (status) {
-        if (!(data.entries || []).length) {
-          status.textContent = data.path
-            ? "No subfolders here. Start uses this folder."
-            : "No folder roots found.";
-        } else if (data.truncated) {
-          status.textContent = "Showing the first 400 folders.";
-        } else if (!data.path) {
-          status.textContent = "Pick a root, then browse. Start uses the path above.";
-        } else {
-          status.textContent = "Click a folder to open it. Start uses the path above.";
-        }
-      }
-      if (up) {
-        // Enabled when inside a path, or when a saved typed path can return to roots.
-        up.disabled = !data.path && this.#folderParent == null;
-      }
-    } catch (err) {
-      if (seq !== this.#folderLoad) return;
-      list.innerHTML = "";
-      this.#folderParent = null;
-      if (up) up.disabled = false;
-      if (status) {
-        const msg =
-          err instanceof ApiError ? err.message : "Could not list folders.";
-        status.textContent = `${msg} You can still Start with the typed path, or go up to browse.`;
-      }
-    }
-  }
-
-  /** In New worktree, a browsed folder that is a git repository becomes the repository. */
-  async #useBrowsedRepo(path, seq, status) {
-    const form = this.querySelector("[data-form]");
-    // A different repository gets its own default base; the first load keeps the saved one.
-    const keepBase = !this.#branchesFor || this.#branchesFor === path;
-    const isRepo = path ? await this.#loadBranches(path, { keepBase }) : false;
-    if (seq !== this.#folderLoad || !status) return;
-    if (isRepo) {
-      form.repo.value = path;
-      status.textContent = "Git repository. Start makes a new worktree of it.";
-    } else {
-      status.textContent = path
-        ? "Not a git repository. Open the folder that holds one."
-        : "Pick a root, then open a git repository.";
-    }
-  }
-
-  #enterFolder(path) {
-    const form = this.querySelector("[data-form]");
-    if (form) form.folder.value = path;
-    this.#browseFolder(path);
-  }
-
-  #folderUp() {
-    const form = this.querySelector("[data-form]");
-    if (this.#folderParent) {
-      form.folder.value = this.#folderParent;
-      this.#browseFolder(this.#folderParent);
-      return;
-    }
-    form.folder.value = "";
-    this.#browseFolder("");
-  }
-
-  /** @returns {Promise<boolean>} whether `path` is a git repository */
-  async #loadBranches(path, { keepBase }) {
-    const form = this.querySelector("[data-form]");
-    const dl = this.querySelector("#dync-base-branches");
-    try {
-      const data = await api.get(`/repos/branches?path=${encodeURIComponent(path)}`);
-      if (keepBase && this.#branchesFor === path) return true;
-      this.#branchesFor = path;
-      dl.innerHTML = "";
-      for (const name of data.branches || []) {
-        const opt = document.createElement("option");
-        opt.value = name;
-        dl.appendChild(opt);
-      }
-      if (!keepBase || !form.base.value) {
-        form.base.value = data.default || data.current || "main";
-      }
-      return true;
-    } catch {
-      /* typed path may still work at create time */
-      return false;
-    }
   }
 
   /**
@@ -629,15 +374,10 @@ export class DyncNewSession extends DyncElement {
       this.#syncGoalNote();
       return;
     }
-    form.repo.value = folder;
-    const dl = this.querySelector("#dync-base-branches");
-    dl.innerHTML = "";
-    for (const name of data.branches || []) {
-      const opt = document.createElement("option");
-      opt.value = name;
-      dl.appendChild(opt);
-    }
-    form.base.value = data.current || data.default || "main";
+    this.querySelector("dync-folder-picker").setRepo(folder, {
+      branches: data.branches,
+      base: data.current || data.default || "main",
+    });
     if (!this.#branchTouched || !form.branch.value.trim()) {
       form.branch.value = suggestBranch(form.title.value || goal.goalText || "goal");
     }

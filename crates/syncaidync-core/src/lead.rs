@@ -89,7 +89,12 @@ pub enum LeadAction {
     /// Make a plain session a one-node work, so nodes can be added around it.
     Adopt { session: String },
     /// Ask the person instead of guessing.
-    AskUser { question: String },
+    AskUser {
+        question: String,
+        /// It asks which folder to work in: the person answers with the folder picker.
+        #[serde(default)]
+        folder: bool,
+    },
     /// Write a note to the journal.
     Note {
         text: String,
@@ -165,6 +170,9 @@ pub struct WorkBrief {
     pub title: String,
     pub status: WorkStatus,
     pub merged: bool,
+    /// Where its nodes run, in plain words.
+    #[serde(default)]
+    pub runs_in: String,
     pub nodes: Vec<NodeBrief>,
 }
 
@@ -253,19 +261,89 @@ fn kind_word(kind: EntryKind) -> &'static str {
     }
 }
 
-/// Where new works go in one turn: the lead's default, and what the person picked in Ask, if
-/// anything. A pick wins over the default and over any workspace the lead names.
+/// Where new works go in one turn. The lead's default and what the picker beside the message
+/// shows are both defaults: a folder the lead names from the message or the journal goes first.
+/// Only the folder the person picked to answer the lead's own question is settled.
 #[derive(Debug, Clone, Copy)]
 pub struct TurnWorkspace<'a> {
     pub default: &'a WorkWorkspace,
-    pub chosen: Option<&'a WorkWorkspace>,
+    /// The picker's folder, sent with the message.
+    pub picked: Option<&'a WorkWorkspace>,
+    /// The answer to a question about which folder to work in.
+    pub answered: Option<&'a WorkWorkspace>,
 }
 
 impl TurnWorkspace<'_> {
     /// The workspace a `start_work` runs in.
     pub fn resolve(&self, asked: Option<&WorkWorkspace>) -> WorkWorkspace {
-        self.chosen.or(asked).unwrap_or(self.default).clone()
+        self.answered
+            .or(asked)
+            .or(self.picked)
+            .unwrap_or(self.default)
+            .clone()
     }
+}
+
+/// True when a turn asks which folder to work in. What it starts without naming a folder then
+/// waits for the answer.
+pub fn asks_folder(actions: &[LeadAction]) -> bool {
+    actions
+        .iter()
+        .any(|a| matches!(a, LeadAction::AskUser { folder: true, .. }))
+}
+
+/// The repository a bare name means, such as "site" from "the site repo", among the paths of
+/// the repositories found on this machine. None when `named` is a path already.
+pub fn repo_by_name(named: &str, repos: &[String]) -> Option<Result<String, String>> {
+    let name = named.trim();
+    if name.is_empty() || name.contains('/') || name.starts_with('~') {
+        return None;
+    }
+    let last = |p: &str| p.rsplit('/').next().unwrap_or(p).to_lowercase();
+    let found: Vec<&String> = repos
+        .iter()
+        .filter(|p| last(p) == name.to_lowercase())
+        .collect();
+    Some(match found.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err(format!("No repository named “{name}” was found.")),
+        many => Err(format!("{} repositories are named “{name}”.", many.len())),
+    })
+}
+
+/// The input for a turn that answers a question about which folder to work in. It carries the
+/// request the question came from, so the person never has to repeat it.
+pub fn folder_answer_input(
+    request: &str,
+    question: &str,
+    answer: &str,
+    picked: Option<&WorkWorkspace>,
+) -> String {
+    let said = match picked {
+        Some(ws) => format!(
+            "I picked where it runs: {}. Carry on with the request now. Do not ask for the \
+             folder again, and leave workspace out.",
+            describe_workspace(ws)
+        ),
+        None => format!(
+            "My message after your question:\n{}\nWhen it says where to work, carry on with \
+             the request there. When it is about something else, answer that, and ask \
+             for the folder again if the request still stands.",
+            answer.trim()
+        ),
+    };
+    format!(
+        "You asked me “{}” about this request:\n<<<\n{}\n>>>\n{said}\n\
+         Anything you already started for it is in STATE; do not start that again.",
+        question.trim(),
+        request.trim(),
+    )
+}
+
+/// The question that follows a new work whose folder cannot be used.
+pub fn folder_problem_question(title: &str, place: &str, why: &str) -> String {
+    let title: String = title.trim().chars().take(120).collect();
+    format!("I could not start “{title}” in {place}: {why} Where should it run?")
 }
 
 /// A workspace in plain words, for the lead's prompt and the journal.
@@ -394,6 +472,15 @@ pub fn build_turn_prompt(
          - Retry only failed nodes, and at most 2 times by yourself: when retried is 2, or the \
          same thing failed the same way, change something or ask the person. Ask the person (ask_user) instead of guessing when the \
          message is unclear or a decision is theirs.\n\
+         - Where a new work runs: the folder the message names; else the one the journal gives \
+         for this task or project; else leave workspace out, and it runs where WORKSPACE says. \
+         The person's folder picker is only a default, so a named folder always goes first. A \
+         folder named for some other task does not count. When you cannot tell which folder is \
+         meant, or the task is clearly about a project other than the one in WORKSPACE and \
+         nothing says where that is, start nothing for it: use ask_user with \"folder\":true, \
+         which shows the person a folder picker. Never guess a path.\n\
+         - A node runs where its work runs (runs_in in STATE). For another folder start a new \
+         work. In your reply, say which folder each new work runs in.\n\
          - Write a note when you learn something worth keeping: preferences, decisions, \
          constraints. Pin it only if it should apply to every future turn.\n\
          - Use accept only for a node whose gate is cleanup, when what it changed fits its goal \
@@ -413,7 +500,8 @@ pub fn build_turn_prompt(
          Reply with one JSON object and nothing else:\n\
          {\"reply\":\"what you tell the person, short and plain\",\"actions\":[...]}\n\
          Action shapes:\n\
-         {\"type\":\"start_work\",\"prompt\":\"…\",\"title\":\"…\",\"workspace\":{\"kind\":\"scratch\"}}\n\
+         {\"type\":\"start_work\",\"prompt\":\"…\",\"title\":\"…\"} plus workspace only when the \
+         message or the journal names the folder\n\
          {\"type\":\"add_node\",\"work\":\"<work id>\",\"title\":\"…\",\"kind\":\"fix|audit|docs|review|other\",\
          \"goal\":\"…\",\"done_when\":[\"…\"],\"depends_on\":[\"<node id>\"],\"agent\":\"claude|codex|pi|cursor\"}\n\
          {\"type\":\"edit_node\",\"work\":\"<work id>\",\"node\":\"<node id>\"} plus only what \
@@ -427,13 +515,15 @@ pub fn build_turn_prompt(
          {\"type\":\"more\",\"session\":\"<session id>\",\"text\":\"…\"}\n\
          {\"type\":\"retry\",\"work\":\"<work id>\",\"node\":\"<node id>\"}\n\
          {\"type\":\"adopt\",\"session\":\"<session id>\"}\n\
-         {\"type\":\"ask_user\",\"question\":\"…\"}\n\
+         {\"type\":\"ask_user\",\"question\":\"…\",\"folder\":false}\n\
          {\"type\":\"note\",\"text\":\"…\",\"pinned\":false}\n\
          workspace is one of {\"kind\":\"worktree\",\"repo\":\"~/code/app\",\"base\":\"main\"} \
-         (a new git worktree; best for code changes in a repository), \
-         {\"kind\":\"folder\",\"path\":\"~/code/app\"} (work in place) or {\"kind\":\"scratch\"}. \
-         Use a path only when the person or the journal names it; omit workspace to use the \
-         default. Use only ids that appear in STATE.\n\n",
+         (a new git worktree; use it for code changes in a repository, also when the person only \
+         says “in ~/code/app”), {\"kind\":\"folder\",\"path\":\"~/code/app\"} (work in \
+         place: when the person asks for that, or the folder is not a repository) or {\"kind\":\"scratch\"}. \
+         Write a path as the person or the journal gives it. When they only name a repository \
+         (“the site repo”), put that bare name in place of the path and SyncAiDync looks it up. \
+         Use only ids that appear in STATE.\n\n",
     );
     push_workspace(&mut s, workspace);
     s.push_str("JOURNAL (oldest first; [pinned] entries always apply):\n");
@@ -497,27 +587,31 @@ pub fn entries_since<'a>(
 
 fn push_workspace(s: &mut String, workspace: TurnWorkspace<'_>) {
     s.push_str("WORKSPACE:\n");
-    match workspace.chosen {
-        Some(ws) => s.push_str(&format!(
-            "The person chose where new works run this turn: {}. Every start_work runs there; \
+    if let Some(ws) = workspace.answered {
+        s.push_str(&format!(
+            "The person answered where to work: {}. Every start_work this turn runs there; \
              leave workspace out.\n\n",
             describe_workspace(ws)
-        )),
-        None => {
-            s.push_str(&format!(
-                "When you leave workspace out, a new work runs in {}.\n",
-                describe_workspace(workspace.default)
-            ));
-            if matches!(workspace.default, WorkWorkspace::Scratch) {
-                s.push_str(
-                    "A scratch folder starts empty. When the task is about code in an existing \
-                     repository and neither the message nor the journal says which one, use \
-                     ask_user to ask which repository instead of starting the work.\n",
-                );
-            }
-            s.push('\n');
-        }
+        ));
+        return;
     }
+    let (who, ws) = match workspace.picked {
+        Some(ws) => ("The person's folder picker is set to this", ws),
+        None => ("This is the default from Settings", workspace.default),
+    };
+    s.push_str(&format!(
+        "When you leave workspace out, a new work runs in {}. {who}; a folder the message or \
+         the journal names for the task goes first.\n",
+        describe_workspace(ws)
+    ));
+    if workspace.picked.is_none() && matches!(ws, WorkWorkspace::Scratch) {
+        s.push_str(
+            "A scratch folder starts empty. When the task is about code in an existing \
+             repository and neither the message nor the journal says which one, use ask_user \
+             with \"folder\":true to ask which repository instead of starting the work.\n",
+        );
+    }
+    s.push('\n');
 }
 
 fn push_entries(s: &mut String, entries: &[&Entry]) {
@@ -745,7 +839,7 @@ pub fn validate_action(
             }
             Ok(())
         }
-        LeadAction::AskUser { question } => nonempty("The question", question, MAX_REPLY),
+        LeadAction::AskUser { question, .. } => nonempty("The question", question, MAX_REPLY),
         LeadAction::Note { text, .. } => nonempty("The note", text, crate::journal::MAX_ENTRY_TEXT),
     }
 }
@@ -846,7 +940,7 @@ pub fn action_summary(action: &LeadAction, outcome: Result<&str, &str>) -> Strin
         ),
         LeadAction::Retry { node, .. } => format!("Retry node {node}"),
         LeadAction::Adopt { .. } => "Make a session a work".to_string(),
-        LeadAction::AskUser { question } => question.trim().to_string(),
+        LeadAction::AskUser { question, .. } => question.trim().to_string(),
         LeadAction::Note { text, .. } => format!("Noted: {text}"),
     };
     match outcome {
@@ -1051,6 +1145,7 @@ mod tests {
                 title: "Export".into(),
                 status: WorkStatus::Running,
                 merged: false,
+                runs_in: "a new scratch folder".into(),
                 nodes: vec![
                     NodeBrief {
                         id: "n1".into(),
@@ -1132,6 +1227,7 @@ mod tests {
         Entry {
             question: false,
             closed: false,
+            folder_for: None,
             id: id.into(),
             at: 1,
             kind: EntryKind::Note,
@@ -1214,7 +1310,8 @@ mod tests {
         let scratch = WorkWorkspace::Scratch;
         let auto = TurnWorkspace {
             default: &scratch,
-            chosen: None,
+            picked: None,
+            answered: None,
         };
         let p = build_turn_prompt(&[&e], &state(), "  add tests  ", auto, &Refs::default());
         assert!(p.contains("note [pinned]: Prefer worktrees"));
@@ -1233,20 +1330,29 @@ mod tests {
         };
         let auto = |default| TurnWorkspace {
             default,
-            chosen: None,
+            picked: None,
+            answered: None,
         };
         let p = build_turn_prompt(&[], &state(), "fix it", auto(&scratch), &Refs::default());
         assert!(p.contains("runs in a new scratch folder"));
-        assert!(p.contains("ask_user to ask which repository"));
+        assert!(p.contains("\"folder\":true to ask which repository"));
         let p = build_turn_prompt(&[], &state(), "fix it", auto(&repo), &Refs::default());
         assert!(p.contains("runs in a new worktree of ~/code/app from main"));
         assert!(!p.contains("ask which repository"));
         let picked = TurnWorkspace {
-            default: &scratch,
-            chosen: Some(&repo),
+            picked: Some(&repo),
+            ..auto(&scratch)
         };
         let p = build_turn_prompt(&[], &state(), "fix it", picked, &Refs::default());
-        assert!(p.contains("The person chose where new works run this turn: a new worktree"));
+        assert!(p.contains("a new work runs in a new worktree of ~/code/app from main. The person's folder picker is set to this; a folder the message or the journal names"));
+        assert!(!p.contains("ask which repository"));
+        assert!(p.contains("\"runs_in\":\"a new scratch folder\""));
+        let answered = TurnWorkspace {
+            answered: Some(&repo),
+            ..auto(&scratch)
+        };
+        let p = build_next_turn_prompt(&[], &state(), "fix it", answered, &Refs::default());
+        assert!(p.contains("The person answered where to work: a new worktree of ~/code/app"));
         assert!(!p.contains("ask which repository"));
     }
 
@@ -1278,7 +1384,8 @@ mod tests {
         let ws = WorkWorkspace::Scratch;
         let auto = TurnWorkspace {
             default: &ws,
-            chosen: None,
+            picked: None,
+            answered: None,
         };
         let new = entries_since(&journal, 10, "t2", 10_000);
         let p = build_next_turn_prompt(&new, &state(), " and docs ", auto, &Refs::default());
@@ -1344,7 +1451,8 @@ mod tests {
         let ws = WorkWorkspace::Scratch;
         let auto = TurnWorkspace {
             default: &ws,
-            chosen: None,
+            picked: None,
+            answered: None,
         };
         let none = build_turn_prompt(&[], &state(), "fix it", auto, &Refs::default());
         assert!(!none.contains("ABOUT:"));
@@ -1378,7 +1486,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_workspace_wins_over_the_lead_and_the_default() {
+    fn a_named_folder_goes_before_the_picker_and_an_answer_before_both() {
         let scratch = WorkWorkspace::Scratch;
         let folder = WorkWorkspace::Folder {
             path: "~/notes".into(),
@@ -1389,17 +1497,55 @@ mod tests {
         };
         let auto = TurnWorkspace {
             default: &scratch,
-            chosen: None,
+            picked: None,
+            answered: None,
         };
         assert_eq!(auto.resolve(None), scratch);
         assert_eq!(auto.resolve(Some(&folder)), folder);
         let picked = TurnWorkspace {
-            default: &scratch,
-            chosen: Some(&repo),
+            picked: Some(&repo),
+            ..auto
         };
-        assert_eq!(picked.resolve(Some(&folder)), repo);
+        assert_eq!(picked.resolve(None), repo);
+        assert_eq!(picked.resolve(Some(&folder)), folder);
+        let answered = TurnWorkspace {
+            answered: Some(&scratch),
+            ..picked
+        };
+        assert_eq!(answered.resolve(None), scratch);
+        assert_eq!(answered.resolve(Some(&folder)), scratch);
         assert_eq!(describe_workspace(&repo), "a new worktree of ~/code/app");
         assert_eq!(describe_workspace(&folder), "the existing folder ~/notes");
+    }
+
+    #[test]
+    fn a_repository_named_without_a_path_is_looked_up() {
+        let repos = ["/c/site", "/c/app", "/old/App"].map(String::from);
+        let find = |n: &str| repo_by_name(n, &repos);
+        assert_eq!(find("Site"), Some(Ok("/c/site".into())));
+        assert!(find("app").unwrap().unwrap_err().starts_with("2 repos"));
+        assert!(find("nope").unwrap().unwrap_err().contains("“nope”"));
+        assert_eq!(find("~/c/site"), None);
+        assert_eq!(find("/c/site"), None);
+        assert_eq!(find("c/site"), None);
+    }
+
+    #[test]
+    fn a_folder_question_is_marked_and_its_answer_carries_the_request() {
+        let read = |s: &str| serde_json::from_str::<LeadAction>(s).unwrap();
+        let plain = read(r#"{"type":"ask_user","question":"Which color?"}"#);
+        let folder = read(r#"{"type":"ask_user","question":"Which repo?","folder":true}"#);
+        assert!(!asks_folder(std::slice::from_ref(&plain)));
+        assert!(asks_folder(&[plain, folder]));
+
+        let ws = WorkWorkspace::Folder {
+            path: "~/site".into(),
+        };
+        let p = folder_answer_input(" fix the footer ", "Which repo?", "", Some(&ws));
+        assert!(p.contains("<<<\nfix the footer\n>>>"));
+        assert!(p.contains("“Which repo?”") && p.contains("the existing folder ~/site"));
+        let p = folder_answer_input("fix the footer", "Which repo?", "the site one", None);
+        assert!(p.contains("<<<\nfix the footer\n>>>") && p.contains("\nthe site one\n"));
     }
 
     #[test]

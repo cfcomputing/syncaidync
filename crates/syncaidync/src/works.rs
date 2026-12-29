@@ -1012,6 +1012,49 @@ async fn spawn_node(
     Ok(session.id)
 }
 
+/// Why a new work could not run there, by the same rules that starting it applies. Checked
+/// before a graph is drawn, so a wrong path is refused at once.
+pub async fn check_place(ws: &WorkWorkspace) -> Result<(), String> {
+    let full = |path: &str| {
+        let p = workspaces::expand_tilde(path);
+        if p.is_absolute() {
+            Ok(p)
+        } else {
+            Err("Give the folder’s full path, starting with / or ~/.".to_string())
+        }
+    };
+    match ws {
+        WorkWorkspace::Scratch => Ok(()),
+        WorkWorkspace::Folder { path } => {
+            full(path)?;
+            workspaces::create_folder(path)
+                .await
+                .map(|_| ())
+                .map_err(|e| workspace_api(e).message)
+        }
+        WorkWorkspace::Worktree { repo, base } => {
+            let root = full(repo)?;
+            if !root.is_dir() {
+                return Err("That repository folder does not exist.".into());
+            }
+            if !git::is_repo(&root).await {
+                return Err("That folder is not a git repository.".into());
+            }
+            let base = base.as_deref().map(str::trim).filter(|b| !b.is_empty());
+            if base.is_some_and(|b| b.starts_with('-')) {
+                return Err("That base branch is not valid.".into());
+            }
+            match git::rev_parse(&root, base.unwrap_or("HEAD")).await {
+                Ok(_) => Ok(()),
+                Err(_) => Err(match base {
+                    Some(b) => format!("Could not resolve base branch '{b}'."),
+                    None => "That repository has no commits yet.".into(),
+                }),
+            }
+        }
+    }
+}
+
 async fn folder_workspace(path: &str) -> Result<syncaidync_core::Workspace, ApiError> {
     let root = workspaces::expand_tilde(path);
     if !root.is_dir() {

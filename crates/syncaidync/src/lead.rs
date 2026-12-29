@@ -7,14 +7,15 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use syncaidync_core::{
-    action_summary, approval_input, build_lead_next_prompt, build_lead_prompt, check_draft_rights,
-    clean_entry_text, describe_workspace, edit_entry, entries_since, follow_up_input, gate_input,
+    action_summary, approval_input, asks_folder, build_lead_next_prompt, build_lead_prompt,
+    check_chosen_workspace, check_draft_rights, clean_entry_text, describe_workspace, edit_entry,
+    entries_since, folder_answer_input, folder_problem_question, follow_up_input, gate_input,
     lead_may_accept, new_cleanup_gates, node_from_action, parse_lead_reply, pause_event,
-    pause_input, question_input, select_journal, take_approval_turn, take_auto_turn, trim_journal,
-    validate_lead_action, work_events, AgentId, BlockedKind, Entry, EntryKind, GoalStatus,
-    LeadAction, LeadSettings, LeadState, LeadThread, LeadTurnWorkspace, Node, NodeBrief, NodeEdit,
-    Refs, Session, SessionBrief, State, Work, WorkBrief, WorkStatus, WorkWorkspace, JOURNAL_BUDGET,
-    MAX_ENTRIES, MAX_ENTRY_TEXT, MAX_PLANNING, MAX_THREAD_TURNS,
+    pause_input, question_input, repo_by_name, select_journal, take_approval_turn, take_auto_turn,
+    trim_journal, validate_lead_action, work_events, AgentId, BlockedKind, Entry, EntryKind,
+    GoalStatus, LeadAction, LeadSettings, LeadState, LeadThread, LeadTurnWorkspace, Node,
+    NodeBrief, NodeEdit, Refs, Session, SessionBrief, State, Work, WorkBrief, WorkStatus,
+    WorkWorkspace, JOURNAL_BUDGET, MAX_ENTRIES, MAX_ENTRY_TEXT, MAX_PLANNING, MAX_THREAD_TURNS,
 };
 use tokio::sync::Mutex;
 
@@ -28,8 +29,11 @@ use crate::works::{self, Works};
 mod keeper;
 
 /// 2: questions are closed one by one. 3: the lead refuses and accepts, so its conversation
-/// starts over to learn the new rules.
-const FILE_VERSION: u32 = 3;
+/// starts over to learn the new rules. 4: the same, for where new works run.
+const FILE_VERSION: u32 = 4;
+
+/// Characters of a request kept with a question about where to work.
+const MAX_REQUEST: usize = 8_000;
 
 /// The longest you wait to hear of a block the lead took, even when its turn hangs.
 const HOLD_LIMIT: Duration = Duration::from_secs(120);
@@ -57,6 +61,9 @@ pub struct LeadFile {
 pub struct Planning {
     pub id: String,
     pub title: String,
+    /// Where it will run, in plain words.
+    #[serde(default)]
+    pub place: String,
     pub at: u64,
 }
 
@@ -97,6 +104,9 @@ pub struct Lead {
     saver: Saver<LeadFile>,
     /// The folder the lead's agent runs in, so it finds its conversation again.
     dir: PathBuf,
+    /// SyncAiDync's home, and the folders repositories are looked for in.
+    home: PathBuf,
+    roots: Vec<PathBuf>,
     hub: Hub,
     /// One turn at a time; asks made during a turn wait their turn.
     turn: Mutex<()>,
@@ -119,7 +129,7 @@ pub struct Lead {
 }
 
 impl Lead {
-    pub fn load(home: &Path, hub: Hub) -> Arc<Self> {
+    pub fn load(home: &Path, hub: Hub, roots: Vec<PathBuf>) -> Arc<Self> {
         let path = home.join("lead.json");
         let mut file = match store::load::<LeadFile>(&path) {
             Ok(Some(f)) => f,
@@ -147,12 +157,15 @@ impl Lead {
                 turn: None,
                 question: false,
                 closed: false,
+                folder_for: None,
             });
         }
         Arc::new_cyclic(|me| Self {
             inner: Mutex::new(file),
             saver: Saver::new(path),
             dir: home.join("lead"),
+            home: home.to_path_buf(),
+            roots,
             hub,
             turn: Mutex::new(()),
             thinking: std::sync::atomic::AtomicBool::new(false),
@@ -244,9 +257,8 @@ impl Lead {
             self.save(&g).await;
         }
         let asked = TurnAsk {
-            chosen: None,
             about,
-            from_person: false,
+            ..TurnAsk::default()
         };
         tokio::spawn(me.turn_task(turn, input, asked, reg, works));
         true
@@ -479,7 +491,8 @@ impl Lead {
         });
     }
 
-    async fn close_questions(&self, which: impl Fn(&Entry) -> bool) {
+    /// Settle the open questions that match. False when there was none.
+    async fn close_questions(&self, which: impl Fn(&Entry) -> bool) -> bool {
         let mut g = self.inner.lock().await;
         let mut changed = false;
         for e in g.journal.iter_mut() {
@@ -492,6 +505,43 @@ impl Lead {
         if changed {
             self.save(&g).await;
         }
+        changed
+    }
+
+    /// Ask again what an answer closed, when the turn it started came to nothing.
+    async fn reopen_question(&self, id: &str) {
+        let mut g = self.inner.lock().await;
+        let Some(e) = g.journal.iter_mut().find(|e| e.id == id && e.closed) else {
+            return;
+        };
+        e.closed = false;
+        self.hub.publish("lead_entry", &*e);
+        self.save(&g).await;
+    }
+
+    /// A workspace ready to start in: a repository named without a path is looked up among the
+    /// ones on this machine, then the same checks as starting a work apply.
+    async fn settle_place(&self, ws: &WorkWorkspace) -> Result<WorkWorkspace, String> {
+        check_chosen_workspace(ws)?;
+        let mut ws = ws.clone();
+        if let WorkWorkspace::Worktree { repo: path, .. } | WorkWorkspace::Folder { path } = &mut ws
+        {
+            *path = path.trim().to_string();
+            if !path.contains('/') && !path.starts_with('~') {
+                let (roots, home) = (self.roots.clone(), self.home.clone());
+                let repos = tokio::task::spawn_blocking(move || {
+                    crate::discovery::list_repos(&roots, &home)
+                })
+                .await
+                .unwrap_or_default();
+                let paths: Vec<String> = repos.into_iter().map(|r| r.path).collect();
+                if let Some(found) = repo_by_name(path, &paths) {
+                    *path = found?;
+                }
+            }
+        }
+        works::check_place(&ws).await?;
+        Ok(ws)
     }
 
     /// Settle a question from the lead without answering it.
@@ -612,7 +662,7 @@ impl Lead {
     pub async fn ask(
         self: &Arc<Self>,
         text: &str,
-        chosen: Option<WorkWorkspace>,
+        workspace: Option<WorkWorkspace>,
         mut about: Refs,
         answers: Option<&str>,
         reg: Arc<Registry>,
@@ -627,37 +677,70 @@ impl Lead {
                 open.next().filter(|_| open.next().is_none()).cloned()
             }
         };
+        let request = question.as_ref().and_then(|q| q.folder_for.clone());
+        // Only a folder sent as the answer to that very question settles where the work runs.
+        // Checked first, so a wrong one leaves the question open.
+        let (picked, answered) = match workspace {
+            Some(ws) if answers.is_some() && request.is_some() => {
+                let ws = self.settle_place(&ws).await;
+                (None, Some(ws.map_err(ApiError::bad_request)?))
+            }
+            ws => (ws, None),
+        };
+        let said = text.trim();
+        let text = match &answered {
+            Some(ws) if said.is_empty() => format!("Work in {}.", describe_workspace(ws)),
+            _ => clean_entry_text(text).map_err(ApiError::unprocessable)?,
+        };
         if let (Some(q), true) = (&question, about == Refs::default()) {
             about = q.refs.clone();
+        }
+        if let Some(q) = &question {
+            // Two answers at once: only the first one counts.
+            if !self.close_questions(|e| e.id == q.id).await && answers.is_some() {
+                return Err(ApiError::conflict("That question is already settled."));
+            }
         }
         let turn = uuid_v4();
         let entry = self
             .add(
                 EntryKind::Message,
-                text,
+                &text,
                 about.clone(),
                 false,
                 Some(turn.clone()),
             )
             .await?;
-        let mut input = entry.text;
-        if let Some(q) = question {
-            self.close_questions(|e| e.id == q.id).await;
-            if answers.is_some() {
-                input = format!("My answer to your question “{}”:\n{input}", q.text);
+        let mut asked = TurnAsk {
+            picked,
+            about,
+            from_person: true,
+            ..TurnAsk::default()
+        };
+        let input = match (&question, request) {
+            (Some(q), Some(request)) => {
+                // What you add to the request stays with it, should the lead ask again.
+                let whole = if said.is_empty() {
+                    request.clone()
+                } else {
+                    format!("{request}\n{said}")
+                };
+                let about_it = if answered.is_some() { &whole } else { &request };
+                let input = folder_answer_input(about_it, &q.text, said, answered.as_ref());
+                asked.request = Some(whole);
+                asked.question = Some(q.id.clone());
+                input
             }
-        }
-        tokio::spawn(self.clone().turn_task(
-            turn.clone(),
-            input,
-            TurnAsk {
-                chosen,
-                about,
-                from_person: true,
-            },
-            reg,
-            works,
-        ));
+            (Some(q), None) if answers.is_some() => {
+                format!("My answer to your question “{}”:\n{}", q.text, entry.text)
+            }
+            _ => entry.text,
+        };
+        asked.answered = answered;
+        tokio::spawn(
+            self.clone()
+                .turn_task(turn.clone(), input, asked, reg, works),
+        );
         Ok(turn)
     }
 
@@ -669,7 +752,6 @@ impl Lead {
         reg: Arc<Registry>,
         works: Arc<Works>,
     ) {
-        let chosen = asked.chosen.as_ref();
         let _one = self.turn.lock().await;
         self.set_thinking(true, turn);
         let settings = self.inner.lock().await.settings.clone();
@@ -683,7 +765,8 @@ impl Lead {
             .collect();
         let workspace = LeadTurnWorkspace {
             default: &settings.workspace,
-            chosen,
+            picked: asked.picked.as_ref(),
+            answered: asked.answered.as_ref(),
         };
         let fresh = || {
             build_lead_prompt(
@@ -726,6 +809,10 @@ impl Lead {
                         at.clone(),
                     )
                     .await;
+                // Nothing came of the folder you picked, so you can pick again.
+                if let Some(id) = &asked.question {
+                    self.reopen_question(id).await;
+                }
             }
             Ok(reply) => {
                 if !reply.reply.is_empty() {
@@ -740,37 +827,79 @@ impl Lead {
                         .await;
                 }
                 let mut started = 0;
+                let request = asked.request.as_deref().unwrap_or(input);
+                let request: String = request.chars().take(MAX_REQUEST).collect();
+                // One question about the folder is enough for a turn.
+                let mut folder_asked = asks_folder(&reply.actions);
+                let waits = folder_asked && asked.answered.is_none();
                 for action in &reply.actions {
                     let allowed = check_draft_rights(action, &state, asked.from_person)
                         .and_then(|()| validate_lead_action(action, &state, started));
                     let (outcome, refs) = match allowed {
                         Err(why) => (Err(why), Refs::default()),
                         Ok(()) => {
-                            if let LeadAction::StartWork { workspace: ws, .. } = action {
+                            if let LeadAction::StartWork {
+                                workspace: ws,
+                                title,
+                                prompt,
+                            } = action
+                            {
                                 started += 1;
+                                let named = ws.is_some();
                                 let ws = workspace.resolve(ws.as_ref());
-                                match self
-                                    .plan_work(action, turn, &settings, ws, &reg, &works)
-                                    .await
-                                {
-                                    Ok(title) => {
-                                        state.planning.push(title);
-                                        continue;
+                                let place = if waits && !named {
+                                    Err("it waits for the folder you pick.".to_string())
+                                } else {
+                                    self.settle_place(&ws).await
+                                };
+                                // Refused where it would run: ask for another folder.
+                                let problem = place.as_ref().err().filter(|_| !folder_asked);
+                                let ask_folder = problem.map(|why| {
+                                    folder_problem_question(
+                                        &work_name(title.as_deref(), prompt),
+                                        &describe_workspace(&ws),
+                                        why,
+                                    )
+                                });
+                                let planned = match place {
+                                    Ok(ws) => {
+                                        self.plan_work(
+                                            action,
+                                            (turn, asked.question.as_deref()),
+                                            &settings,
+                                            ws,
+                                            &reg,
+                                            &works,
+                                        )
+                                        .await
                                     }
+                                    Err(why) => Err(why),
+                                };
+                                match planned {
+                                    Ok(title) => state.planning.push(title),
                                     Err(why) => {
                                         let line = action_summary(action, Err(&why));
+                                        let about = asked.about.clone();
                                         let _ = self
-                                            .add(
-                                                EntryKind::Action,
-                                                &line,
-                                                asked.about.clone(),
-                                                false,
-                                                at.clone(),
-                                            )
+                                            .add(EntryKind::Action, &line, about, false, at.clone())
                                             .await;
-                                        continue;
                                     }
                                 }
+                                if let Some(q) = ask_folder {
+                                    folder_asked = true;
+                                    let q: String = q.chars().take(MAX_ENTRY_TEXT).collect();
+                                    let _ = self
+                                        .add_entry(
+                                            EntryKind::Action,
+                                            &q,
+                                            asked.about.clone(),
+                                            false,
+                                            at.clone(),
+                                            Asks::Folder(request.clone()),
+                                        )
+                                        .await;
+                                }
+                                continue;
                             }
                             let ctx = TurnCtx {
                                 id: turn,
@@ -808,9 +937,18 @@ impl Lead {
                         refs
                     };
                     let line: String = line.chars().take(MAX_ENTRY_TEXT).collect();
-                    let question = matches!(action, LeadAction::AskUser { .. }) && outcome.is_ok();
+                    let asks = match action {
+                        LeadAction::AskUser { folder, .. } if outcome.is_ok() => {
+                            if *folder {
+                                Asks::Folder(request.clone())
+                            } else {
+                                Asks::Words
+                            }
+                        }
+                        _ => Asks::Nothing,
+                    };
                     let _ = self
-                        .add_entry(EntryKind::Action, &line, refs, false, at.clone(), question)
+                        .add_entry(EntryKind::Action, &line, refs, false, at.clone(), asks)
                         .await;
                 }
             }
@@ -825,11 +963,12 @@ impl Lead {
     }
 
     /// Draw a new work's graph apart from the turn, so the lead can answer you and the agents
-    /// meanwhile. What came of it is written down as part of the turn that asked for it.
+    /// meanwhile. What came of it is written down as part of the turn that asked for it. When it
+    /// fails, the folder `question` the turn answered opens again.
     async fn plan_work(
         &self,
         action: &LeadAction,
-        turn: &str,
+        (turn, question): (&str, Option<&str>),
         settings: &LeadSettings,
         ws: WorkWorkspace,
         reg: &Arc<Registry>,
@@ -840,13 +979,7 @@ impl Lead {
             return Err("That is not a new work.".into());
         };
         let title = title.clone().filter(|t| !t.trim().is_empty());
-        let name: String = title
-            .as_deref()
-            .unwrap_or(prompt)
-            .trim()
-            .chars()
-            .take(120)
-            .collect();
+        let name = work_name(title.as_deref(), prompt);
         let id = uuid_v4();
         {
             let mut g = self.inner.lock().await;
@@ -858,6 +991,7 @@ impl Lead {
             g.planning.push(Planning {
                 id: id.clone(),
                 title: name.clone(),
+                place: describe_workspace(&ws),
                 at: now_ms(),
             });
             self.hub.publish("lead_planning", &g.planning);
@@ -865,6 +999,7 @@ impl Lead {
         }
         let (agent, model) = (settings.agent, settings.model.clone());
         let (action, turn, prompt) = (action.clone(), turn.to_string(), prompt.clone());
+        let question = question.map(str::to_string);
         let (reg, works) = (reg.clone(), works.clone());
         // Boxed for the same reason as `turn_task`.
         let draw: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
@@ -884,6 +1019,9 @@ impl Lead {
                 let _ = me
                     .add(EntryKind::Action, &line, refs, false, Some(turn))
                     .await;
+                if let (Err(_), Some(id)) = (&outcome, &question) {
+                    me.reopen_question(id).await;
+                }
                 let mut g = me.inner.lock().await;
                 g.planning.retain(|p| p.id != id);
                 me.hub.publish("lead_planning", &g.planning);
@@ -1117,10 +1255,11 @@ impl Lead {
         pinned: bool,
         turn: Option<String>,
     ) -> Result<Entry, ApiError> {
-        self.add_entry(kind, text, refs, pinned, turn, false).await
+        self.add_entry(kind, text, refs, pinned, turn, Asks::Nothing)
+            .await
     }
 
-    /// Like `add`, and `question` marks something the lead asks you.
+    /// Like `add`, and `asks` marks something the lead asks you.
     pub async fn add_entry(
         &self,
         kind: EntryKind,
@@ -1128,7 +1267,7 @@ impl Lead {
         refs: Refs,
         pinned: bool,
         turn: Option<String>,
-        question: bool,
+        asks: Asks,
     ) -> Result<Entry, ApiError> {
         let text = clean_entry_text(text).map_err(ApiError::unprocessable)?;
         let entry = Entry {
@@ -1140,8 +1279,12 @@ impl Lead {
             pinned,
             edited_at: None,
             turn,
-            question,
+            question: asks != Asks::Nothing,
             closed: false,
+            folder_for: match asks {
+                Asks::Folder(request) => Some(request),
+                _ => None,
+            },
         };
         let mut g = self.inner.lock().await;
         g.journal.push(entry.clone());
@@ -1554,6 +1697,7 @@ async fn works_brief(works: &Works, sessions: &[Session]) -> Vec<WorkBrief> {
             let drafting = w.status == WorkStatus::Drafting;
             let running = matches!(w.status, WorkStatus::Running | WorkStatus::Gated);
             WorkBrief {
+                runs_in: describe_workspace(&w.workspace),
                 merged: w.merged_at.is_some(),
                 nodes: w
                     .nodes
@@ -1607,10 +1751,33 @@ pub(crate) fn now_ms() -> u64 {
 /// Follow-up turns the lead takes by itself have neither.
 #[derive(Default)]
 struct TurnAsk {
-    chosen: Option<WorkWorkspace>,
+    /// The folder picker's choice, a default.
+    picked: Option<WorkWorkspace>,
+    /// The folder you picked to answer the lead's question.
+    answered: Option<WorkWorkspace>,
+    /// The folder question this turn answers, by its journal id.
+    question: Option<String>,
+    /// The request the turn is about, when its input is an answer to a folder question.
+    request: Option<String>,
     about: Refs,
     /// You started this turn, so the lead may change or start a drafted work.
     from_person: bool,
+}
+
+/// What an entry asks you.
+#[derive(PartialEq, Eq)]
+pub enum Asks {
+    Nothing,
+    /// Something you answer in words.
+    Words,
+    /// Which folder to work in, for this request.
+    Folder(String),
+}
+
+/// What a new work is called until its graph has a title.
+fn work_name(title: Option<&str>, prompt: &str) -> String {
+    let name = title.filter(|t| !t.trim().is_empty()).unwrap_or(prompt);
+    name.trim().chars().take(120).collect()
 }
 
 /// What one action of a turn runs with.

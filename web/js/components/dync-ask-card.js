@@ -5,7 +5,9 @@ import { askLabel, openAsks, readAnswers } from "../lib/asks.js";
 import { openDialog } from "../lib/dialog.js";
 import { showToast } from "../lib/toast.js";
 import * as route from "../lib/route.js";
+import { placeText } from "../lib/askwhere.js";
 import { openAsk } from "./dync-ask.js";
+import "./dync-folder-ask.js";
 import { acceptGate, startDraft } from "./dync-work-group.js";
 
 const BANNER_MS = 30_000;
@@ -139,6 +141,7 @@ export class DyncAskCard extends DyncElement {
       goal && ["About", t(goal)],
       w && a.kind !== "draft" && ["Work", `${t(w.title || "Work")} · ${frozen} of ${w.nodes?.length || 0} frozen`],
       w && a.kind === "draft" && ["You asked", t(w.prompt || "")],
+      w && ["Runs in", t(placeText(w.workspace))],
       a.kind !== "approval" && tool && ["Just did", `<code>${t([tool.name, tool.detail].filter(Boolean).join(": "))}</code>`],
     ].filter((f) => f && f[1]);
     this.querySelector("form").innerHTML = `
@@ -164,6 +167,9 @@ export class DyncAskCard extends DyncElement {
     const words = (name, label, hint) =>
       `<label class="ask-words"><span>${label}</span><textarea name="${name}" rows="2" maxlength="4000" placeholder="${hint}"></textarea></label>`;
     const send = `<button type="submit" class="primary" data-send>Send</button>`;
+    if (a.folder) {
+      return `<p class="ask-line">${t(a.line)}</p><dync-folder-ask entry="${t(a.entry)}"></dync-folder-ask>`;
+    }
     if (a.kind === "lead") {
       return `<p class="ask-line">${t(a.line)}</p>${words("text0", "Your answer", "Answer in your own words")}
         <div class="ask-actions">${send}<button type="button" class="ghost" data-dismiss>Dismiss</button></div>`;
