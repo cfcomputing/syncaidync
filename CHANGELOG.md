@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.9
 
 - **Pick a node to focus on it**: the command center opens on the graph, with the conversation
   closed until you want it. Pick a node on a work's graph or on the map to see its terminal output
