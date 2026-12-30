@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Pick a node to focus on it**: the command center opens on the graph, with the conversation
+  closed until you want it. Pick a node on a work's graph or on the map to see its terminal output
+  with the lead's prompt below it. The terminal there is for reading; what you type goes to the
+  lead, about that node. Each node keeps its own unsent draft while you switch between nodes.
+- **Ask** opens the conversation on its own. Esc or **Close** goes back to the graph.
+- A work's graph fits the window, with zoom buttons and **Show all**. A graph you zoomed stays
+  where you left it when a node changes. **Details** opens a node's goal, checks and gate.
+- **Open work** shows the same view for one work, in place of the separate terminal pane under
+  its graph.
+- Names on the map no longer cover each other.
+
 ## 0.1.8
 
 - **Browse for where works run**: **Browse repositories and folders…** in the conversation's

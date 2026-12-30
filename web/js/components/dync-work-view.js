@@ -197,7 +197,8 @@ export class DyncWorkView extends DyncElement {
       .join("|");
   }
 
-  #frameGraph() {
+  /** Size and place the graph. `at` is where you had scrolled, kept while the graph repaints. */
+  #frameGraph(at = null) {
     const main = this.querySelector("[data-main]");
     const canvas = main?.querySelector(".wg-canvas");
     if (!canvas || !main.clientWidth || !main.clientHeight) return;
@@ -206,6 +207,7 @@ export class DyncWorkView extends DyncElement {
       canvas.offsetWidth, canvas.offsetHeight, picked);
     const previous = Number(canvas.style.zoom);
     canvas.style.zoom = String(scale);
+    if (at) return void main.scrollTo({ ...at, behavior: "instant" });
     const card = picked && canvas.querySelector(".is-selected");
     const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
     if (previous && previous !== scale && behavior === "smooth") {
@@ -456,12 +458,14 @@ export class DyncWorkView extends DyncElement {
       })
       .join("");
 
+    // A graph you zoomed yourself stays where you left it when a node changes.
+    const at = this.#zoom === null ? null : { left: main.scrollLeft, top: main.scrollTop };
     main.innerHTML = `
       <div class="wg-canvas" role="group" aria-label="Work graph. Arrow keys move between nodes; Alt+Enter opens the node's session." style="width:${layout.width}px;height:${layout.height}px">
         <svg class="wg-svg" width="${layout.width}" height="${layout.height}" aria-hidden="true">${edges}</svg>
         ${cards}
       </div>`;
-    this.#frameGraph();
+    this.#frameGraph(at);
     if (hadFocus && tabId) {
       main.querySelector(`[data-node-id="${CSS.escape(tabId)}"]`)?.focus({ preventScroll: true });
     }
