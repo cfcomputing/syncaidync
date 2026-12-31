@@ -198,6 +198,9 @@ async fn dispatch_api(
         (Method::POST, ["works", id, "lessons", "suggest"]) => {
             api::works::lessons_suggest(&state, id, req).await
         }
+        (Method::POST, ["works", id, "lessons", "dismiss"]) => {
+            api::works::lessons_dismiss(&state, id).await
+        }
         (Method::POST, ["works", id, "lessons", "save"]) => {
             api::works::lessons_save(&state, id, req).await
         }

@@ -312,6 +312,13 @@ export class DyncWorkView extends DyncElement {
     if (action === "full") return void route.go({ name: "work", id: w.id });
     if (action === "lessons") return void this.#lessons();
     if (action === "save-lessons") return void this.#saveLessons();
+    if (action === "upgrades") {
+      this.#details(true);
+      this.#paintLessons(w.upgrades || [], true);
+      this.querySelector("[data-lessons]").scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (action === "dismiss-upgrades") return void this.#dismissUpgrades();
     if (action === "merge") return void this.#merge();
     if (action === "remove") {
       removeWork(w).then((removed) => removed && this.#leave());
@@ -373,6 +380,7 @@ export class DyncWorkView extends DyncElement {
     const canEdit = !past && workTopologyEditable(w.status);
     const done = w.status === "done";
     const endedAt = w.merged_at || w.updated_at;
+    const upgrades = (w.upgrades || []).length;
     const embedded = this.hasAttribute("embedded");
     const ended = past
       ? `<span class="muted sm" title="${escapeText(absoluteTime(endedAt))}">${pastKind(w) === "done" ? "Finished" : pastLabel(w)} ${escapeText(absoluteTime(endedAt))}</span>`
@@ -392,7 +400,7 @@ export class DyncWorkView extends DyncElement {
         ${isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="ask" title="Tell the lead what to change in this graph">Ask for changes</button>` : ""}
         ${canEdit && !isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="edit" aria-pressed="${this.#editOpen}">${this.#editOpen ? "Done editing" : "Edit graph"}</button>` : ""}
         ${embedded && !isDraftWork(w) ? `<button type="button" class="ghost sm" data-action="full" title="Open this work on its own">Open work</button>` : ""}
-        ${embedded || isDraftWork(w) ? "" : `<button type="button" class="ghost sm" data-action="lessons">Compile lessons</button>`}
+        ${upgrades ? `<button type="button" class="sm" data-action="upgrades">Review ${upgrades} upgrade${upgrades === 1 ? "" : "s"}</button>` : embedded || isDraftWork(w) ? "" : `<button type="button" class="ghost sm" data-action="lessons">Compile lessons</button>`}
         ${done && !w.merged_at && w.workspace?.kind !== "scratch" ? `<button type="button" class="sm" data-action="merge">Merge into base…</button>` : ""}
         ${past ? `<button type="button" class="ghost sm" data-action="remove">Remove from history</button>` : `<button type="button" class="ghost sm" data-action="drop">Drop work</button>`}
         ${isDraftWork(w) ? `<button type="button" class="sm primary" data-start-work="${escapeText(w.id)}">Start</button>` : ""}
@@ -785,29 +793,49 @@ export class DyncWorkView extends DyncElement {
     panel.innerHTML = `<h3>Upgrades</h3><p class="muted sm">Compiling lessons from this work…</p>`;
     try {
       const data = await api.post(`/works/${this.#workId}/lessons/suggest`, { agent, model: null });
-      const list = data.takeaways || [];
-      this.#lessonList = list;
-      if (!list.length) {
-        panel.innerHTML = `<h3>Upgrades</h3><p class="muted sm">No upgrades suggested.</p>`;
-        return;
-      }
-      panel.innerHTML = `<h3>Upgrades</h3>
-        <p class="muted sm">Saved like session takeaways, to the scope each one names.</p>
-        ${list
-          .map(
-            (t, i) => `<label class="work-lesson">
-              <input type="checkbox" data-lesson="${i}" checked />
-              <span><strong>${escapeText(t.title || "")}</strong> <span class="work-badge">${escapeText(t.scope || "project")}</span><br /><span class="muted">${escapeText(t.body || "")}</span></span>
-            </label>`,
-          )
-          .join("")}
-        <button type="button" class="sm" data-action="save-lessons">Save upgrades</button>`;
+      this.#paintLessons(data.takeaways || [], false);
     } catch (e) {
       panel.innerHTML = `<h3>Upgrades</h3><p class="error">${escapeText(e instanceof ApiError ? e.message : "Could not compile lessons.")}</p>`;
     }
   }
 
   #lessonList = [];
+
+  /** Suggestions to pick from. `waiting` ones stay on the work until you save or dismiss them. */
+  #paintLessons(list, waiting) {
+    const panel = this.querySelector("[data-lessons]");
+    this.#lessonList = list;
+    panel.hidden = false;
+    if (!list.length) {
+      panel.innerHTML = `<h3>Upgrades</h3><p class="muted sm">No upgrades suggested.</p>`;
+      return;
+    }
+    panel.innerHTML = `<h3>Upgrades</h3>
+      <p class="muted sm">${waiting ? "Suggested when this work finished. " : ""}Nothing is saved until you save it. New sessions get the saved ones that fit their task for 180 days; saving one again renews it.</p>
+      ${list
+        .map(
+          (t, i) => `<label class="work-lesson">
+            <input type="checkbox" data-lesson="${i}" checked />
+            <span><strong>${escapeText(t.title || "")}</strong> <span class="work-badge">${escapeText(t.scope || "project")}</span><br /><span class="muted">${escapeText(t.body || "")}</span></span>
+          </label>`,
+        )
+        .join("")}
+      <div class="work-lesson-actions">
+        <button type="button" class="sm" data-action="save-lessons">Save upgrades</button>
+        ${waiting ? `<button type="button" class="ghost sm" data-action="dismiss-upgrades">Dismiss</button>` : ""}
+      </div>`;
+  }
+
+  async #dismissUpgrades() {
+    const panel = this.querySelector("[data-lessons]");
+    try {
+      await api.post(`/works/${this.#workId}/lessons/dismiss`);
+      panel.hidden = true;
+      panel.innerHTML = "";
+    } catch (e) {
+      showToast(e instanceof ApiError ? e.message : "Could not dismiss the upgrades");
+    }
+  }
 
   async #saveLessons() {
     const panel = this.querySelector("[data-lessons]");

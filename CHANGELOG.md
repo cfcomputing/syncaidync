@@ -7,6 +7,14 @@
   new one to make it. A folder that is already open goes back to its session.
 - **Open session** is back beside a node's terminal output, so its files and changes are one click
   away. In 0.1.9 it was only under **Details**.
+- **Lessons reach every agent**: a session or node that starts with a prompt now gets the saved
+  takeaways that fit it best, whichever agent they were saved from, in new worktrees too. Up to 8,
+  after your prompt, marked as notes.
+- **Takeaways say where they came from and expire**: each one is saved with its session or work and
+  a date 180 days on. After that, new prompts leave it out until you save it again. Take the date
+  out of the file to keep one for good. Takeaways you saved before have no date and stay.
+- **Upgrades suggested when a work finishes**: one agent run reads the finished work, and **Review
+  upgrades** appears on it. Nothing is saved until you save it. Turn this off in **Settings**.
 - **Looking at a folder runs nothing from it**: a repository's own git settings can name programs
   for git to run. SyncAiDync now turns those off when it reads a folder's status and changes. Your
   hooks, content filters and commit signing work as before.

@@ -46,6 +46,11 @@ export class DyncSettings extends DyncElement {
               </label>
               <p class="muted sm">A node’s agent confirms its own manual checks, quoting what it ran and saw, and the keeper reads that evidence before ticking them. When a node stalls, the keeper fixes the work’s graph so it keeps going toward its goal. Off: manual checks wait for you.</p>
               <label class="row">
+                <input type="checkbox" name="suggest_upgrades" />
+                <span>Suggest upgrades when a work finishes</span>
+              </label>
+              <p class="muted sm">One agent run reads the finished work and suggests lessons for the next one. They wait on the work until you save or dismiss them. Off: use Compile lessons yourself.</p>
+              <label class="row">
                 <input type="checkbox" name="auto_accept_cleanup" />
                 <span>Auto-accept cleanup gates</span>
               </label>
@@ -200,7 +205,7 @@ export class DyncSettings extends DyncElement {
         window.dispatchEvent(new Event("dync-show-work-sessions"));
         return;
       }
-      if (["auto_accept_cleanup", "auto_merge_when_done", "autonomy", "keeper"].includes(ev.target.name)) {
+      if (["auto_accept_cleanup", "auto_merge_when_done", "autonomy", "keeper", "suggest_upgrades"].includes(ev.target.name)) {
         this.#saveWorkSettings(form);
         return;
       }
@@ -312,7 +317,7 @@ export class DyncSettings extends DyncElement {
   }
 
   async #loadWorkSettings(form) {
-    const boxes = [form.elements.auto_accept_cleanup, form.elements.auto_merge_when_done, form.elements.autonomy, form.elements.keeper];
+    const boxes = [form.elements.auto_accept_cleanup, form.elements.auto_merge_when_done, form.elements.autonomy, form.elements.keeper, form.elements.suggest_upgrades];
     for (const b of boxes) b.disabled = true;
     try {
       const s = await api.get("/works/settings");
@@ -320,6 +325,7 @@ export class DyncSettings extends DyncElement {
       form.elements.auto_merge_when_done.checked = !!s.auto_merge_when_done;
       form.elements.autonomy.checked = s.autonomy !== false;
       form.elements.keeper.checked = s.keeper !== false;
+      form.elements.suggest_upgrades.checked = s.suggest_upgrades !== false;
       for (const b of boxes) b.disabled = false;
     } catch {
       /* stays disabled: the server could not be reached */
@@ -332,6 +338,7 @@ export class DyncSettings extends DyncElement {
       auto_merge_when_done: form.elements.auto_merge_when_done.checked,
       autonomy: form.elements.autonomy.checked,
       keeper: form.elements.keeper.checked,
+      suggest_upgrades: form.elements.suggest_upgrades.checked,
     };
     try {
       await api.put("/works/settings", body);

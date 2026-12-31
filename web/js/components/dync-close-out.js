@@ -105,7 +105,7 @@ export class DyncCloseOut extends DyncElement {
           <button type="button" class="ghost sm" data-act="suggest">Try again</button></p>`
       : "";
     return html`<h2>Any takeaways?</h2>
-      <p>Keep lessons from this session for the next one.</p>
+      <p>Keep lessons from this session for the next one. New sessions get the ones that fit their task for 180 days; saving one again renews it.</p>
       ${suggesting}
       ${err}
       <div class="co-suggest-row">

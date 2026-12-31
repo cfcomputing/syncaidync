@@ -13,6 +13,7 @@ pub mod hookcli;
 pub mod http;
 pub mod ids;
 pub mod lead;
+pub mod lessons;
 pub mod links;
 pub mod load;
 pub mod margins;

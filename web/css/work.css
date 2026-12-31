@@ -677,8 +677,22 @@ button.wg-node[data-gate] {
   gap: 0.55rem;
   align-items: flex-start;
   font-size: 0.85rem;
+  font-weight: 400;
 }
-.work-lessons > button { align-self: flex-start; }
+.work-lesson input {
+  flex: none;
+  width: auto;
+  margin-top: 0.2rem;
+}
+.work-lesson > span {
+  flex: 1;
+  min-width: 0;
+}
+.work-lesson-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
 
 @media (max-width: 860px) {
   .work-view-body {

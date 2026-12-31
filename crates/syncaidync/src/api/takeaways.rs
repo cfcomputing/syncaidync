@@ -64,6 +64,12 @@ pub async fn save(state: &AppState, id: &str, req: Request<Incoming>) -> ApiResu
         .await
         .ok_or_else(|| ApiError::not_found("No session with that id."))?;
     let body: SaveBody = read_json(req).await?;
-    let written = takeaways::save(&session, &state.config.home, &body.takeaways).await?;
+    let written = takeaways::save(
+        &session,
+        &state.config.home,
+        &body.takeaways,
+        &session.title,
+    )
+    .await?;
     json_response(StatusCode::OK, &serde_json::json!({ "written": written }))
 }

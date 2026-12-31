@@ -24,9 +24,36 @@ pub fn format_date(epoch_ms: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// The date `days` after a `YYYY-MM-DD` date, or `None` when it is not a date.
+pub fn days_after(date: &str, days: u32) -> Option<String> {
+    let mut parts = date.splitn(3, '-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    if !(1970..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Days before the first of the month, counting years from March so leap days come last.
+    let (ym, mm) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    let day = 365 * ym + ym / 4 - ym / 100 + ym / 400 + (153 * mm + 2) / 5 + d - 1 - 719_468;
+    let ms = (day + i64::from(days)).checked_mul(MS_PER_DAY)?;
+    Some(format_date(u64::try_from(ms).ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_after_crosses_months_years_and_leap_days() {
+        assert_eq!(days_after("1970-01-01", 0).as_deref(), Some("1970-01-01"));
+        assert_eq!(days_after("2024-02-28", 1).as_deref(), Some("2024-02-29"));
+        assert_eq!(days_after("2025-02-28", 1).as_deref(), Some("2025-03-01"));
+        assert_eq!(days_after("2026-12-31", 180).as_deref(), Some("2027-06-29"));
+        for bad in ["", "soon", "2026-13-01", "2026-01", "1900-01-01"] {
+            assert_eq!(days_after(bad, 1), None, "{bad}");
+        }
+    }
 
     #[test]
     fn epoch_start() {

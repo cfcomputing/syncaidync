@@ -2213,3 +2213,182 @@ async fn a_wrong_folder_is_refused_and_asked_about_and_words_answer_it_too() {
     assert!(did.iter().all(|e| e.get("question").is_none()), "{did:?}");
     assert_eq!(works_of(&ctx).await[0]["workspace"]["repo"], site.as_str());
 }
+
+async fn wait_for(path: &Path, what: &str) -> String {
+    for _ in 0..240 {
+        let text = fs::read_to_string(path).unwrap_or_default();
+        if text.contains(what) {
+            return text;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!(
+        "no {what} in {}: {}",
+        path.display(),
+        fs::read_to_string(path).unwrap_or_default()
+    );
+}
+
+#[tokio::test]
+async fn saved_lessons_reach_a_node_in_a_new_worktree() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let repo = ctx.ts.home.join("lesson-repo");
+    init_repo(&repo);
+    let heading = "## Takeaways (SyncAiDync)";
+    // Saved from Codex (which Claude does not read) and from Claude, not committed, so a new
+    // worktree has neither file.
+    fs::write(
+        repo.join("AGENTS.md"),
+        format!("{heading}\n- **Codex lesson**: use the ledger clock _(2026-01-01)_\n- **Expired lesson**: old _(2020-01-01, from “x”, until 2020-06-29)_\n"),
+    )
+    .unwrap();
+    fs::write(
+        repo.join("CLAUDE.local.md"),
+        format!("{heading}\n- **Claude lesson**: run it twice _(2026-01-01)_\n"),
+    )
+    .unwrap();
+    let args = ctx.ts.home.join("fake/args.txt");
+    let repo_path = repo.to_string_lossy().into_owned();
+
+    let work = ctx
+        .start_work(
+            json!({ "kind": "worktree", "repo": repo_path, "base": "main" }),
+            vec![node_with("n1", &[])],
+        )
+        .await;
+    let prompt = wait_for(&args, "LESSONS>>>").await;
+    assert!(prompt.contains("Codex lesson"), "{prompt}");
+    assert!(prompt.contains("Claude lesson"), "{prompt}");
+    assert!(!prompt.contains("Expired lesson"), "{prompt}");
+    let session = session_of(&ctx, &node_session(&work, "n1")).await;
+    assert!(
+        !session["prompt"].as_str().unwrap().contains("LESSONS"),
+        "the session keeps the prompt as written: {session}"
+    );
+
+    // In the repository itself Claude reads its own file, so only the other lesson is added.
+    let open = |prompt: &'static str| {
+        let body = json!({
+            "agent": "claude", "title": "t", "prompt": prompt,
+            "workspace": { "kind": "folder", "path": repo_path },
+        });
+        ctx.call("POST", "/sessions", Some(body))
+    };
+    fs::remove_file(&args).unwrap();
+    let (status, s) = open("Fix it").await;
+    assert_eq!(status, 201, "{s}");
+    let prompt = wait_for(&args, "LESSONS>>>").await;
+    assert!(prompt.contains("Codex lesson"), "{prompt}");
+    assert!(!prompt.contains("Claude lesson"), "{prompt}");
+
+    // A command for the CLI is left alone.
+    fs::remove_file(&args).unwrap();
+    let (status, s) = open("/review main").await;
+    assert_eq!(status, 201, "{s}");
+    let prompt = wait_for(&args, "/review main").await;
+    assert!(!prompt.contains("LESSONS"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_finished_work_suggests_upgrades_that_wait_for_you() {
+    let _lock = ENV_LOCK.lock().await;
+    let ctx = Ctx::new().await;
+    let repo = ctx.ts.home.join("upgrade-repo");
+    init_repo(&repo);
+    fs::write(
+        repo.join("AGENTS.md"),
+        "## Takeaways (SyncAiDync)\n- **Known one**: yes _(2026-01-01)_\n",
+    )
+    .unwrap();
+    let reply = json!({ "takeaways": [
+        { "title": "Known one", "body": "again", "scope": "project" },
+        { "title": "New one", "body": "Check the clock.", "scope": "project" },
+    ]});
+    fs::write(
+        ctx.ts.home.join("fake/oneshot.json"),
+        json!({ "result": reply.to_string() }).to_string(),
+    )
+    .unwrap();
+    let settings = |on: bool| json!({ "auto_accept_cleanup": true, "auto_merge_when_done": false, "keeper": false, "suggest_upgrades": on });
+
+    let finish = |on: bool| {
+        let ctx = &ctx;
+        let repo = repo.clone();
+        async move {
+            let (status, s) = ctx.call("PUT", "/works/settings", Some(settings(on))).await;
+            assert_eq!(status, 200, "{s}");
+            assert_eq!(s["suggest_upgrades"], on);
+            let work = ctx
+                .start_work(
+                    json!({ "kind": "worktree", "repo": repo, "base": "main" }),
+                    vec![node_with("n1", &[])],
+                )
+                .await;
+            let id = work["id"].as_str().unwrap().to_string();
+            let session = node_session(&work, "n1");
+            fs::write(ctx.workspace_of(&session).await.join("done.txt"), "ok").unwrap();
+            ctx.turn(&session).await;
+            ctx.wait_work(&id, "done", |w| w["status"] == "done").await;
+            id
+        }
+    };
+
+    let id = finish(true).await;
+    let w = ctx
+        .wait_work(&id, "upgrades", |w| w["upgrades"].is_array())
+        .await;
+    let titles: Vec<_> = w["upgrades"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["New one"], "one that is saved is not suggested");
+    let file = repo.join("CLAUDE.local.md");
+    assert!(!file.exists(), "nothing is saved before you say so");
+
+    let (status, r) = ctx
+        .call(
+            "POST",
+            &format!("/works/{id}/lessons/save"),
+            Some(json!({ "takeaways": w["upgrades"] })),
+        )
+        .await;
+    assert_eq!(status, 200, "{r}");
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("from “Two step task”, until "), "{saved}");
+    assert!(ctx.work(&id).await["upgrades"].is_null(), "saved, so gone");
+
+    // Dismissed: gone, and nothing is written.
+    fs::remove_file(&file).unwrap();
+    let id = finish(true).await;
+    ctx.wait_work(&id, "upgrades", |w| w["upgrades"].is_array())
+        .await;
+    let (status, w) = ctx
+        .call("POST", &format!("/works/{id}/lessons/dismiss"), None)
+        .await;
+    assert_eq!(status, 200, "{w}");
+    assert!(ctx.work(&id).await["upgrades"].is_null());
+    assert!(!file.exists());
+
+    // A work with no repository has no project file, so nothing is suggested for one.
+    let work = ctx
+        .start_work(json!({ "kind": "scratch" }), vec![node_with("n1", &[])])
+        .await;
+    let id = work["id"].as_str().unwrap().to_string();
+    let session = node_session(&work, "n1");
+    fs::write(ctx.workspace_of(&session).await.join("done.txt"), "ok").unwrap();
+    ctx.turn(&session).await;
+    let w = ctx
+        .wait_work(&id, "upgrades", |w| w["upgrades"].is_array())
+        .await;
+    for t in w["upgrades"].as_array().unwrap() {
+        assert_eq!(t["scope"], "everywhere", "{w}");
+    }
+
+    // Off: nothing is suggested.
+    let id = finish(false).await;
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    assert!(ctx.work(&id).await["upgrades"].is_null());
+}

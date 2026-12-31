@@ -442,6 +442,22 @@ One per session (`s:<session id>`) or pull (`p:<pull id>`).
 
 `scope`: `everywhere`, `project`, `note`.
 
+On disk a takeaway is one line under `## Takeaways (SyncAiDync)`:
+
+```text
+- **Title**: body _(2026-12-31, from “the session or work title”, until 2027-06-29)_
+```
+
+- `until` is 180 days after it was saved. After that day new sessions no longer get it, but the
+  line stays in the file, where the agent CLI that owns the file still reads it. Saving a takeaway
+  with the same title moves the dates on and keeps the text. A line with no `until` is kept for
+  good.
+- An agent's first prompt (never a shell's, never on resume, never one starting with `/` or `!`)
+  ends with up to 8 saved takeaways, at most 3,000 characters, fenced and labelled as notes: those
+  sharing the most words with the prompt first, then the repository's, then the newest. They come
+  from every agent's files, less the ones this agent reads by itself where it starts. A session
+  with no first prompt gets none.
+
 ### 7.8 Errors
 
 Every non-2xx JSON response:
@@ -579,6 +595,7 @@ A multi-node effort. Edges are the `depends_on` lists on nodes (never stored twi
   ],
   "gates": [],
   "merged_at": null,
+  "upgrades": [],
   "created_at": 1795000000000,
   "updated_at": 1795000050000
 }
@@ -590,6 +607,9 @@ A multi-node effort. Edges are the `depends_on` lists on nodes (never stored twi
 - `merged_at` is set after a successful Merge into base (manual or Settings auto-merge).
   Auto-merge runs on the server when a worktree work becomes `done` with `auto_merge_when_done`
   on; it is tried once per work per run and skipped (with a `work_notice`) when blocked.
+- `upgrades` (Takeaways, 7.7; left out when empty) are suggested by one agent run when a work
+  becomes `done` with `suggest_upgrades` on. They wait there until saved or dismissed; nothing is
+  written to a file before that. A `work_notice` says they are ready, or why the run failed.
 - A `failed` node whose own session is resumed goes back to `working`. At startup, a `working`
   or `ready` node whose session ended with the last run is marked `failed`.
 - Node `kind`: `fix`, `audit`, `docs`, `review`, `other`.
@@ -898,8 +918,8 @@ All goal routes on a session without a goal → 404.
 | `GET /works` | | `{ works: [Work] }` |
 | `POST /works/draft` | `{ agent, model, prompt, workspace }` (`workspace` as in NewSession; `agent`/`model` for the planner one-shot) | `{ title, nodes }` draft (not persisted); nodes include fit clamped to installed agents |
 | `POST /works` | `{ title, prompt, autonomy, workspace, nodes }` | 201 Work (`running`); starts ready nodes as sessions |
-| `GET /works/settings` | | WorkSettings `{ auto_accept_cleanup, auto_merge_when_done, autonomy, keeper }` (the first two default false; `keeper` defaults true, see 7.9 and the keeper below; `autonomy` defaults true: every node starts with its agent's skip-approvals flag, in every work, unless you turn it off; a work's own `autonomy` still turns it on for that work) |
-| `PUT /works/settings` | WorkSettings (`auto_accept_cleanup` and `auto_merge_when_done` required; `autonomy` and `keeper` kept when left out) | WorkSettings; applied to every work at once (waiting cleanup gates clear, finished works merge) |
+| `GET /works/settings` | | WorkSettings `{ auto_accept_cleanup, auto_merge_when_done, autonomy, keeper, suggest_upgrades }` (the first two default false; `suggest_upgrades` defaults true, see 7.10; `keeper` defaults true, see 7.9 and the keeper below; `autonomy` defaults true: every node starts with its agent's skip-approvals flag, in every work, unless you turn it off; a work's own `autonomy` still turns it on for that work) |
+| `PUT /works/settings` | WorkSettings (`auto_accept_cleanup` and `auto_merge_when_done` required; `autonomy`, `keeper` and `suggest_upgrades` kept when left out) | WorkSettings; applied to every work at once (waiting cleanup gates clear, finished works merge) |
 | `GET /works/{id}` | | Work |
 | `POST /works/{id}/accept` | `{ node }` | Work; accepts that node's pending gate; may unlock `done` |
 | `POST /works/{id}/retry` | `{ node }` | Work; failed node → waiting/ready and spawn again |
@@ -913,6 +933,7 @@ All goal routes on a session without a goal → 404.
 | `POST /works/{id}/drop` | | Work (`dropped`); drops unfinished node goals |
 | `POST /works/{id}/lessons/suggest` | `{ agent, model }` | `{ takeaways }` — Stage 7 upgrades from the work summary |
 | `POST /works/{id}/lessons/save` | `{ takeaways }` | `{ written }` — same destinations as session takeaways |
+| `POST /works/{id}/lessons/dismiss` | | Work with no `upgrades`; saving clears them too |
 | `GET /works/{id}/merge` | | `{ repo, base, branches, blocked }` for frozen worktree nodes; 422 if not `done` |
 | `POST /works/{id}/merge` | | `{ repo, base, merged }` — merges each branch into base (`--no-ff`); never pushes |
 | `DELETE /works/{id}` | | 204; removes the work record (sessions stay unless removed separately) |

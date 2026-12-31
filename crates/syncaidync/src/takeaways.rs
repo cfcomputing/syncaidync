@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use syncaidync_core::{
     build_takeaways_prompt, condense_claude, condense_terminal, merge_takeaways,
-    normalize_takeaway, parse_takeaways_reply, takeaway_destination, AgentId, DestCtx, Session,
-    Takeaway, WorkspaceKind, TRANSCRIPT_BUDGET,
+    normalize_takeaway, parse_takeaways_reply, takeaway_destination, takeaway_stamp, AgentId,
+    DestCtx, Session, Takeaway, WorkspaceKind, TRANSCRIPT_BUDGET,
 };
 
 use crate::git;
@@ -33,11 +33,14 @@ pub async fn destinations_for(session: &Session, sync_home: &Path) -> Destinatio
     }
 }
 
-async fn dest_ctx(session: &Session, sync_home: &Path) -> DestCtx {
+pub async fn dest_ctx(session: &Session, sync_home: &Path) -> DestCtx {
+    dest_ctx_in(resolve_repo_toplevel(session).await, sync_home)
+}
+
+pub fn dest_ctx_in(repo: Option<PathBuf>, sync_home: &Path) -> DestCtx {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/"));
-    let repo = resolve_repo_toplevel(session).await;
     DestCtx {
         home,
         syncaidync_home: sync_home.to_path_buf(),
@@ -129,7 +132,8 @@ pub async fn suggest(
     let reply = oneshot::run(agent, model, &prompt)
         .await
         .map_err(oneshot::OneshotError::into_api)?;
-    Ok(parse_takeaways_reply(&reply))
+    let ctx = dest_ctx(session, sync_home).await;
+    Ok(crate::lessons::only_new(parse_takeaways_reply(&reply), &ctx).await)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -139,10 +143,12 @@ pub struct Written {
     pub count: u32,
 }
 
+/// Write takeaways to their files. `source` is what they came from: a session or a work.
 pub async fn save(
     session: &Session,
     sync_home: &Path,
     takeaways: &[Takeaway],
+    source: &str,
 ) -> Result<Vec<Written>, ApiError> {
     if takeaways.is_empty() {
         return Err(ApiError::bad_request("There are no takeaways to save."));
@@ -180,7 +186,7 @@ pub async fn save(
 
     static SAVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _save = SAVE.lock().await;
-    let date = local_ymd().await?;
+    let stamp = takeaway_stamp(&local_ymd().await?, source);
     let mut written = Vec::new();
     for (path, group) in by_path {
         let existing = match std::fs::read_to_string(&path) {
@@ -192,7 +198,7 @@ pub async fn save(
                 )))
             }
         };
-        let merged = merge_takeaways(&existing, &group, &date);
+        let merged = merge_takeaways(&existing, &group, &stamp);
         store::atomic_write(Path::new(&path), merged.as_bytes())
             .map_err(ApiError::unprocessable)?;
         written.push(Written {
@@ -221,6 +227,14 @@ pub async fn resolve_repo_toplevel(session: &Session) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Today where the person is, or in UTC when the system cannot say.
+pub async fn today() -> String {
+    match local_ymd().await {
+        Ok(d) => d,
+        Err(_) => syncaidync_core::time::format_date(crate::lead::now_ms()),
+    }
 }
 
 async fn local_ymd() -> Result<String, ApiError> {

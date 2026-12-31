@@ -8,11 +8,10 @@ use serde::{Deserialize, Serialize};
 use syncaidync_core::{
     accept_cleanup_gates, accept_gate, add_node, adopt_session, apply_fit, build_postmortem_prompt,
     build_work_draft_prompt, draft_work, drop_node, drop_work, edit_node, freeze_node,
-    lead_may_accept, mark_node_failed, mark_working, new_work, parse_takeaways_reply,
-    parse_work_draft, resume_node, retry_node, retry_node_by_lead, set_node_deps, start_draft,
-    summarize_work, syncaidync_section, takeaway_destination, wants_auto_merge, AgentId, DestCtx,
-    Node, NodeEdit, NodeStatus, Takeaway, Work, WorkSettings, WorkStatus, WorkWorkspace,
-    WorkspaceKind, MAX_LESSONS,
+    lead_may_accept, lesson_lines, mark_node_failed, mark_working, new_work, parse_takeaways_reply,
+    parse_work_draft, pick_lessons, resume_node, retry_node, retry_node_by_lead, set_node_deps,
+    start_draft, summarize_work, wants_auto_merge, AgentId, Node, NodeEdit, NodeStatus, Takeaway,
+    Work, WorkSettings, WorkStatus, WorkWorkspace, WorkspaceKind, MAX_LESSONS,
 };
 use tokio::sync::Mutex;
 
@@ -149,6 +148,10 @@ impl Works {
             g.insert(work.id.clone(), work.clone())
         };
         let changed = before.as_ref() != Some(&work);
+        let finished = work.status == WorkStatus::Done
+            && before
+                .as_ref()
+                .is_some_and(|b| b.status != WorkStatus::Done);
         if changed {
             let lead = self.lead.get().and_then(Weak::upgrade);
             // Before the page hears of the gate, so a gate the lead takes does not alert you.
@@ -160,6 +163,9 @@ impl Works {
             if let Some(lead) = lead {
                 lead.record_work(before.as_ref(), &work).await;
             }
+        }
+        if finished && settings.suggest_upgrades {
+            self.suggest_upgrades_soon(&work);
         }
         if wants_auto_merge(&work, &settings) {
             self.auto_merge_soon(&work.id);
@@ -276,7 +282,7 @@ impl Works {
         let context = crate::goals::draft_context(workspace)
             .await
             .map_err(CreateError::into_api)?;
-        let lessons = gather_lessons(&self.home, workspace, agent).await;
+        let lessons = gather_lessons(&self.home, workspace, prompt).await;
         let draft_prompt = build_work_draft_prompt(prompt, &context, &lessons);
         let reply = crate::oneshot::run(agent, model, &draft_prompt)
             .await
@@ -794,7 +800,82 @@ impl Works {
         let reply = crate::oneshot::run(agent, model, &prompt)
             .await
             .map_err(crate::oneshot::OneshotError::into_api)?;
-        Ok(parse_takeaways_reply(&reply))
+        let repo = match first_session(&work, reg).await {
+            Some(session) => crate::takeaways::resolve_repo_toplevel(&session).await,
+            None => None,
+        };
+        let ctx = crate::takeaways::dest_ctx_in(repo, &self.home);
+        let mut list = parse_takeaways_reply(&reply);
+        if ctx.repo.is_none() {
+            // There is no project file to save these to.
+            for t in list.iter_mut().filter(|t| t.scope == "project") {
+                t.scope = "everywhere".into();
+            }
+        }
+        Ok(crate::lessons::only_new(list, &ctx).await)
+    }
+
+    /// A work just finished: suggest upgrades from it in the background. They wait on the work
+    /// until you save or dismiss them.
+    fn suggest_upgrades_soon(&self, work: &Work) {
+        let installed = installed_agents();
+        let agent = work
+            .nodes
+            .iter()
+            .filter(|n| n.status == NodeStatus::Frozen && n.session.is_some())
+            .map(|n| n.fit.agent)
+            .find(|a| installed.contains(a));
+        let (Some(agent), Some(reg)) = (agent, self.registry.get().and_then(Weak::upgrade)) else {
+            return;
+        };
+        let Some(works) = reg.works() else {
+            return;
+        };
+        let (id, title) = (work.id.clone(), work.title.clone());
+        tokio::spawn(async move {
+            let message = match works.suggest_lessons(&id, agent, None, &reg).await {
+                Ok(list) if list.is_empty() => return,
+                Ok(list) => {
+                    let n = list.len();
+                    if !works.set_upgrades(&id, list).await {
+                        return;
+                    }
+                    let what = if n == 1 { "upgrade" } else { "upgrades" };
+                    format!("“{title}” is done, with {n} {what} to review")
+                }
+                Err(e) => format!("Could not suggest upgrades for “{title}”: {}", e.message),
+            };
+            works.hub.publish(
+                "work_notice",
+                &serde_json::json!({ "id": id, "kind": "", "message": message }),
+            );
+        });
+    }
+
+    /// Put suggestions on a finished work. False when it is gone or has started again.
+    async fn set_upgrades(&self, id: &str, list: Vec<Takeaway>) -> bool {
+        let _op = self.op.lock().await;
+        let Some(mut work) = self.get(id).await else {
+            return false;
+        };
+        if work.status != WorkStatus::Done {
+            return false;
+        }
+        work.upgrades = list;
+        self.store_publish(work).await;
+        true
+    }
+
+    /// Forget the suggestions waiting on a work.
+    pub async fn dismiss_upgrades(&self, id: &str) -> Result<Work, ApiError> {
+        let _op = self.op.lock().await;
+        let mut work = self
+            .get(id)
+            .await
+            .ok_or_else(|| ApiError::not_found("No work with that id."))?;
+        work.upgrades.clear();
+        self.store_publish(work.clone()).await;
+        Ok(work)
     }
 
     pub async fn save_lessons(
@@ -812,7 +893,11 @@ impl Works {
                 "No session from this work to choose where upgrades are written.",
             )
         })?;
-        crate::takeaways::save(&session, &self.home, takeaways).await
+        let written = crate::takeaways::save(&session, &self.home, takeaways, &work.title).await?;
+        if !work.upgrades.is_empty() {
+            self.dismiss_upgrades(id).await?;
+        }
+        Ok(written)
     }
 
     pub async fn merge_preview(
@@ -1081,69 +1166,12 @@ async fn free_branch(repo: &str, branch: &str) -> String {
     branch.to_string()
 }
 
-/// SyncAiDync takeaway sections from note / everywhere / project files for the draft agent.
-async fn gather_lessons(home: &Path, workspace: &CreateWorkspace, agent: AgentId) -> String {
-    let user_home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"));
-    let repo = draft_repo_path(workspace).await;
-    let ctx = DestCtx {
-        home: user_home,
-        syncaidync_home: home.to_path_buf(),
-        repo: repo.clone(),
-        claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
-        codex_home: std::env::var_os("CODEX_HOME").map(PathBuf::from),
-        pi_coding_agent_dir: std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from),
-    };
-
-    let mut chunks: Vec<(String, String)> = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-
-    let mut push_path = |label: &str, path: &Path| {
-        let Ok(bytes) = std::fs::read(path) else {
-            return;
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let section = syncaidync_section(&text);
-        if section.is_empty() {
-            return;
-        }
-        let key = path.to_string_lossy().into_owned();
-        if !seen.insert(key) {
-            return;
-        }
-        chunks.push((label.to_string(), section));
-    };
-
-    push_path("note", &home.join("notes").join("everywhere.md"));
-    if let Some(path) = takeaway_destination(agent, "everywhere", &ctx) {
-        push_path("everywhere", Path::new(&path));
-    }
-    if let Some(repo) = &repo {
-        for name in ["AGENTS.md", "CLAUDE.local.md", "CLAUDE.md"] {
-            push_path("project", &repo.join(name));
-        }
-    }
-
-    if chunks.is_empty() {
-        return String::new();
-    }
-
-    let mut out = String::new();
-    for (label, body) in chunks {
-        if out.chars().count() >= MAX_LESSONS {
-            break;
-        }
-        out.push_str("# ");
-        out.push_str(&label);
-        out.push('\n');
-        out.push_str(&body);
-        if !body.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push('\n');
-    }
-    out.chars().take(MAX_LESSONS).collect()
+/// Saved takeaways for planning a work here, the ones closest to its prompt first.
+async fn gather_lessons(home: &Path, workspace: &CreateWorkspace, prompt: &str) -> String {
+    let ctx = crate::takeaways::dest_ctx_in(draft_repo_path(workspace).await, home);
+    let today = crate::takeaways::today().await;
+    let all = crate::lessons::collect(&ctx);
+    lesson_lines(&pick_lessons(all, prompt, &today, usize::MAX, MAX_LESSONS))
 }
 
 async fn draft_repo_path(workspace: &CreateWorkspace) -> Option<PathBuf> {

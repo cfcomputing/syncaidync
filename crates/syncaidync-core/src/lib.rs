@@ -71,9 +71,10 @@ pub use ring::ByteRing;
 pub use signal::{apply, Signal};
 pub use startup::{find_marker, normalize_tail, strip_ansi, Marker};
 pub use takeaways::{
-    build_prompt as build_takeaways_prompt, destination as takeaway_destination,
+    build_prompt as build_takeaways_prompt, destination as takeaway_destination, lesson_lines,
     merge as merge_takeaways, normalize_takeaway, parse_reply as parse_takeaways_reply,
-    syncaidync_section, DestCtx, Takeaway,
+    pick_lessons, read_lessons, stamp as takeaway_stamp, title_key, with_lessons, DestCtx, Lesson,
+    Takeaway, MAX_SESSION_LESSONS, MAX_SESSION_LESSON_CHARS,
 };
 pub use transcript::{condense_claude, condense_terminal, DEFAULT_BUDGET as TRANSCRIPT_BUDGET};
 pub use work::{

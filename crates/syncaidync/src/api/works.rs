@@ -92,6 +92,8 @@ struct SettingsBody {
     autonomy: Option<bool>,
     #[serde(default)]
     keeper: Option<bool>,
+    #[serde(default)]
+    suggest_upgrades: Option<bool>,
 }
 
 pub async fn settings_put(state: &AppState, req: Request<Incoming>) -> ApiResult<Response<Body>> {
@@ -102,6 +104,9 @@ pub async fn settings_put(state: &AppState, req: Request<Incoming>) -> ApiResult
         auto_merge_when_done: body.auto_merge_when_done,
         autonomy: body.autonomy.unwrap_or(works.settings().autonomy),
         keeper: body.keeper.unwrap_or(works.settings().keeper),
+        suggest_upgrades: body
+            .suggest_upgrades
+            .unwrap_or(works.settings().suggest_upgrades),
     };
     json_response(StatusCode::OK, &works.set_settings(next).await)
 }
@@ -281,6 +286,11 @@ pub async fn lessons_save(
         .save_lessons(id, &body.takeaways, registry(state)?.as_ref())
         .await?;
     json_response(StatusCode::OK, &serde_json::json!({ "written": written }))
+}
+
+pub async fn lessons_dismiss(state: &AppState, id: &str) -> ApiResult<Response<Body>> {
+    let work = works(state)?.dismiss_upgrades(id).await?;
+    json_response(StatusCode::OK, &work)
 }
 
 pub async fn merge_preview(state: &AppState, id: &str) -> ApiResult<Response<Body>> {

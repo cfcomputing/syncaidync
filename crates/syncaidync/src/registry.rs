@@ -1104,7 +1104,13 @@ impl Registry {
         let launch_prompt: Option<String> = if session.agent == AgentId::Shell {
             session.prompt.clone()
         } else {
-            crate::goals::brief_for(session).or_else(|| session.prompt.clone())
+            let first = crate::goals::brief_for(session).or_else(|| session.prompt.clone());
+            match first {
+                Some(p) if !had_agent_session => {
+                    Some(crate::lessons::add_to_prompt(session, &self.home, p).await)
+                }
+                other => other,
+            }
         };
         let req = syncaidync_core::LaunchRequest {
             session_id: &session.id,
