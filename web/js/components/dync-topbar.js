@@ -7,6 +7,7 @@ import { openAsk } from "./dync-ask.js";
 import { askLabel, openAsks, readySessions } from "../lib/asks.js";
 import { openAskCard } from "../lib/alerts.js";
 import { nodeWaitLabel } from "../lib/nodewait.js";
+import { openFolder } from "./dync-open-folder.js";
 import { openImport } from "./dync-import.js";
 import { openSettings } from "./dync-settings.js";
 import { store } from "../lib/store.js";
@@ -86,6 +87,7 @@ export class DyncTopbar extends DyncElement {
 
           <div class="tb-group" role="group" aria-label="App">
             ${raw(tbButton({ icon: "plus", label: "Ask", title: "Ask the lead (Alt+N): say what you want; it routes the work into a graph", cls: "tb-primary", attrs: 'data-action="ask"' }))}
+            ${raw(tbButton({ icon: "folder-open", label: "Open", title: "Open folder (Alt+O): edit files beside a terminal in any folder", attrs: 'data-action="open-folder"' }))}
             ${raw(tbButton({ icon: "graph", label: "Center", title: "Command center: talk to the lead beside the graph", attrs: 'data-action="center"' }))}
             ${raw(tbButton({ icon: "rows", label: "Board", title: "Board: every session and work as cards", attrs: 'data-action="board"' }))}
             ${raw(tbButton({ icon: "journal", label: "Journal", title: "Journal: what happened in your works, and notes for the lead", attrs: 'data-action="journal"' }))}
@@ -120,6 +122,10 @@ export class DyncTopbar extends DyncElement {
       if (action === "ask") {
         ev.preventDefault();
         openAsk();
+        return;
+      }
+      if (action === "open-folder") {
+        openFolder();
         return;
       }
       if (action === "tidy") {
@@ -193,11 +199,15 @@ export class DyncTopbar extends DyncElement {
     this.on(window, "dync-update", paintUpdate);
     paintUpdate();
 
-    // Alt+N: Ask the lead. (On macOS Alt+N types a dead key, so match the physical key.)
+    // Alt+N: Ask the lead. Alt+O: open a folder. (On macOS Alt+N types a dead key, so match the physical key.)
     this.on(window, "keydown", (ev) => {
       if (ev.altKey && !ev.metaKey && !ev.ctrlKey && (ev.code === "KeyN" || ev.key === "n" || ev.key === "N")) {
         ev.preventDefault();
         openAsk();
+      }
+      if (ev.altKey && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && ev.code === "KeyO") {
+        ev.preventDefault();
+        openFolder();
       }
     });
   }

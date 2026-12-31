@@ -119,6 +119,9 @@ pub enum CreateWorkspace {
     },
     Folder {
         path: String,
+        /// Make the folder first when it is not there yet.
+        #[serde(default)]
+        create: bool,
     },
     Scratch {},
 }
@@ -1327,9 +1330,16 @@ impl Registry {
                     .await
                     .map_err(CreateError::from_workspace)
             }
-            CreateWorkspace::Folder { path } => crate::workspaces::create_folder(&path)
-                .await
-                .map_err(CreateError::from_workspace),
+            CreateWorkspace::Folder { path, create } => {
+                let path = if create {
+                    crate::workspaces::make_folder(&path).map_err(CreateError::from_workspace)?
+                } else {
+                    path
+                };
+                crate::workspaces::create_folder(&path)
+                    .await
+                    .map_err(CreateError::from_workspace)
+            }
             CreateWorkspace::Scratch {} => {
                 crate::workspaces::create_scratch(&self.home, session_id)
                     .map_err(CreateError::from_workspace)

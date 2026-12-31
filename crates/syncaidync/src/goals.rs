@@ -1740,7 +1740,7 @@ pub async fn missing_guards(
                 }
             }
         }
-        CreateWorkspace::Folder { path } => {
+        CreateWorkspace::Folder { path, .. } => {
             let root = crate::workspaces::expand_tilde(path);
             for g in guards {
                 let missing = match crate::files::resolve(&root, &g) {
@@ -1794,7 +1794,7 @@ pub async fn draft_context(
             }
             Ok(render_context(&paths, &files))
         }
-        CreateWorkspace::Folder { path } => {
+        CreateWorkspace::Folder { path, .. } => {
             let root = crate::workspaces::expand_tilde(path);
             if !root.is_dir() {
                 return Err(CreateError::bad_request("That path is not a folder."));

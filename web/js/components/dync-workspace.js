@@ -44,6 +44,8 @@ export class DyncWorkspace extends DyncElement {
   #layout = null;
   /** Fill: every tool as tabs in one panel that fits the viewport. */
   #fill = false;
+  /** Opened with Open folder: Files gets the large side, and other sessions do not copy it. */
+  #editor = false;
   #panels = new Map();
   #activeGroup = null; // the panel you last clicked or typed in
   #dragTool = null;
@@ -81,7 +83,7 @@ export class DyncWorkspace extends DyncElement {
         return;
       }
       if (action === "reset") {
-        this.#panelsLayout = defaultLayout(this.#width || 1200, this.#height || 700);
+        this.#panelsLayout = defaultLayout(this.#width || 1200, this.#height || 700, { editor: this.#editor });
         this.#layout = this.#fill
           ? toFillLayout(this.#panelsLayout, this.#width, this.#height, {
               active: activeTool(this.#panelsLayout),
@@ -229,6 +231,7 @@ export class DyncWorkspace extends DyncElement {
     this.#paintHeader();
     this.#syncFillChrome();
     this.#paintLayout(true);
+    if (r.tool === "files") this.focusTool("files");
   }
 
   /**
@@ -339,6 +342,7 @@ export class DyncWorkspace extends DyncElement {
     }
     const raw = prefs.get(this.#prefsKey(), null);
     if (raw) {
+      this.#editor = !!raw.editor;
       this.#fill = !!raw.fill;
       this.#panelsLayout = normalize(raw, this.#width, this.#height);
       this.#layout = this.#fill
@@ -349,6 +353,14 @@ export class DyncWorkspace extends DyncElement {
                 : activeTool(this.#panelsLayout),
           })
         : this.#panelsLayout;
+      return;
+    }
+    if (route.current().tool === "files") {
+      this.#editor = true;
+      this.#fill = false;
+      this.#panelsLayout = defaultLayout(this.#width, this.#height, { editor: true });
+      this.#layout = this.#panelsLayout;
+      this.#save();
       return;
     }
     const seed = prefs.get("workspace-seed", null);
@@ -363,11 +375,12 @@ export class DyncWorkspace extends DyncElement {
     const payload = {
       ...this.#panelsLayout,
       fill: this.#fill,
+      editor: this.#editor,
       fillActive: this.#fill ? activeTool(this.#layout) : undefined,
     };
     prefs.set(this.#prefsKey(), payload);
     // Next new session starts from the free arrangement (not Fill).
-    prefs.set("workspace-seed", this.#panelsLayout);
+    if (!this.#editor) prefs.set("workspace-seed", this.#panelsLayout);
   }
 
   /** Resize the current fill panel in place (keeps the same group id / mounted tools). */

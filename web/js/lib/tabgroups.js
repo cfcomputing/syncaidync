@@ -152,8 +152,9 @@ export function toFillLayout(layout, width, height, { active } = {}) {
 
 /**
  * Default: Terminal left 58% width; Files/Changes/Session tabs on the right, Changes active.
+ * `review` gives Changes more room. `editor`: Files left with more room, Terminal on the right.
  */
-export function defaultLayout(width, height, { review = false } = {}) {
+export function defaultLayout(width, height, { review = false, editor = false } = {}) {
   const W = Math.max(Number(width) || 1200, 640);
   const H = Math.max(Number(height) || 800, 400);
   const margin = 16;
@@ -162,20 +163,22 @@ export function defaultLayout(width, height, { review = false } = {}) {
   const innerH = H - margin * 2;
   const leftW = review ? Math.max(260, Math.round(innerW * 0.33)) : Math.round(innerW * 0.58);
   const rightW = Math.max(320, innerW - leftW - gap);
+  const left = editor ? ["files", "changes", "session"] : ["terminal"];
+  const right = editor ? ["terminal"] : ["files", "changes", "session"];
   return {
     groups: [
       {
         id: "g1",
-        tabs: ["terminal"],
-        active: "terminal",
+        tabs: left,
+        active: left[0],
         rect: { x: margin, y: margin, w: leftW, h: innerH, z: 1 },
         opacity: 1,
         idleOpacity: 1,
       },
       {
         id: "g2",
-        tabs: ["files", "changes", "session"],
-        active: "changes",
+        tabs: right,
+        active: editor ? "terminal" : "changes",
         rect: { x: margin + leftW + gap, y: margin, w: rightW, h: innerH, z: 2 },
         opacity: 1,
         idleOpacity: 1,

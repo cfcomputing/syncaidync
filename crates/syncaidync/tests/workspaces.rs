@@ -434,3 +434,89 @@ async fn remove_refuses_outside_home() {
     let _ = std::fs::remove_dir_all(&outside);
     ts2.shutdown().await;
 }
+
+#[tokio::test]
+async fn folder_session_can_make_its_folder() {
+    let root = std::env::temp_dir().join(format!("syncaidync-mk-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("repo/.git")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let ts = start_server().await;
+    let headers = auth_headers(&ts).await;
+    let header_refs: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let new = root.join("new app");
+    let at = |p: &str| root.join(p).to_string_lossy().into_owned();
+    let cases = [
+        // Without `create` a missing folder is still refused.
+        (json!({ "kind": "folder", "path": at("new app") }), 400),
+        (
+            json!({ "kind": "folder", "path": at("new app"), "create": true }),
+            201,
+        ),
+        // One that is there already opens as it is.
+        (
+            json!({ "kind": "folder", "path": at("new app"), "create": true }),
+            201,
+        ),
+        (
+            json!({ "kind": "folder", "path": at("no/such/place"), "create": true }),
+            400,
+        ),
+        (
+            json!({ "kind": "folder", "path": at("repo/.git/x"), "create": true }),
+            400,
+        ),
+        (
+            json!({ "kind": "folder", "path": at("new app/.."), "create": true }),
+            400,
+        ),
+        (
+            json!({ "kind": "folder", "path": "relative", "create": true }),
+            400,
+        ),
+    ];
+    let mut last = None;
+    for (workspace, want) in cases {
+        let body =
+            serde_json::to_vec(&json!({ "agent": "shell", "workspace": workspace })).unwrap();
+        let (status, _, resp) = request(
+            "POST",
+            &format!("{}/api/v1/sessions", ts.base()),
+            &ts.host(),
+            &header_refs,
+            Some(&body),
+        )
+        .await;
+        let text = String::from_utf8_lossy(&resp).into_owned();
+        assert_eq!(status, want, "{workspace}: {text}");
+        if want == 201 {
+            last = Some(serde_json::from_slice::<serde_json::Value>(&resp).unwrap());
+            std::fs::write(new.join("keep.txt"), "mine").unwrap();
+        }
+    }
+    assert!(!root.join("no").exists());
+    assert!(!root.join("repo/.git/x").exists());
+
+    // The folder is yours: removing the session never deletes it.
+    let session = last.unwrap();
+    assert_eq!(session["workspace"]["owned"], false);
+    let id = session["id"].as_str().unwrap();
+    let (status, _, _) = request(
+        "DELETE",
+        &format!("{}/api/v1/sessions/{id}?workspace=remove", ts.base()),
+        &ts.host(),
+        &header_refs,
+        None,
+    )
+    .await;
+    assert_eq!(status, 204);
+    assert_eq!(
+        std::fs::read_to_string(new.join("keep.txt")).unwrap(),
+        "mine"
+    );
+
+    ts.shutdown().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

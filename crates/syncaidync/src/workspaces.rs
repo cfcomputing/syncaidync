@@ -162,6 +162,40 @@ pub async fn create_worktree(
     })
 }
 
+/// Make one new folder inside a folder that exists, and return its real path. A folder that is
+/// already there is left as it is. Only the last part of the path is made, so a mistyped path
+/// does not leave a trail of folders.
+pub fn make_folder(path: &str) -> Result<String, WorkspaceError> {
+    let path = expand_tilde(path.trim());
+    if !path.is_absolute() {
+        return Err(WorkspaceError::bad(
+            "Give the folder’s full path, starting with / or ~/.",
+        ));
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(WorkspaceError::bad("Give the new folder a name."));
+    };
+    let parent = parent
+        .canonicalize()
+        .ok()
+        .filter(|p| p.is_dir())
+        .ok_or_else(|| WorkspaceError::bad("The folder to make it in does not exist."))?;
+    let target = parent.join(name);
+    if target.iter().any(|part| part.eq_ignore_ascii_case(".git")) {
+        return Err(WorkspaceError::bad("Folders cannot be made inside .git."));
+    }
+    match std::fs::create_dir(&target) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => {
+            return Err(WorkspaceError::unprocessable(format!(
+                "Could not make that folder: {e}"
+            )))
+        }
+    }
+    Ok(target.to_string_lossy().into_owned())
+}
+
 pub async fn create_folder(path: &str) -> Result<Workspace, WorkspaceError> {
     let path = expand_tilde(path);
     let meta =

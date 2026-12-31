@@ -81,6 +81,7 @@ was deferred.
 | WO-44 | A lead that can manage | [27](27-phase-17-lead-first.md) | 42 | both | done |
 | WO-45 | Retire the board | [27](27-phase-17-lead-first.md) | 43 | web | todo |
 | WO-46 | Pick a node to zoom in, see its terminal and ask the lead | [Command center](../../README.md) | 43 | web | done |
+| WO-47 | Open folder: edit any folder beside a terminal | [Tour](../../README.md) | 06, 11 | both | done |
 
 ## What can run side by side
 

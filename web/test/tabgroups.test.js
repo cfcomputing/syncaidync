@@ -16,6 +16,14 @@ import {
 } from "../js/lib/tabgroups.js";
 
 describe("defaultLayout", () => {
+  it("gives Files the large side for an opened folder", () => {
+    const { groups: [files, terminal] } = defaultLayout(1200, 800, { editor: true });
+    assert.equal(files.active, "files");
+    assert.deepEqual(terminal.tabs, ["terminal"]);
+    assert.ok(files.rect.w > terminal.rect.w);
+    assert.ok(files.rect.x + files.rect.w <= terminal.rect.x);
+  });
+
   it("gives the review diff more room while keeping Terminal visible", () => {
     const { groups: [terminal, changes] } = defaultLayout(1200, 800, { review: true });
     assert.equal(terminal.active, "terminal");

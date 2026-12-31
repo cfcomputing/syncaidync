@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Open any folder**: **Open** in the top bar (Alt+O) opens a folder with Files beside a terminal,
+  for editing and ad-hoc work without an agent. Browse to a folder, pick a recent one, or name a
+  new one to make it. A folder that is already open goes back to its session.
 - **Open session** is back beside a node's terminal output, so its files and changes are one click
   away. In 0.1.9 it was only under **Details**.
 

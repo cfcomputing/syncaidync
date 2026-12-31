@@ -862,8 +862,9 @@ NewSession:
 }
 ```
 
-`workspace` is one of `{ kind: "worktree", repo, base, branch }`, `{ kind: "folder", path }`,
-`{ kind: "scratch" }`.
+`workspace` is one of `{ kind: "worktree", repo, base, branch }`, `{ kind: "folder", path, create? }`,
+`{ kind: "scratch" }`. With `create: true` a missing folder is made first: one folder, inside one
+that exists, never in `.git`. It is not `owned`, so removing the session never deletes it.
 
 NewSession may also carry `goal`: `{ text, criteria: [{ id, text }], checks: [{ id, criterion,
 title, kind, stage, command, guards, timeout_s, why }], limits, baseline_on, reviewer }`. The

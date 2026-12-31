@@ -50,6 +50,7 @@ export const icons = {
   ),
   file: svg('<path d="M8 4.5h5.5L17.5 8.5V19a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1z"/><path d="M13.5 4.5V8.5h4"/>'),
   folder: svg('<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H9l1.5 2H18.5A1.5 1.5 0 0 1 20 10.5v6A1.5 1.5 0 0 1 18.5 18h-13A1.5 1.5 0 0 1 4 16.5v-8z"/>'),
+  "folder-open": svg('<path d="M4 17V7.5A1.5 1.5 0 0 1 5.5 6H9l1.5 2h6A1.5 1.5 0 0 1 18 9.5V11"/><path d="M4 17l2.2-5a1.5 1.5 0 0 1 1.4-1H20l-2.3 6a1.5 1.5 0 0 1-1.4 1H5a1 1 0 0 1-1-1z"/>'),
   diff: svg('<path d="M8 5v14M16 5v14M5 9h6M13 15h6"/>'),
   terminal: svg('<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7 10l3 2-3 2M12 14h5"/>'),
   info: svg('<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/>'),

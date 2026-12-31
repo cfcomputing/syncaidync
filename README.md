@@ -101,6 +101,8 @@ leave a note for the agent. The terminal stays within reach while you review.
 - **Command center** opens on the graph. Pick a node to see its terminal output and ask the
   lead about it. Each node keeps its own unsent draft while you switch between nodes.
   **Show all** returns to the overview. **Ask** opens the lead conversation on its own.
+- **Open** (Alt+O) opens any folder, or makes a new one, with Files beside a terminal and no
+  agent. Opening the same folder again returns to the session it has.
 - **Board** switches between rows, a grid, and free placement. Open a session for the full
   workspace or use its terminal from the card.
 - **Your move** puts sessions that need you in one place. Snooze a session to hide it from
@@ -128,6 +130,7 @@ leave a note for the agent. The terminal stays within reach while you review.
 |---|---|
 | `Alt+]` / `Alt+[` | Focus the next or previous session |
 | `Alt+N` | Ask the lead |
+| `Alt+O` | Open a folder |
 | `Alt+Enter` | Open the focused session’s workspace |
 | `Alt+Z` | Snooze or wake the focused session |
 | `Alt+0` | Back to the command center or board |

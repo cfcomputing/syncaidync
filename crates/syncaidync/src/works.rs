@@ -1156,7 +1156,7 @@ async fn draft_repo_path(workspace: &CreateWorkspace) -> Option<PathBuf> {
             }
             git::toplevel(&root).await.ok()
         }
-        CreateWorkspace::Folder { path } => {
+        CreateWorkspace::Folder { path, .. } => {
             let root = workspaces::expand_tilde(path);
             if !root.is_dir() {
                 return None;
@@ -1282,7 +1282,10 @@ pub fn workspace_to_create(ws: &WorkWorkspace) -> CreateWorkspace {
             base: base.clone().unwrap_or_else(|| "HEAD".into()),
             branch: "dync/draft".into(),
         },
-        WorkWorkspace::Folder { path } => CreateWorkspace::Folder { path: path.clone() },
+        WorkWorkspace::Folder { path } => CreateWorkspace::Folder {
+            path: path.clone(),
+            create: false,
+        },
         WorkWorkspace::Scratch => CreateWorkspace::Scratch {},
     }
 }
