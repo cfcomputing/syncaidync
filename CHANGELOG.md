@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.10
 
 - **Open any folder**: **Open** in the top bar (Alt+O) opens a folder with Files beside a terminal,
   for editing and ad-hoc work without an agent. Browse to a folder, pick a recent one, or name a
