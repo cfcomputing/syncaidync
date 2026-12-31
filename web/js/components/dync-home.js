@@ -6,6 +6,7 @@ import { askLabel, openAsks } from "../lib/asks.js";
 import { openAskCard } from "../lib/alerts.js";
 import { chooseShown, homeTabs, nodePanel } from "../lib/home.js";
 import * as prefs from "../lib/prefs.js";
+import * as route from "../lib/route.js";
 import "./dync-driver.js";
 import "./dync-terminal.js";
 import "./dync-center.js";
@@ -39,6 +40,7 @@ export class DyncHome extends DyncElement {
           <header class="home-panel-head">
             <strong data-heading></strong>
             <span class="muted sm" data-panel-state></span>
+            <button type="button" class="ghost sm" data-panel-session title="Open its terminal, files and changes" hidden>Open session</button>
             <button type="button" class="ghost sm" data-close-panel title="Close (Esc)">Close</button>
           </header>
           <div class="home-preview" data-preview role="region" aria-label="Terminal output. Messages go through the lead." hidden></div>
@@ -56,6 +58,8 @@ export class DyncHome extends DyncElement {
     );
     this.on(this, "click", (ev) => {
       if (ev.target.closest("[data-close-panel]")) return void this.#close();
+      const session = ev.target.closest("[data-panel-session]");
+      if (session) return void route.go({ name: "session", id: session.dataset.panelSession });
       if (ev.target.closest("[data-preview]")) return void this.ask();
       if (ev.detail && ev.target.closest(".wg-node") && this.#target?.node) return void this.ask();
       if (this.#fixed) return;
@@ -120,6 +124,11 @@ export class DyncHome extends DyncElement {
     this.toggleAttribute("talking", visible);
     this.querySelector("[data-heading]").textContent = node?.title || "Ask the lead";
     this.querySelector("[data-close-panel]").hidden = !this.#shown;
+    // An archived session has no terminal here, but its files and changes still open.
+    const own = node && store.works.get(node.about.work).nodes.find((n) => n.id === node.about.node).session;
+    const open = this.querySelector("[data-panel-session]");
+    open.hidden = !own || !store.sessions.has(own);
+    open.dataset.panelSession = own || "";
     const preview = this.querySelector("[data-preview]");
     const sid = node?.session;
     this.querySelector("[data-panel-state]").textContent = sid

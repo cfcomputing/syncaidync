@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Open session** is back beside a node's terminal output, so its files and changes are one click
+  away. In 0.1.9 it was only under **Details**.
+
 ## 0.1.9
 
 - **Pick a node to focus on it**: the command center opens on the graph, with the conversation
