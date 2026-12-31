@@ -344,10 +344,15 @@ a positional prompt starts an interactive session rather than a print-and-exit r
 
 | | |
 |---|---|
-| Binary | `agent` (also look for `cursor-agent`) |
+| Binary | `agent` (also look for `cursor-agent`), only when the real file is Cursor's |
 | Observes | Activity |
 | Model suggestions | none (free text; `agent --list-models` shows them) |
 | History | No |
+
+Other CLIs also install a command named `agent`. The name counts as Cursor only when the file it
+resolves to is in a folder named for Cursor (its installer uses
+`~/.local/share/cursor-agent/versions/`) or carries its name, below the home folder. The program
+is never run to find out. `SYNCAIDYNC_BIN_CURSOR` skips the check.
 
 **Start**
 

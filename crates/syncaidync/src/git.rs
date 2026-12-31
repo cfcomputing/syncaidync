@@ -48,16 +48,29 @@ pub async fn run_paths(cwd: &Path, args: &[&str]) -> Result<Vec<String>, GitErro
         .map_err(|_| GitError::new("Git reported a path that is not valid UTF-8.", ""))
 }
 
+/// Every git command SyncAiDync runs starts here.
+///
+/// A folder's own `.git/config` can name programs for git to run, and just looking at a folder
+/// (its status, its changes) must not start one. Hooks, content filters and signing are left as
+/// the person set them: commits, merges and an honest status need them.
+pub fn command() -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.env_remove("SYNCAIDYNC_KEY")
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "log.showSignature=false"]);
+    cmd
+}
+
 async fn run_bytes(cwd: &Path, args: &[&str], limit: Duration) -> Result<Vec<u8>, GitError> {
-    let mut cmd = Command::new("git");
-    cmd.env_remove("SYNCAIDYNC_KEY");
+    let mut cmd = Command::from(command());
     cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .kill_on_drop(true);
 
     let child = cmd
@@ -280,6 +293,64 @@ mod tests {
         assert_eq!(default_branch(&dir).await.unwrap(), "main");
         let head = head_commit(&dir).await.unwrap();
         assert_eq!(head.len(), 40);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A repository whose config names a program for every setting a read could trip over.
+    #[tokio::test]
+    async fn looking_at_a_folder_runs_nothing_its_config_names() {
+        let dir = temp_repo();
+        let ran = dir.join(".git").join("ran");
+        let script = dir.join(".git").join("planted.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", ran.display()),
+        )
+        .unwrap();
+        let run_it = format!("sh '{}'", script.display());
+        for (key, value) in [
+            ("core.fsmonitor", run_it.as_str()),
+            ("diff.external", run_it.as_str()),
+            ("diff.planted.textconv", run_it.as_str()),
+            ("diff.planted.command", run_it.as_str()),
+            ("log.showSignature", "true"),
+            ("gpg.program", run_it.as_str()),
+        ] {
+            assert!(StdCommand::new("git")
+                .args(["config", key, value])
+                .current_dir(&dir)
+                .status()
+                .unwrap()
+                .success());
+        }
+        std::fs::write(dir.join(".git/info/attributes"), "* diff=planted\n").unwrap();
+        std::fs::write(dir.join("README"), "changed").unwrap();
+        let head = head_commit(&dir).await.unwrap();
+
+        // The planted config does run for a plain git, so the checks below mean something.
+        let _ = StdCommand::new("git")
+            .args(["status", "--porcelain"])
+            .current_dir(&dir)
+            .output();
+        assert!(
+            ran.exists(),
+            "the planted program should run without the guard"
+        );
+        std::fs::remove_file(&ran).unwrap();
+
+        assert!(is_dirty(&dir).await.unwrap());
+        run(&dir, &["log", "--oneline", "-n", "5"]).await.unwrap();
+        let found = crate::files::find(&dir, "readme").ok().unwrap();
+        assert_eq!(found.paths, vec!["README".to_string()]);
+        let set = crate::changes::gather(crate::changes::ChangeSource::Folder {
+            root: dir.clone(),
+            base_commit: head,
+            base_label: "main".into(),
+        })
+        .unwrap();
+        assert_eq!(set.files.len(), 1);
+        let what = std::fs::read_to_string(&ran).unwrap_or_default();
+        assert!(what.is_empty(), "ran: {what}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

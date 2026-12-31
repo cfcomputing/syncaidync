@@ -1384,6 +1384,8 @@ async fn uncommitted(root: &Path) -> Result<Vec<String>, CreateError> {
         root,
         &[
             "diff",
+            "--no-ext-diff",
+            "--no-textconv",
             "--relative",
             "--name-only",
             "--no-renames",

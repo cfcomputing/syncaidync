@@ -61,12 +61,39 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn find_on_path(names: &[&str]) -> Option<PathBuf> {
-    let dirs = search_dirs();
+/// Whether a program found by name is this agent's CLI. Other CLIs also install themselves as
+/// `agent` (some as `cursor-agent` too), so for Cursor the real file behind the name must be in
+/// one of its own folders, or carry its name. The program is never run to find out.
+fn is_really(id: AgentId, candidate: &Path, home: Option<&Path>) -> bool {
+    if id != AgentId::Cursor {
+        return true;
+    }
+    let Ok(real) = candidate.canonicalize() else {
+        return false;
+    };
+    // A person's own folder name says nothing about the program.
+    let home = home.and_then(|h| h.canonicalize().ok());
+    let rel = home
+        .and_then(|h| real.strip_prefix(h).ok().map(Path::to_path_buf))
+        .unwrap_or(real);
+    rel.components().any(|c| {
+        c.as_os_str()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains("cursor")
+    })
+}
+
+fn find_on_path(id: AgentId, names: &[&str]) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    find_in(&search_dirs(), id, names, home.as_deref())
+}
+
+fn find_in(dirs: &[PathBuf], id: AgentId, names: &[&str], home: Option<&Path>) -> Option<PathBuf> {
     for name in names {
-        for dir in &dirs {
+        for dir in dirs {
             let candidate = dir.join(name);
-            if candidate.is_file() {
+            if candidate.is_file() && is_really(id, &candidate, home) {
                 return Some(candidate);
             }
         }
@@ -79,19 +106,16 @@ pub fn find_bin(id: AgentId) -> Option<PathBuf> {
         return Some(p);
     }
     let adapter = adapter_for(id)?;
-    find_on_path(adapter.bin_names())
+    find_on_path(id, adapter.bin_names())
 }
 
 pub fn resolve_bin_for_launch(id: AgentId, plan_bin: &str) -> Result<String, String> {
     if let Some(p) = find_bin(id) {
         return Ok(p.to_string_lossy().into_owned());
     }
-    // Fall back to whatever the plan put first (may work if PATH is set for the child).
-    if Path::new(plan_bin).is_file() {
-        return Ok(plan_bin.to_string());
-    }
-    // Try bare name on PATH via which-style
-    if find_on_path(&[plan_bin]).is_some() {
+    // An absolute path from the plan. A bare name was already looked for above.
+    let plan = Path::new(plan_bin);
+    if plan.is_absolute() && plan.is_file() {
         return Ok(plan_bin.to_string());
     }
     Err(format!(
@@ -405,5 +429,34 @@ composer-2.5 - Composer 2.5
                 "composer-2.5".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn another_cli_named_agent_is_not_cursor() {
+        // The home folder's own name must not count.
+        let home = std::env::temp_dir().join(format!("cursor-home-{}", crate::ids::uuid_v4()));
+        let bin = home.join(".local/bin");
+        let other = home.join(".other/bin");
+        let version = home.join(".local/share/cursor-agent/versions/1");
+        for d in [&bin, &other, &version] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(other.join("agent-host"), "").unwrap();
+        std::fs::write(version.join("cursor-agent"), "").unwrap();
+        let names = ["agent", "cursor-agent"];
+        let dirs = [bin.clone()];
+        for name in names {
+            std::os::unix::fs::symlink(other.join("agent-host"), bin.join(name)).unwrap();
+        }
+        assert_eq!(find_in(&dirs, AgentId::Cursor, &names, Some(&home)), None);
+
+        // Cursor under its older name is found past the other CLI's `agent`.
+        std::fs::remove_file(bin.join("cursor-agent")).unwrap();
+        std::os::unix::fs::symlink(version.join("cursor-agent"), bin.join("cursor-agent")).unwrap();
+        assert_eq!(
+            find_in(&dirs, AgentId::Cursor, &names, Some(&home)),
+            Some(bin.join("cursor-agent"))
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

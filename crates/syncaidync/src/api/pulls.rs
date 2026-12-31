@@ -232,12 +232,9 @@ pub async fn get_file(state: &AppState, id: &str, query: &str) -> ApiResult<Resp
         // path to exist on disk — the blob comes from `git show` at the PR head.
         files::validate_rel(&path_c).map_err(|e| e.into_api())?;
         let spec = format!("{head}:{path_c}");
-        let out = std::process::Command::new("git")
-            .env_remove("SYNCAIDYNC_KEY")
+        let out = crate::git::command()
             .args(["show", &spec])
             .current_dir(&clone)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
             .output()
             .map_err(|_| ApiError::internal())?;
         if !out.status.success() {

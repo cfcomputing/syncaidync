@@ -571,11 +571,9 @@ fn find_clone(roots: &[PathBuf], home: &Path, owner: &str, repo: &str) -> Option
     let repos = discovery::list_repos(roots, home);
     for entry in repos {
         let path = PathBuf::from(&entry.path);
-        if let Ok(out) = std::process::Command::new("git")
-            .env_remove("SYNCAIDYNC_KEY")
+        if let Ok(out) = crate::git::command()
             .args(["config", "--get-regexp", r"^remote\..*\.url$"])
             .current_dir(&path)
-            .env("GIT_TERMINAL_PROMPT", "0")
             .output()
         {
             if !out.status.success() {
@@ -649,11 +647,9 @@ async fn fetch_pull(
 }
 
 fn matching_remote(clone: &Path, owner: &str, repo: &str) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .env_remove("SYNCAIDYNC_KEY")
+    let out = crate::git::command()
         .args(["config", "--get-regexp", r"^remote\..*\.url$"])
         .current_dir(clone)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .ok()?;
     if !out.status.success() {

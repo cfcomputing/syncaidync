@@ -7,6 +7,11 @@
   new one to make it. A folder that is already open goes back to its session.
 - **Open session** is back beside a node's terminal output, so its files and changes are one click
   away. In 0.1.9 it was only under **Details**.
+- **Looking at a folder runs nothing from it**: a repository's own git settings can name programs
+  for git to run. SyncAiDync now turns those off when it reads a folder's status and changes. Your
+  hooks, content filters and commit signing work as before.
+- **Cursor Agent is only offered when it is Cursor**: other CLIs also install a command named
+  `agent`, and SyncAiDync could start one of those instead.
 
 ## 0.1.9
 

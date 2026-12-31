@@ -248,12 +248,9 @@ pub fn find(root: &Path, query: &str) -> Result<FindResult, FileError> {
 
     if root_c.join(".git").exists() {
         // git ls-files -co --exclude-standard
-        let out = std::process::Command::new("git")
-            .env_remove("SYNCAIDYNC_KEY")
+        let out = crate::git::command()
             .args(["ls-files", "-co", "--exclude-standard"])
             .current_dir(&root_c)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
             .output();
         if let Ok(out) = out {
             if out.status.success() {

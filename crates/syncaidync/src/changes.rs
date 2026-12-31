@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 use syncaidync_core::{
@@ -70,11 +69,9 @@ fn gather_folder(
     base_commit: String,
     base_label: String,
 ) -> Result<ChangeSet, ChangesError> {
-    let inside = Command::new("git")
-        .env_remove("SYNCAIDYNC_KEY")
+    let inside = git::command()
         .args(["rev-parse", "--is-inside-work-tree"])
         .current_dir(&root)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .ok()
         .filter(|o| o.status.success())
@@ -266,6 +263,7 @@ fn git_diff(root: &Path, base: &str, head: Option<&str>) -> Result<String, Chang
         "diff",
         "--no-color",
         "--no-ext-diff",
+        "--no-textconv",
         "-M",
         "-U5",
         base,
@@ -273,12 +271,9 @@ fn git_diff(root: &Path, base: &str, head: Option<&str>) -> Result<String, Chang
     if let Some(h) = head {
         args.push(h);
     }
-    let out = Command::new("git")
-        .env_remove("SYNCAIDYNC_KEY")
+    let out = git::command()
         .args(&args)
         .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
         .map_err(|e| ChangesError::Internal(e.to_string()))?;
     // git diff returns 1 when differences exist
@@ -290,11 +285,9 @@ fn git_diff(root: &Path, base: &str, head: Option<&str>) -> Result<String, Chang
 }
 
 fn git_ls_tree(root: &Path, head: &str) -> Result<Vec<String>, ChangesError> {
-    let out = Command::new("git")
-        .env_remove("SYNCAIDYNC_KEY")
+    let out = git::command()
         .args(["ls-tree", "-r", "--name-only", "-z", head])
         .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|e| ChangesError::Internal(e.to_string()))?;
     if !out.status.success() {
@@ -315,11 +308,9 @@ fn git_ls_tree(root: &Path, head: &str) -> Result<Vec<String>, ChangesError> {
 }
 
 fn git_untracked(root: &Path) -> Result<Vec<(String, String)>, ChangesError> {
-    let out = Command::new("git")
-        .env_remove("SYNCAIDYNC_KEY")
+    let out = git::command()
         .args(["ls-files", "--others", "--exclude-standard", "-z"])
         .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|e| ChangesError::Internal(e.to_string()))?;
     if !out.status.success() {
@@ -358,11 +349,9 @@ fn git_untracked(root: &Path) -> Result<Vec<(String, String)>, ChangesError> {
 }
 
 fn git_all_paths(root: &Path) -> Result<Vec<String>, ChangesError> {
-    let out = Command::new("git")
-        .env_remove("SYNCAIDYNC_KEY")
+    let out = git::command()
         .args(["ls-files", "-co", "--exclude-standard", "-z"])
         .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|e| ChangesError::Internal(e.to_string()))?;
     if !out.status.success() {
@@ -383,11 +372,9 @@ fn git_all_paths(root: &Path) -> Result<Vec<String>, ChangesError> {
 }
 
 fn git_stdout(root: &Path, args: &[&str]) -> Result<String, ChangesError> {
-    let out = Command::new("git")
-        .env_remove("SYNCAIDYNC_KEY")
+    let out = git::command()
         .args(args)
         .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|e| ChangesError::Internal(e.to_string()))?;
     if !out.status.success() {
@@ -430,12 +417,7 @@ fn find_import_edges(
         if let Some(rev) = at_commit {
             args.push(rev);
         }
-        let out = Command::new("git")
-            .env_remove("SYNCAIDYNC_KEY")
-            .args(&args)
-            .current_dir(root)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output();
+        let out = git::command().args(&args).current_dir(root).output();
         if let Ok(out) = out {
             if out.status.success() {
                 for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -497,11 +479,9 @@ fn find_import_edges(
 
 fn git_show(root: &Path, rev: &str, path: &str) -> Result<String, ChangesError> {
     let spec = format!("{rev}:{path}");
-    let out = Command::new("git")
-        .env_remove("SYNCAIDYNC_KEY")
+    let out = git::command()
         .args(["show", &spec])
         .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|e| ChangesError::Internal(e.to_string()))?;
     if !out.status.success() {
